@@ -30,10 +30,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**') }}
+          key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**', 'cmake/triplets/**') }}
 
+      # A imagem windows-latest traz o Visual Studio 2026 com o componente do
+      # MSVC 14.44 (VS 2022, toolset v143): é ele que compila (seção 2).
       - name: Configurar
-        run: cmake --preset msvc
+        run: cmake --preset msvc -G "Visual Studio 18 2026" -T "v143,version=14.44"
 
       - name: Build Debug
         run: cmake --build --preset debug -- /m
@@ -50,7 +52,7 @@ jobs:
       - name: Ambiente do MSVC (para o clang-tidy)
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          vsversion: 2022
+          toolset: "14.44"
 
       - name: clang-format e clang-tidy
         shell: pwsh

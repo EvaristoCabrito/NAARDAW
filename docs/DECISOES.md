@@ -99,9 +99,12 @@ O laço da janela usa `ui::App`, e a seção 3 diz que `platform` depende só de
 
 ### D-012 · CI
 
-- `windows-latest` com o gerador "Visual Studio 17 2022". Se a imagem do GitHub deixar de ter o VS 2022, fixar `runs-on: windows-2022`.
+- `windows-latest` hoje é a imagem `windows-2025-vs2026`, que tem só o Visual Studio 2026. Ela traz o componente do MSVC 14.44 (VS 2022, toolset v143), e o CI usa esse compilador:
+  - o CMake roda com `-G "Visual Studio 18 2026" -T "v143,version=14.44"`;
+  - o vcpkg usa o triplet `cmake/triplets/x64-windows-static-md.cmake`, que fixa `VCPKG_PLATFORM_TOOLSET v143` e a versão 14.44, para as bibliotecas saírem do mesmo compilador que o NAAR.
+- Localmente, o preset `msvc` continua com o gerador "Visual Studio 17 2022".
+- Primeira execução, de 2026-12-09: falhou ao configurar com "could not find any instance of Visual Studio" (gerador do VS 2022 numa imagem só com VS 2026). Corrigido como descrito acima.
 - O runner não tem GPU, então o D3D11 usa WARP. Os números de abertura e CPU do CI medem a máquina virtual. Os números oficiais ficam em docs/MEDICOES.md, medidos na máquina de referência.
-- **Não verificado:** ainda não existe repositório no GitHub, então o workflow nunca rodou.
 - O clang-tidy roda no CI com o preset `tidy` (Ninja + `compile_commands.json`) dentro do ambiente do MSVC.
 
 ### D-013 · `/wd4324`
