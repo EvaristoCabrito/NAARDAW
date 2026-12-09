@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/../vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg na versão do builtin-baseline
+        shell: pwsh
+        run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git clone https://github.com/microsoft/vcpkg "$env:VCPKG_ROOT"
+          git -C "$env:VCPKG_ROOT" checkout $baseline
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null
+
+      - name: Cache dos binários do vcpkg
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**') }}
+
+      - name: Configurar
+        run: cmake --preset msvc
+
+      - name: Build Debug
+        run: cmake --build --preset debug -- /m
+
+      - name: Build Release
+        run: cmake --build --preset release -- /m
+
+      - name: Testes Debug (unitários e integração)
+        run: ctest --preset debug
+
+      - name: Testes Release (unitários e integração)
+        run: ctest --preset release
+
+      - name: Ambiente do MSVC (para o clang-tidy)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: 2022
+
+      - name: clang-format e clang-tidy
+        shell: pwsh
+        run: |
+          cmake --preset tidy
+          ./tools/lint.ps1
+
+      - name: Último benchmark da main
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh run list --repo "${{ github.repository }}" --branch main --workflow ci.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          if ($run) { gh run download $run --repo "${{ github.repository }}" --name bench --dir bench-main }
+
+      - name: Benchmark
+        shell: pwsh
+        run: |
+          $baseline = if (Test-Path bench-main/bench.json) { "bench-main/bench.json" } else { "" }
+          ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json -Baseline $baseline
+
+      - name: Guardar o benchmark
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: bench.json
+          if-no-files-found: ignore

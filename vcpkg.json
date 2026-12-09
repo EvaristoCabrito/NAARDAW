@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "naar",
+  "version": "0.0.0",
+  "description": "NAAR: DAW e editor de vídeo leve para Windows",
+  "builtin-baseline": "cdf9806d2285c3a1894247ee2f53172f75f315e8",
+  "dependencies": [
+    {
+      "name": "imgui",
+      "features": [ "docking-experimental", "dx11-binding", "win32-binding" ]
+    },
+    "doctest"
+  ],
+  "features": {
+    "profile": {
+      "description": "Medição com Tracy (NAAR_PROFILE=ON)",
+      "dependencies": [ "tracy" ]
+    }
+  }
+}

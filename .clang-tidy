@@ -1,0 +1,11 @@
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  concurrency-*,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*/src/.*'
+CheckOptions:
+  - key: performance-unnecessary-value-param.AllowedTypes
+    value: ''
