@@ -24,6 +24,20 @@ struct PerfStats {
   std::uint64_t vramBudgetBytes = 0;
   std::uint64_t logDropped = 0;
   std::string gpuName;
+
+  // Áudio (etapa 1).
+  bool audioRunning = false;
+  std::string audioDevice;
+  std::string audioMode;
+  std::string audioSampleFormat;
+  std::uint32_t audioSampleRate = 0;
+  std::uint32_t audioPeriodFrames = 0;
+  double audioLatencyMs = 0.0;
+  float audioLoadPercent = 0.0f;
+  float audioMaxLoadPercent = 0.0f;
+  std::uint64_t audioCallbacks = 0;
+  std::uint64_t audioUnderruns = 0;
+  std::uint64_t audioOverloads = 0;
 };
 
 class App {

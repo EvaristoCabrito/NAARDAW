@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+#include "ui/studio.h"
+
 namespace naar::platform {
 
 struct MainWindowOptions {
@@ -13,6 +15,8 @@ struct MainWindowOptions {
   int measureIdleSeconds = 0;
   // --out: arquivo JSON das medições.
   std::filesystem::path measureOut;
+  // --measure-audio N e companhia: toca a trilha de teste e grava os números.
+  ui::AudioMeasureOptions audio;
 };
 
 // Cria a janela principal (Win32 + D3D11 + Dear ImGui) e roda o laço de

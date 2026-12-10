@@ -43,11 +43,23 @@ jobs:
       - name: Build Release
         run: cmake --build --preset release -- /m
 
-      - name: Testes Debug (unitários e integração)
+      # "plugins" carrega os plugins VST3 de teste (tests/plugins). Os testes de
+      # áudio de verdade são pulados: o runner não tem dispositivo de áudio.
+      - name: Testes Debug (unitários, plugins e integração)
         run: ctest --preset debug
 
-      - name: Testes Release (unitários e integração)
+      - name: Testes Release (unitários, plugins e integração)
         run: ctest --preset release
+
+      - name: Relatórios de falha dos testes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: falhas-dos-testes
+          path: |
+            build/msvc/tests/integration/**/crashes/*.txt
+            build/msvc/tests/integration/**/logs/*.log
+          if-no-files-found: ignore
 
       - name: Ambiente do MSVC (para o clang-tidy)
         uses: ilammy/msvc-dev-cmd@v1

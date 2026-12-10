@@ -14,18 +14,23 @@ namespace {
 
 constexpr DWORD kRealtimeViolationException = 0xE0AA0003;
 
+// Estático: o relatório de falha (crash.cpp) lê a mensagem pelo argumento da
+// exceção e a grava ao lado do minidump.
+char gMessage[256];
+
 void onViolation(rt::Violation violation, const char* where) noexcept {
-  char message[256] = "NAAR: violação da thread de áudio: ";
-  strncat_s(message, rt::violationName(violation), _TRUNCATE);
-  strncat_s(message, " em ", _TRUNCATE);
-  strncat_s(message, where != nullptr ? where : "?", _TRUNCATE);
-  strncat_s(message, "\n", _TRUNCATE);
-  OutputDebugStringA(message);
+  strcpy_s(gMessage, "NAAR: violação da thread de áudio: ");
+  strncat_s(gMessage, rt::violationName(violation), _TRUNCATE);
+  strncat_s(gMessage, " em ", _TRUNCATE);
+  strncat_s(gMessage, where != nullptr ? where : "?", _TRUNCATE);
+  strncat_s(gMessage, "\n", _TRUNCATE);
+  OutputDebugStringA(gMessage);
   if (IsDebuggerPresent()) {
     __debugbreak();
     return;
   }
-  RaiseException(kRealtimeViolationException, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+  const ULONG_PTR args[1] = {reinterpret_cast<ULONG_PTR>(gMessage)};
+  RaiseException(kRealtimeViolationException, EXCEPTION_NONCONTINUABLE, 1, args);
 }
 
 int __cdecl allocHook(int allocType, void*, size_t, int blockType, long, const unsigned char*,

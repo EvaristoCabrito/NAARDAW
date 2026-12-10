@@ -71,3 +71,54 @@ Quase todo o tempo até a janela ficar utilizável é a inicialização do drive
 Esta é a primeira etapa, então não há resultado anterior para comparar. `docs/medicoes/etapa0.json` é a base da etapa 1.
 
 A comparação com programas concorrentes (seção 12) usa os 6 projetos de benchmark e fica para quando eles existirem.
+
+## Etapa 1 — 2026-12-09
+
+Build Release, mesma máquina de referência. Dispositivo de áudio: "Alto-falantes (High Definition Audio Device)", 48 kHz, 2 canais; no exclusivo o driver aceita int24 em 32 bits.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| Plugins da seção 15 carregam, abrem o editor, mudam o som pelo editor, salvam e recuperam o estado | Com os plugins de teste do repositório: teste `plugins` (host, editor em janela própria, estado em outra instância). Plugins de terceiros: roteiro manual | ver "Testes" abaixo | parcial: terceiros pendentes (manual) |
+| Plugin que trava de propósito vai para a lista de bloqueio sem derrubar a varredura | teste `plugins`, caso "varredura": `naar-hang-scan` (laço infinito) e `naar-crash-scan` (acesso inválido) | os dois bloqueados; a varredura segue e termina | ok |
+| Varredura de 200 plugins termina; a segunda abertura não varre | teste `plugins`, caso "200 plugins": 200 cópias do `naar-latency` sem `moduleinfo.json` | primeira varredura 25,7 s (200 processos `naar-scan`); segunda abertura 128 ms, 0 processos | ok |
+| Callback sem alocação: o verificador de Debug não dispara em 10 minutos | `naar.exe` Debug `--measure-audio 600 --audio-mode exclusive --audio-block 128 --audio-plugin naar-params.vst3` (arpejo e varredura de parâmetro o tempo todo; janela oculta e ganho zero, para ninguém fechar nem ouvir) | 600 s completos; 225 009 chamadas; 0 falhas; 0 sobrecargas; carga máx 74,1%; 0 blocos NaN; nenhuma violação (uma violação derruba o processo com 0xE0AA0003 e grava `.dmp` + `.txt`: nada foi gravado) | ok |
+| Bloco de 128 em WASAPI exclusivo sem falhas por 10 minutos | o mesmo em Release | 600 s completos; 225 004 chamadas; 0 falhas; 0 sobrecargas; carga máx 41,3%; int24 em 32 bits, período 128, latência 5,33 ms | ok |
+
+O verificador também roda dentro dos testes em Debug: o caso "10 s de processamento" processa 1875 blocos do `naar-params` com notas e um parâmetro por bloco dentro de `ScopedRealtimeThread`, e conta as violações (0).
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa0.json` (bruto em `docs/medicoes/etapa1.json`):
+
+| Métrica | Etapa 0 (07/12) | Etapa 1 (09/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 84,6 ms | 160,3 ms | +89,5% | ver comparação intercalada |
+| Primeiro quadro, mediana | 498,5 ms | 675,8 ms | +35,6% | ver comparação intercalada |
+| RAM, working set | 47,0 MB | 46,4 MB | −1,3% | ok |
+| CPU parado (máquina) | 0,0179% | 0,0049% | −72,6% | ok |
+| RAM privada parado | 57,2 MB | 57,2 MB | 0% | ok |
+| `naar.exe` | 817 664 bytes | 1 413 120 bytes | +72,8% | explicado (D-016); meta 8 MB |
+| `naar-scan.exe` | — | 460 288 bytes | — | meta 2 MB |
+
+**Explicação da piora de abertura.** A máquina mudou entre os dois dias, não o programa. O binário da etapa 0 foi recompilado do commit `b61a742` numa worktree separada e os dois rodaram intercalados (A, B, A, B…, 15 de cada, mais aquecimento), duas vezes com a ordem trocada:
+
+| Rodada | Janela visível, mediana (etapa 0 → etapa 1) | Primeiro quadro, mediana (etapa 0 → etapa 1) |
+|---|---|---|
+| etapa 0 primeiro | 130,0 → 99,2 ms (−23,7%) | 578,4 → 565,9 ms (−2,2%) |
+| etapa 1 primeiro | 106,2 → 97,4 ms (−8,3%) | 532,7 → 544,1 ms (+2,1%) |
+
+Na mesma máquina e no mesmo momento, a etapa 1 abre igual à etapa 0 (dentro de ±10%, sem direção constante). A etapa 0 de hoje mede 106 a 130 ms e 533 a 578 ms, contra 84,6 e 498,5 ms no dia 07: é o piso da máquina que subiu. A abertura da etapa 1 ainda ganhou ordem nova (D-027): janela e D3D primeiro, trilha depois; OLE, COM e MMCSS só quando usados.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit | 4,7 s |
+| integration.startup | 0,8 s |
+| integration.audio_shared (5 s de áudio) | 5,4 s |
+| integration.audio_exclusive (5 s de áudio) | 5,4 s |
+| integration.crash_dump | 0,7 s |
+| plugins (host, editor, trilha, varredura, 200 plugins) | 33,9 s |
+| total | 51,0 s |

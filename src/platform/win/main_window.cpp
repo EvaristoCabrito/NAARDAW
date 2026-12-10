@@ -10,6 +10,7 @@
 #include <format>
 #include <fstream>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "platform/win/paths.h"
 #include "platform/win/process_stats.h"
 #include "ui/app.h"
+#include "ui/studio.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -34,6 +36,9 @@ constexpr UINT kMsgDeviceReady = WM_APP + 2;
 
 constexpr UINT_PTR kPerfTimer = 1;
 constexpr UINT_PTR kIdleTimer = 2;
+// Trilha de teste: idle() do plugin, medidores e eventos do dispositivo.
+constexpr UINT_PTR kStudioTimer = 3;
+constexpr UINT kStudioIntervalMs = 33;
 constexpr UINT kPerfIntervalMs = 500;
 
 // Um quadro por evento, mais 2 para as animações do ImGui assentarem.
@@ -113,6 +118,12 @@ class MainWindow {
     UpdateWindow(hwnd_);
     windowShownMs_ = msSinceProcessStart();
     log::info("Abertura: janela visível em {:.1f} ms", windowShownMs_);
+    // Configurações e cache de plugins: enquanto o driver inicia o D3D11.
+    HWND hwnd = hwnd_;
+    studio_ = std::make_unique<ui::Studio>(hwnd_, dataDir(),
+                                           [hwnd] { PostMessageW(hwnd, kMsgRedraw, 0, 0); });
+    studio_->start(options_.audio);
+    updateStudioTimer();
 
     int exitCode = 0;
     for (;;) {
@@ -226,10 +237,19 @@ class MainWindow {
         } else if (wp == kIdleTimer) {
           KillTimer(hwnd, kIdleTimer);
           finishIdleMeasurement();
+        } else if (wp == kStudioTimer && studio_ != nullptr) {
+          if (studio_->idle()) {
+            requestFrames(1);
+          }
+          if (studio_->quitRequested()) {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+          }
+          updateStudioTimer();
         }
         return 0;
       case kMsgRedraw:
         requestFrames(1);
+        updateStudioTimer();
         return 0;
       case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_KEYMENU) {
@@ -237,6 +257,9 @@ class MainWindow {
         }
         break;
       case WM_CLOSE:
+        if (studio_ != nullptr) {
+          studio_->shutdown();  // editores e áudio saem antes da janela dona
+        }
         DestroyWindow(hwnd);
         return 0;
       case WM_DESTROY:
@@ -365,6 +388,9 @@ class MainWindow {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     app_.drawFrame(perf_);
+    if (studio_ != nullptr) {
+      studio_->draw();
+    }
     ImGui::Render();
 
     ID3D11DeviceContext* ctx = gfx_.context();
@@ -393,10 +419,24 @@ class MainWindow {
     if (!firstFrameDone_) {
       onFirstFrame();
     }
-    if (app_.quitRequested()) {
+    if (app_.quitRequested() || (studio_ != nullptr && studio_->quitRequested())) {
       PostMessageW(hwnd_, WM_CLOSE, 0, 0);
     }
     updatePerfTimer();
+    updateStudioTimer();
+  }
+
+  // O temporizador da trilha só existe enquanto há algo vivo (plugin, áudio,
+  // varredura ou medição); parado, a thread da interface dorme (seção 10).
+  void updateStudioTimer() {
+    const bool want = studio_ != nullptr && studio_->wantsTimer();
+    if (want && !studioTimerActive_) {
+      SetTimer(hwnd_, kStudioTimer, kStudioIntervalMs, nullptr);
+      studioTimerActive_ = true;
+    } else if (!want && studioTimerActive_) {
+      KillTimer(hwnd_, kStudioTimer);
+      studioTimerActive_ = false;
+    }
   }
 
   // Perda de dispositivo: recria dispositivo, swap chain e recursos do ImGui
@@ -477,6 +517,21 @@ class MainWindow {
     perf_.vramUsageBytes = vm.usageBytes;
     perf_.vramBudgetBytes = vm.budgetBytes;
     perf_.logDropped = log::droppedCount();
+    if (studio_ != nullptr) {
+      const ui::AudioPerf a = studio_->audioPerf();
+      perf_.audioRunning = a.running;
+      perf_.audioDevice = a.device;
+      perf_.audioMode = a.mode;
+      perf_.audioSampleFormat = a.sampleFormat;
+      perf_.audioSampleRate = a.sampleRate;
+      perf_.audioPeriodFrames = a.periodFrames;
+      perf_.audioLatencyMs = a.latencyMs;
+      perf_.audioLoadPercent = a.loadPercent;
+      perf_.audioMaxLoadPercent = a.maxLoadPercent;
+      perf_.audioCallbacks = a.callbacks;
+      perf_.audioUnderruns = a.underruns;
+      perf_.audioOverloads = a.overloads;
+    }
 
     std::vector<double> times(frameTimes_.begin(),
                               frameTimes_.begin() + static_cast<std::ptrdiff_t>(frameTimeCount_));
@@ -520,6 +575,14 @@ class MainWindow {
     if (deviceThread_.joinable()) {
       deviceThread_.join();
     }
+    if (studio_ != nullptr) {
+      studio_->shutdown();
+      studio_.reset();
+    }
+    if (studioTimerActive_ && hwnd_ != nullptr) {
+      KillTimer(hwnd_, kStudioTimer);
+      studioTimerActive_ = false;
+    }
     if (perfTimerActive_ && hwnd_ != nullptr) {
       KillTimer(hwnd_, kPerfTimer);
     }
@@ -546,6 +609,8 @@ class MainWindow {
   GraphicsDevice gfx_;
   SwapChain swap_;
   ui::App app_;
+  std::unique_ptr<ui::Studio> studio_;
+  bool studioTimerActive_ = false;
   ui::PerfStats perf_;
   std::string iniPath_;
 

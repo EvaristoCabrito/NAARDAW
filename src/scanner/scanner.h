@@ -1,0 +1,103 @@
+#pragma once
+
+// Varredura de plugins (seção 6).
+// - Abertura: lê o cache e NÃO varre. A conferência de arquivos novos roda numa
+//   thread de fundo e só abre processos para módulos novos ou alterados.
+// - VST3 com Contents/Resources/moduleinfo.json: lido sem carregar a DLL.
+// - Sem moduleinfo.json: um processo naar-scan.exe por módulo, um de cada vez,
+//   com limite de tempo. Travou ou caiu: lista de bloqueio.
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "scanner/plugin_cache.h"
+
+namespace naar::scanner {
+
+struct ScanConfig {
+  std::filesystem::path cacheFile;  // plugins.json
+  std::filesystem::path scanExe;    // naar-scan.exe
+  std::vector<std::filesystem::path> vst3Folders;
+  std::chrono::milliseconds timeout{15000};
+};
+
+// %CommonProgramFiles%\VST3.
+std::vector<std::filesystem::path> defaultVst3Folders();
+
+// Pacotes .vst3 (pastas com Contents) e arquivos .vst3 soltos.
+std::vector<std::filesystem::path> findVst3Modules(
+    const std::vector<std::filesystem::path>& folders);
+
+// O binário que identifica o módulo na chave do cache.
+std::filesystem::path vst3Binary(const std::filesystem::path& module);
+
+struct ScanResult {
+  ModuleStatus status = ModuleStatus::Ok;
+  std::string reason;
+  std::vector<plugins::PluginDescription> plugins;
+};
+
+// Roda naar-scan.exe para um módulo e espera até timeout.
+ScanResult scanOutOfProcess(const std::filesystem::path& scanExe,
+                            const std::filesystem::path& module, std::chrono::milliseconds timeout);
+
+class Scanner {
+ public:
+  explicit Scanner(ScanConfig config);
+  ~Scanner();
+  Scanner(const Scanner&) = delete;
+  Scanner& operator=(const Scanner&) = delete;
+
+  // Lê o cache do disco. Rápido; não varre nada.
+  bool loadCache();
+
+  // Confere as pastas numa thread de fundo. rescanAll: varre tudo de novo,
+  // inclusive a lista de bloqueio. onChange é chamado na thread de fundo
+  // sempre que o cache muda e ao terminar.
+  void startBackground(bool rescanAll, std::function<void()> onChange);
+  // O mesmo, na thread atual.
+  void scanNow(bool rescanAll);
+  void cancel();
+  bool scanning() const { return scanning_.load(); }
+
+  PluginCache snapshot() const;
+  // Tira um módulo do cache (e da lista de bloqueio): a próxima varredura o
+  // lê de novo.
+  void forget(const std::string& path);
+  std::uint64_t version() const { return version_.load(); }
+
+  // Progresso para a interface.
+  std::uint32_t progressDone() const { return done_.load(); }
+  std::uint32_t progressTotal() const { return total_.load(); }
+  std::string currentModule() const;
+  // Processos naar-scan.exe abertos desde a criação do Scanner.
+  std::uint32_t processesSpawned() const { return spawned_.load(); }
+
+  const ScanConfig& config() const { return config_; }
+
+ private:
+  void run(bool rescanAll);
+  void notify();
+
+  ScanConfig config_;
+  mutable std::mutex mutex_;  // protege cache_ e current_
+  PluginCache cache_;
+  std::string current_;
+  std::atomic<std::uint64_t> version_{0};
+  std::atomic<bool> scanning_{false};
+  std::atomic<bool> cancel_{false};
+  std::atomic<std::uint32_t> done_{0};
+  std::atomic<std::uint32_t> total_{0};
+  std::atomic<std::uint32_t> spawned_{0};
+  std::function<void()> onChange_;
+  std::thread thread_;
+};
+
+}  // namespace naar::scanner

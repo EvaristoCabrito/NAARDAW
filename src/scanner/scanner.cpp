@@ -1,0 +1,334 @@
+#include "scanner/scanner.h"
+
+#include <windows.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <format>
+#include <set>
+
+#include "core/log.h"
+#include "platform/win/files.h"
+#include "platform/win/paths.h"
+
+namespace naar::scanner {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+// Códigos de saída do naar-scan.exe (scan_main.cpp).
+constexpr DWORD kExitOk = 0;
+constexpr DWORD kExitFailed = 2;
+constexpr DWORD kExitCrashed = 3;
+
+bool hasVst3Extension(const fs::path& p) {
+  std::wstring ext = p.extension().wstring();
+  std::transform(ext.begin(), ext.end(), ext.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+  return ext == L".vst3";
+}
+
+std::wstring quote(const std::wstring& s) {
+  return L"\"" + s + L"\"";
+}
+
+// Job que mata o naar-scan.exe se o NAAR fechar no meio da varredura.
+HANDLE scanJob() {
+  static HANDLE job = [] {
+    HANDLE j = CreateJobObjectW(nullptr, nullptr);
+    if (j != nullptr) {
+      JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+      info.BasicLimitInformation.LimitFlags =
+          JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+      SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, sizeof(info));
+    }
+    return j;
+  }();
+  return job;
+}
+
+}  // namespace
+
+std::vector<fs::path> defaultVst3Folders() {
+  std::vector<fs::path> folders;
+  PWSTR common = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFilesCommon, 0, nullptr, &common))) {
+    folders.push_back(fs::path(common) / L"VST3");
+  }
+  CoTaskMemFree(common);
+  return folders;
+}
+
+std::vector<fs::path> findVst3Modules(const std::vector<fs::path>& folders) {
+  std::vector<fs::path> modules;
+  for (const fs::path& folder : folders) {
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) {
+      continue;
+    }
+    auto it =
+        fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      const fs::path& p = it->path();
+      if (!hasVst3Extension(p)) {
+        continue;
+      }
+      if (it->is_directory(ec)) {
+        if (fs::is_directory(p / L"Contents", ec)) {
+          modules.push_back(p);
+          it.disable_recursion_pending();
+        }
+      } else if (it->is_regular_file(ec)) {
+        modules.push_back(p);
+      }
+    }
+  }
+  std::sort(modules.begin(), modules.end());
+  return modules;
+}
+
+fs::path vst3Binary(const fs::path& module) {
+  std::error_code ec;
+  if (fs::is_directory(module, ec)) {
+    return module / L"Contents" / L"x86_64-win" / module.filename();
+  }
+  return module;
+}
+
+ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
+                            std::chrono::milliseconds timeout) {
+  ScanResult result;
+  static std::atomic<std::uint32_t> counter{0};
+  wchar_t tempDir[MAX_PATH + 1] = {};
+  GetTempPathW(MAX_PATH, tempDir);
+  const fs::path outFile =
+      fs::path(tempDir) / std::format(L"naar-scan-{}-{}.json", GetCurrentProcessId(), ++counter);
+  std::wstring cmd = quote(scanExe.wstring()) + L" --vst3 " + quote(module.wstring()) + L" --out " +
+                     quote(outFile.wstring());
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(scanExe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+    result.status = ModuleStatus::Failed;
+    result.reason = std::format("não foi possível abrir o naar-scan.exe ({})", GetLastError());
+    return result;
+  }
+  if (HANDLE job = scanJob()) {
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+
+  const DWORD wait = WaitForSingleObject(pi.hProcess, static_cast<DWORD>(timeout.count()));
+  DWORD exitCode = 0;
+  if (wait == WAIT_TIMEOUT) {
+    TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, 5000);
+    result.status = ModuleStatus::Blocked;
+    result.reason = std::format("travou: passou de {} s na varredura",
+                                static_cast<double>(timeout.count()) / 1000.0);
+  } else {
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+  }
+  CloseHandle(pi.hProcess);
+
+  if (result.status != ModuleStatus::Blocked) {
+    std::string error;
+    const auto text = platform::readFile(outFile);
+    const bool parsed = text && parseDescriptions(*text, result.plugins, &error);
+    if (exitCode == kExitOk && parsed && !result.plugins.empty()) {
+      result.status = ModuleStatus::Ok;
+    } else if (exitCode == kExitFailed) {
+      result.status = ModuleStatus::Failed;
+      result.reason = error.empty() ? "o módulo não pôde ser lido" : error;
+    } else if (exitCode == kExitCrashed) {
+      result.status = ModuleStatus::Blocked;
+      result.reason = error.empty() ? "caiu na varredura" : "caiu na varredura: " + error;
+    } else {
+      result.status = ModuleStatus::Blocked;
+      result.reason = std::format("o processo de varredura caiu (código 0x{:08X})", exitCode);
+    }
+    if (result.status != ModuleStatus::Ok) {
+      result.plugins.clear();
+    }
+  }
+  std::error_code ec;
+  fs::remove(outFile, ec);
+  return result;
+}
+
+Scanner::Scanner(ScanConfig config) : config_(std::move(config)) {}
+
+Scanner::~Scanner() {
+  cancel();
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+}
+
+bool Scanner::loadCache() {
+  PluginCache loaded;
+  const bool ok = scanner::loadCache(config_.cacheFile, loaded);
+  if (ok) {
+    std::lock_guard lock(mutex_);
+    cache_ = std::move(loaded);
+    ++version_;
+  }
+  return ok;
+}
+
+PluginCache Scanner::snapshot() const {
+  std::lock_guard lock(mutex_);
+  return cache_;
+}
+
+void Scanner::forget(const std::string& path) {
+  {
+    std::lock_guard lock(mutex_);
+    cache_.remove(path);
+  }
+  ++version_;
+}
+
+std::string Scanner::currentModule() const {
+  std::lock_guard lock(mutex_);
+  return current_;
+}
+
+void Scanner::cancel() {
+  cancel_ = true;
+}
+
+void Scanner::notify() {
+  ++version_;
+  if (onChange_) {
+    onChange_();
+  }
+}
+
+void Scanner::startBackground(bool rescanAll, std::function<void()> onChange) {
+  if (scanning_.exchange(true)) {
+    return;
+  }
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+  onChange_ = std::move(onChange);
+  cancel_ = false;
+  thread_ = std::thread([this, rescanAll] {
+    log::setThreadName("scan");
+    run(rescanAll);
+  });
+}
+
+void Scanner::scanNow(bool rescanAll) {
+  if (scanning_.exchange(true)) {
+    return;
+  }
+  cancel_ = false;
+  run(rescanAll);
+}
+
+void Scanner::run(bool rescanAll) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const std::vector<fs::path> modules = findVst3Modules(config_.vst3Folders);
+
+  // Primeiro passo: o que mudou desde o cache.
+  struct Work {
+    fs::path module;
+    std::string path;
+    platform::FileStamp stamp;
+  };
+  std::vector<Work> work;
+  std::set<std::string> present;
+  {
+    std::lock_guard lock(mutex_);
+    for (const fs::path& m : modules) {
+      Work w{m, platform::toUtf8(m.wstring()), platform::fileStamp(vst3Binary(m))};
+      present.insert(w.path);
+      const ModuleEntry* cached = cache_.find(w.path);
+      if (!rescanAll && cached != nullptr && cached->size == w.stamp.size &&
+          cached->writeTime == w.stamp.writeTime) {
+        continue;
+      }
+      work.push_back(std::move(w));
+    }
+    // Módulos que sumiram do disco saem do cache.
+    const std::size_t before = cache_.modules.size();
+    std::erase_if(cache_.modules, [&](const ModuleEntry& e) {
+      return e.format == plugins::PluginFormat::Vst3 && present.count(e.path) == 0;
+    });
+    if (cache_.modules.size() != before) {
+      ++version_;
+    }
+  }
+  total_ = static_cast<std::uint32_t>(work.size());
+  done_ = 0;
+  if (!work.empty()) {
+    log::info("Varredura: {} de {} módulos VST3 novos ou alterados", work.size(), modules.size());
+  }
+
+  std::uint32_t sinceSave = 0;
+  for (const Work& w : work) {
+    if (cancel_) {
+      break;
+    }
+    {
+      std::lock_guard lock(mutex_);
+      current_ = platform::toUtf8(w.module.filename().wstring());
+    }
+    notify();
+    ModuleEntry entry;
+    entry.format = plugins::PluginFormat::Vst3;
+    entry.path = w.path;
+    entry.size = w.stamp.size;
+    entry.writeTime = w.stamp.writeTime;
+    if (readModuleInfo(w.module, entry.plugins)) {
+      entry.source = "moduleinfo";
+    } else {
+      entry.plugins.clear();
+      ++spawned_;
+      ScanResult r = scanOutOfProcess(config_.scanExe, w.module, config_.timeout);
+      entry.status = r.status;
+      entry.reason = std::move(r.reason);
+      entry.plugins = std::move(r.plugins);
+      entry.source = "scan";
+      if (entry.status == ModuleStatus::Blocked) {
+        log::warn("Varredura: \"{}\" foi para a lista de bloqueio: {}", w.path, entry.reason);
+      } else if (entry.status == ModuleStatus::Failed) {
+        log::warn("Varredura: \"{}\" falhou: {}", w.path, entry.reason);
+      }
+    }
+    {
+      std::lock_guard lock(mutex_);
+      cache_.put(std::move(entry));
+    }
+    ++done_;
+    if (++sinceSave >= 10) {
+      sinceSave = 0;
+      saveCache(config_.cacheFile, snapshot());
+    }
+    notify();
+  }
+  {
+    std::lock_guard lock(mutex_);
+    current_.clear();
+  }
+  // Grava sempre: a primeira abertura cria o arquivo mesmo sem plugins.
+  if (!saveCache(config_.cacheFile, snapshot())) {
+    log::error("Não foi possível gravar o cache de plugins em {}",
+               platform::toUtf8(config_.cacheFile.wstring()));
+  }
+  const double ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  log::info("Varredura terminada em {:.0f} ms: {} módulos conferidos, {} varridos, {} processos",
+            ms, modules.size(), done_.load(), spawned_.load());
+  scanning_ = false;
+  notify();
+}
+
+}  // namespace naar::scanner

@@ -25,22 +25,80 @@ add_library(naar_platform STATIC
   platform/win/crash.h platform/win/crash.cpp
   platform/win/rt_check_win.h platform/win/rt_check_win.cpp
   platform/win/process_stats.h platform/win/process_stats.cpp
-  platform/win/d3d11_device.h platform/win/d3d11_device.cpp)
-target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 dbghelp delayimp)
+  platform/win/d3d11_device.h platform/win/d3d11_device.cpp
+  platform/win/files.h platform/win/files.cpp
+  platform/audio_device.h
+  platform/win/wasapi/sample_convert.h
+  platform/win/wasapi/wasapi_device.cpp)
+target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 avrt dbghelp delayimp)
 naar_target_defaults(naar_platform)
+
+# --- plugins: IPluginInstance e host VST3 -----------------------------------
+# Com RTTI: os cabeçalhos do VST3 SDK podem usar dynamic_cast.
+add_library(naar_plugins STATIC
+  plugins/plugin_types.h plugins/plugin_types.cpp
+  plugins/plugin_instance.h
+  plugins/guarded_call.h plugins/guarded_call.cpp
+  plugins/vst3/vst3_param_changes.h plugins/vst3/vst3_param_changes.cpp
+  plugins/vst3/vst3_instance.h plugins/vst3/vst3_instance.cpp)
+target_include_directories(naar_plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(naar_plugins PUBLIC naar_core PRIVATE naar_vst3_hosting)
+naar_target_defaults(naar_plugins)
+
+# Fontes do VST3 SDK que o SDK manda o host compilar (Module no Windows,
+# PlugProvider, MemoryStream). Código de terceiros: sem as regras do NAAR.
+add_library(naar_vst3_hosting STATIC ${NAAR_VST3_HOSTING_SOURCES})
+target_link_libraries(naar_vst3_hosting PUBLIC vst3::sdk_hosting)
+target_compile_definitions(naar_vst3_hosting PRIVATE UNICODE _UNICODE NOMINMAX)
+target_compile_options(naar_vst3_hosting PRIVATE /W0 /utf-8)
+# module_win32.cpp é C++17 (u8string muda de tipo no C++20), como no build do SDK.
+set_target_properties(naar_vst3_hosting PROPERTIES CXX_STANDARD 17)
+
+# --- scanner: cache de plugins e naar-scan.exe ------------------------------
+add_library(naar_scanner STATIC
+  scanner/plugin_cache.h scanner/plugin_cache.cpp
+  scanner/scanner.h scanner/scanner.cpp)
+target_link_libraries(naar_scanner PUBLIC naar_plugins naar_platform PRIVATE yyjson::yyjson)
+naar_target_defaults(naar_scanner)
+
+add_executable(naar-scan scanner/scan_main.cpp)
+target_link_libraries(naar-scan PRIVATE naar_scanner naar_plugins naar_platform)
+naar_target_defaults(naar-scan)
+
+# --- audio: trilha de teste da etapa 1 --------------------------------------
+add_library(naar_audio STATIC
+  audio/simple_synth.h
+  audio/test_track_engine.h audio/test_track_engine.cpp)
+target_link_libraries(naar_audio PUBLIC naar_core naar_plugins naar_platform)
+naar_target_defaults(naar_audio)
 
 # --- ui ---------------------------------------------------------------------
 add_library(naar_ui STATIC ui/app.h ui/app.cpp)
 target_link_libraries(naar_ui PUBLIC naar_core imgui::imgui)
 naar_target_defaults(naar_ui)
 
+# Partes da interface que dependem do Windows, do áudio e dos plugins.
+add_library(naar_studio STATIC
+  ui/computer_keyboard.h
+  ui/settings.h ui/settings.cpp
+  ui/plugin_editor_window.h ui/plugin_editor_window.cpp
+  ui/studio.h ui/studio.cpp)
+target_link_libraries(naar_studio
+  PUBLIC naar_audio naar_scanner naar_plugins naar_platform imgui::imgui
+  PRIVATE yyjson::yyjson dwmapi)
+naar_target_defaults(naar_studio)
+
 # --- naar.exe ---------------------------------------------------------------
 add_executable(naar WIN32
   app/main.cpp
   app/naar.manifest
   platform/win/main_window.h platform/win/main_window.cpp)
-target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui imgui::imgui dwmapi)
+target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui naar_studio
+  imgui::imgui dwmapi)
+# naar-scan.exe fica ao lado de naar.exe (mesma pasta de saída).
+add_dependencies(naar naar-scan)
 target_compile_definitions(naar PRIVATE NAAR_VERSION="${PROJECT_VERSION}")
-# dbghelp.dll só é carregada quando um minidump precisa ser gravado.
-target_link_options(naar PRIVATE /DELAYLOAD:dbghelp.dll)
+# dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
+# (MMCSS) só quando o áudio liga.
+target_link_options(naar PRIVATE /DELAYLOAD:dbghelp.dll /DELAYLOAD:avrt.dll)
 naar_target_defaults(naar)

@@ -1,0 +1,20 @@
+﻿{
+    "date":  "2026-12-09T23:59:36-03:00",
+    "machine_cpu":  "AMD Ryzen 9 5950X 16-Core Processor",
+    "machine_gpu":  "NVIDIA GeForce RTX 3060",
+    "machine_os":  "Microsoft Windows 11 Pro 10.0.26200",
+    "window_shown_ms_median":  160.3,
+    "window_shown_ms_max":  191.7,
+    "startup_ms_median":  675.8,
+    "startup_ms_max":  726,
+    "startup_ms_min":  593.3,
+    "ram_working_set_mb":  46.4,
+    "idle_seconds":  60,
+    "idle_cpu_percent_machine":  0.0049,
+    "idle_cpu_percent_one_core":  0.1563,
+    "idle_frames_drawn":  3,
+    "idle_ui_wakeups":  4,
+    "idle_ram_working_set_mb":  48.2,
+    "idle_ram_private_mb":  57.2,
+    "naar_exe_bytes":  1413120
+}

@@ -118,3 +118,114 @@ O backend DX11 do ImGui compila os shaders na abertura com `D3DCompiler_47.dll` 
 ### D-015 · `docs/FORMATO.md`
 
 Ainda não existe, porque o formato `.naar` nasce na etapa 2.
+
+## Etapa 1
+
+### D-016 · Dependências da etapa 1
+
+| Biblioteca | Versão | Licença | Uso | Custo no `naar.exe` |
+|---|---|---|---|---|
+| VST3 SDK (port `vst3sdk` do vcpkg, com overlay) | 3.8.1 | MIT (desde a 3.8) | host VST3 e os plugins de teste | ver abaixo |
+| yyjson | 0.13 | MIT | cache de plugins, configurações, saída do `naar-scan.exe`, medições | ~60 KB |
+
+- O `naar.exe` Release passou de 817 664 bytes (etapa 0) para cerca de 1,4 MB: host VST3, varredura, WASAPI, trilha de teste e yyjson. Continua bem abaixo da meta de 8 MB da seção 12.
+- A biblioteca `sdk` do VST3 SDK (AudioEffect, EditController) só entra nos plugins de teste, nunca no `naar.exe`.
+
+### D-017 · Overlay do port `vst3sdk`
+
+- O port do vcpkg instala as bibliotecas do SDK, mas o SDK manda o host compilar três fontes que não entram em nenhuma delas: `module_win32.cpp` (carregar o módulo), `plugprovider.cpp` e `memorystream.cpp`. O plugin precisa de `main/dllmain.cpp`.
+- O overlay em `cmake/vcpkg-ports/vst3sdk` instala esses arquivos ao lado dos cabeçalhos, porque eles incluem cabeçalhos por caminho relativo. Instala também os cabeçalhos de `source/main`, `source/common` e `base/thread`.
+- `winexport.def` foi retirado: a 3.8 exporta `GetPluginFactory` com `SMTG_EXPORT_SYMBOL`.
+- `naar_vst3_hosting` compila essas fontes como C++17, como o build do próprio SDK: no C++20 `u8string()` devolve outro tipo e `module_win32.cpp` não compila. É código de terceiros, sem as regras de aviso do NAAR (`/W0`).
+
+### D-018 · Filas de parâmetros e eventos do VST3 sem alocação
+
+- `ParameterChanges` do SDK (`hosting/parameterchanges.h`) cresce `std::vector` durante o processamento. O NAAR usa `FixedParameterChanges` (`src/plugins/vst3/vst3_param_changes.h`): até 64 pontos por parâmetro, tabela de espalhamento id → fila, tudo reservado em `prepare()`. Fila cheia: o último ponto recebe o valor novo. Parâmetros demais no bloco: o excesso é descartado e registrado (código 1004).
+- `EventList` do SDK tem tamanho fixo e é reaproveitada.
+- Os valores da interface e do editor (`performEdit`) vão ao processador por uma fila SPSC de 4096 posições. Como `performEdit` pode chegar de mais de uma thread do plugin, os produtores passam por um spinlock curto; a thread de áudio só consome e nunca espera.
+- Parâmetros de saída do processador voltam por outra fila SPSC e são aplicados no controller em `idle()`, na thread da interface.
+
+### D-019 · Ciclo de vida do VST3
+
+- `setActive` e `setProcessing` são chamados na thread da interface, com o plugin fora do áudio (a trilha confirma a retirada antes). Assim a thread de áudio só chama `process()`.
+- `restartComponent` só guarda as flags num atômico; `idle()` as atende na thread da interface: latência e barramentos mudados → o host prepara o plugin de novo; `kReloadComponent` → recarrega com o estado.
+- `setBusLayout` nesta etapa só troca o número de canais (mono/estéreo) dos barramentos que já existem e vale no próximo `prepare()`. Arranjos maiores chegam com o mixer (etapa 2).
+- Estado salvo: contêiner próprio "NV3S" versão 1 com o estado do componente e o do controller, cada um com o tamanho na frente.
+
+### D-020 · Plugin que cai
+
+- Toda chamada para dentro do plugin passa por `callGuarded` (`__try/__except`). Uma exceção estruturada marca a instância como caída, com o código. Depois disso ela não é mais chamada: a trilha toca silêncio e a interface mostra o código.
+- A instância caída e o seu módulo nunca são liberados (quarentena), porque destruir um objeto num estado desconhecido pode cair de novo. É um vazamento consciente, só depois de uma queda.
+- Pausas de depuração (breakpoint e single step) passam adiante, para o depurador funcionar.
+- Um plugin que trava dentro de `process()` (laço infinito) não tem recuperação dentro do processo: isso é o isolamento da etapa 4. Na etapa 1 o `naar-hang` é usado na varredura (D-021).
+
+### D-021 · Plugins de teste: variantes de varredura e eco por CC
+
+- `naar-crash` e `naar-hang` da seção 15 só falham depois de N blocos de áudio, e a varredura nunca processa áudio. Para testar a lista de bloqueio foram acrescentadas duas variantes do mesmo fonte: `naar-crash-scan` (acessa memória inválida em `initialize`) e `naar-hang-scan` (laço infinito em `initialize`). Nenhuma das duas tem `moduleinfo.json`, para obrigar a varredura a carregar a DLL.
+- O VST3 não tem saída de MIDI bruto. O `naar-params` ecoa cada ponto de parâmetro como `kLegacyMIDICCOutEvent`, com o mesmo deslocamento: canal = id / 128, CC = id % 128, valor = round(v × 127).
+- Todos os plugins de teste saem de `tests/plugins/naar_test_plugin.cpp`, escolhidos por `NAAR_TP_KIND` na compilação.
+
+### D-022 · Varredura
+
+- Abertura: lê `plugins.json` e não varre. A conferência roda numa thread de fundo e só abre processos para módulos novos ou alterados (chave: caminho, tamanho e data do binário). Módulos apagados saem do cache.
+- `moduleinfo.json` (VST3 3.7+) é lido sem carregar a DLL. Sem ele, um `naar-scan.exe` por módulo, um de cada vez, num Job object com `KILL_ON_JOB_CLOSE`, com limite de 15 s.
+- Código de saída do `naar-scan.exe`: 0 = ok; 2 = falhou (a DLL não abriu ou não tem plugin de áudio) → "falhou", tentado de novo na próxima varredura completa; 3, qualquer outro código ou tempo esgotado → lista de bloqueio.
+- A lista de bloqueio fica no próprio cache. "Tentar de novo" no navegador tira o módulo do cache e varre de novo.
+- O cache é gravado a cada 10 módulos e no fim, por escrita atômica (arquivo temporário + `ReplaceFileW`): uma queda no meio não perde o que já foi varrido.
+- Os módulos são varridos um de cada vez, como pede a seção 6. 200 módulos sem `moduleinfo.json` levam cerca de 20 s (docs/MEDICOES.md).
+
+### D-023 · WASAPI
+
+- Por evento, com a thread de áudio em MMCSS "Pro Audio".
+- Compartilhado: `IAudioClient3::InitializeSharedAudioStream` quando a taxa pedida é a do mixer do Windows. O período é o bloco pedido, arredondado para cima ao múltiplo do motor de áudio e limitado ao mínimo e ao máximo dele. Com outra taxa, ou se essa chamada falhar: `Initialize` com `AUTOCONVERTPCM` e o período padrão do Windows (o Windows converte a taxa).
+- Exclusivo: o formato é negociado na ordem float32, int32, int24 em 32, int24, int16. O período é o bloco pedido, alinhado pelo driver se ele responder `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`.
+- Falha de áudio (underrun): no exclusivo, a posição do `IAudioClock` passou das amostras já escritas; no compartilhado, o buffer estava vazio (`padding == 0`) quando o evento chegou. Sobrecarga: o callback levou mais que o período.
+- Dispositivo desconectado, padrão trocado ou formato mudado (`IMMNotificationClient`, `IAudioSessionEvents`) geram um evento que a interface atende reabrindo o dispositivo. A troca sem fechar o programa, com teste, é critério da etapa 3.
+- O áudio só abre quando a trilha precisa (plugin carregado, tecla tocada ou "Áudio ligado"), não na abertura do programa.
+
+### D-024 · Trilha de teste
+
+- Uma trilha com um slot de plugin. Instrumentos recebem as notas do teclado; efeitos recebem o sinal de um sintetizador interno simples (dente de serra, 16 vozes), tocado pelas mesmas notas.
+- O plugin entra e sai do áudio por fila SPSC. O ponteiro antigo volta por outra fila, e só então a interface o destrói. Se o áudio não confirmar em 2 s, o plugin fica vivo para sempre em vez de ser destruído em uso.
+- NaN ou infinito na saída de um canal zera o bloco desse canal e conta um aviso (seção 5).
+- Teclado do computador: A W S E D F T G Y H U J K O L P Ç (a tecla à direita do L) = Dó 4 a Mi 5; Z/X = oitava; C/V = velocidade em passos de 10. Usa a posição física das teclas. As notas presas são soltas quando a janela perde o foco ou um campo de texto recebe o foco.
+
+### D-025 · Medição de áudio pela linha de comando
+
+- `naar.exe --measure-audio N [--audio-mode shared|exclusive] [--audio-block B] [--audio-rate R] [--audio-plugin caminho.vst3] [--audio-audible] [--out arquivo.json]` toca a trilha por N segundos com um arpejo e uma varredura do parâmetro 0 (exercita as filas de notas e de parâmetros) e grava chamadas, falhas, sobrecargas e carga máxima.
+- Por padrão a medição é muda (volume 0; o plugin e a conversão processam normalmente). `--audio-audible` toca alto.
+- Se a janela fechar antes do fim, a medição é gravada com `audio_completed: false`.
+- Os testes `integration.audio_shared` e `integration.audio_exclusive` (5 s, bloco 128) usam esse modo e são pulados em máquina sem dispositivo de áudio, como o CI.
+
+### D-026 · Relatório de falha em texto
+
+- O verificador da thread de áudio só escrevia em `OutputDebugString`, perdido sem depurador. Agora a mensagem vai como argumento da exceção, e o manipulador de falhas grava um `.txt` ao lado do `.dmp`, com o código, a mensagem e a pilha com símbolos (dbghelp; o processo já vai terminar, então ali se pode alocar).
+- Foi assim que apareceu o primeiro erro da etapa: a thread do WASAPI usava `NAAR_AUDIO_THREAD` antes de entrar em `ScopedRealtimeThread`.
+
+### D-027 · Abertura com o áudio e os plugins
+
+- A thread do D3D11 é iniciada antes de tudo; configurações, cache de plugins e a thread da varredura vêm depois de a janela aparecer, em paralelo com o driver de vídeo.
+- OLE e COM só são iniciados ao carregar o primeiro plugin ou abrir o áudio. A lista de dispositivos só é lida ao abrir a caixa de seleção.
+- `avrt.dll` (MMCSS) tem carga atrasada, como a `dbghelp.dll`.
+
+### D-028 · Plugins de terceiros para o roteiro manual
+
+- `tools/install_test_plugins.ps1` baixa da última release oficial no GitHub o Surge XT e o Airwindows Consolidated (só os `.vst3`, numa pasta do usuário, sem pedir administrador) e o instalador do Odin 2. Essa pasta é acrescentada às pastas de VST3 do NAAR em `settings.json`.
+- Vital, TDR Nova, Valhalla Supermassive e MFreeFXBundle não têm link direto estável (o Vital exige conta). O script abre a página oficial de cada um. **Desvio** da seção 15 ("nada depende de arquivo baixado à mão"): esses quatro são instalados pela pessoa que faz o roteiro.
+- Sem `-Install`, o script só mostra o que faria.
+
+### D-029 · CI da etapa 1
+
+- O CI compila os plugins de teste e roda o ctest inteiro: unitários, `plugins` (host, editor, trilha e varredura com os plugins de teste) e integração.
+- Os testes de áudio são pulados no CI (o runner não tem dispositivo de áudio). Os critérios de 10 minutos rodam na máquina de referência (docs/MEDICOES.md).
+
+### D-030 · Quem consome os comandos da trilha
+
+- As filas do motor da trilha são SPSC: um produtor (interface) e um consumidor. Enquanto o áudio roda, só a thread de áudio consome. Parado o áudio, ou depois de `audioStopped()`, quem consome é a interface (para trocar ou soltar o plugin sem esperar um callback que não vem).
+- A revisão achou uma corrida: logo depois de `IAudioDevice::start()` a interface ainda podia consumir a fila junto com a thread de áudio. `TestTrackEngine::setStreaming(true)` passou a ser chamado antes de `start()` e `setStreaming(false)` depois de `stop()`; `audioFinished_` marca a thread que saiu sozinha (dispositivo perdido). O teste `plugins` troca o plugin com uma thread de áudio simulada rodando e depois de ela morrer.
+
+### D-031 · Lint da etapa 1
+
+- `clang-tidy` com `--warnings-as-errors` nos arquivos novos, testes incluídos. As mensagens das filas da trilha saíram de dentro da classe (`detail::TrackCommand`, `detail::TrackNote`): dentro da classe incompleta o `static_assert` da fila não as via como construíveis por padrão sem exceção.
+- Os destrutores de `Vst3Instance` e `Studio` não deixam exceção escapar. Na quarentena de um plugin que falhou, se nem a lista couber na memória, as referências vazam de propósito: nada do plugin é chamado depois da falha.
+- Os casts de ponteiro em `GWLP_USERDATA` do editor do plugin de teste levam `NOLINT(performance-no-int-to-ptr)`: é a API do Win32.

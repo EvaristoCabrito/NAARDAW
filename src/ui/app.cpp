@@ -117,6 +117,25 @@ void App::drawPerfPanel(const PerfStats& s) {
     ImGui::TextUnformatted(s.gpuName.c_str());
     label("Log: registros perdidos");
     ImGui::Text("%llu", static_cast<unsigned long long>(s.logDropped));
+
+    section("Áudio");
+    if (s.audioRunning) {
+      label("Dispositivo");
+      ImGui::Text("%s (%s, %s)", s.audioDevice.c_str(), s.audioMode.c_str(),
+                  s.audioSampleFormat.c_str());
+      label("Taxa / período / latência");
+      ImGui::Text("%u Hz / %u / %.2f ms", s.audioSampleRate, s.audioPeriodFrames, s.audioLatencyMs);
+      label("Carga do callback (atual / máx)");
+      ImGui::Text("%.1f%% / %.1f%%", s.audioLoadPercent, s.audioMaxLoadPercent);
+      label("Falhas / sobrecargas");
+      ImGui::Text("%llu / %llu", static_cast<unsigned long long>(s.audioUnderruns),
+                  static_cast<unsigned long long>(s.audioOverloads));
+      label("Chamadas do callback");
+      ImGui::Text("%llu", static_cast<unsigned long long>(s.audioCallbacks));
+    } else {
+      label("Estado");
+      ImGui::TextUnformatted("parado");
+    }
     ImGui::EndTable();
   }
   ImGui::End();

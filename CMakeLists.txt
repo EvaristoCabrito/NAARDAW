@@ -24,6 +24,8 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(NaarTargets)
 
 find_package(imgui CONFIG REQUIRED)
+find_package(yyjson CONFIG REQUIRED)
+include(Vst3Sdk)
 if(NAAR_PROFILE)
   find_package(Tracy CONFIG REQUIRED)
 endif()

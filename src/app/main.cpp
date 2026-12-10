@@ -4,6 +4,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cwchar>
 #include <string>
 
@@ -39,6 +40,22 @@ Options parseArguments() {
       o.window.measureIdleSeconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--out" && hasValue) {
       o.window.measureOut = argv[++i];
+      o.window.audio.out = o.window.measureOut;
+    } else if (arg == L"--measure-audio" && hasValue) {
+      o.window.audio.seconds = std::max(1, _wtoi(argv[++i]));
+    } else if (arg == L"--audio-mode" && hasValue) {
+      const std::wstring mode = argv[++i];
+      o.window.audio.overrideMode = true;
+      o.window.audio.mode = mode == L"exclusive" ? naar::platform::ShareMode::Exclusive
+                                                 : naar::platform::ShareMode::Shared;
+    } else if (arg == L"--audio-block" && hasValue) {
+      o.window.audio.blockSize = static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));
+    } else if (arg == L"--audio-rate" && hasValue) {
+      o.window.audio.sampleRate = static_cast<std::uint32_t>(std::max(0, _wtoi(argv[++i])));
+    } else if (arg == L"--audio-plugin" && hasValue) {
+      o.window.audio.pluginPath = argv[++i];
+    } else if (arg == L"--audio-audible") {
+      o.window.audio.audible = true;
     } else if (arg == L"--data-dir" && hasValue) {
       o.dataDir = argv[++i];
     } else if (arg == L"--test-crash") {
@@ -78,6 +95,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     naar::platform::triggerTestCrash();
   }
 
+  // OLE (editores de plugin) é iniciado só ao carregar o primeiro plugin.
   const int exitCode = naar::platform::runMainWindow(instance, options.window);
   naar::log::info("NAAR encerrando (código {})", exitCode);
   naar::log::stop();
