@@ -1,0 +1,782 @@
+#include "audio/engine.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <numbers>
+
+#include "core/log.h"
+#include "core/log_codes.h"
+
+namespace naar::audio {
+
+// --- DelayLine e automação --------------------------------------------------------
+
+void DelayLine::process(const float* inL, const float* inR, float* outL, float* outR, int n,
+                        float g0, float g1) noexcept {
+  const float step = n > 0 ? (g1 - g0) / static_cast<float>(n) : 0.0f;
+  float g = g0;
+  if (delay <= 0) {
+    for (int i = 0; i < n; ++i) {
+      g += step;
+      outL[i] += inL[i] * g;
+      outR[i] += inR[i] * g;
+    }
+    return;
+  }
+  const auto d = static_cast<std::size_t>(delay);
+  for (int i = 0; i < n; ++i) {
+    g += step;
+    const float yl = left[pos];
+    const float yr = right[pos];
+    left[pos] = inL[i];
+    right[pos] = inR[i];
+    pos = pos + 1 == d ? 0 : pos + 1;
+    outL[i] += yl * g;
+    outR[i] += yr * g;
+  }
+}
+
+double CompiledLane::valueAt(std::int64_t t) const noexcept {
+  if (points.empty()) {
+    return 0.0;
+  }
+  if (t <= points.front().t) {
+    return points.front().value;
+  }
+  if (t >= points.back().t) {
+    return points.back().value;
+  }
+  // Busca binária sem alocar.
+  std::size_t lo = 0;
+  std::size_t hi = points.size() - 1;
+  while (hi - lo > 1) {
+    const std::size_t mid = (lo + hi) / 2;
+    if (points[mid].t <= t) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const Point& a = points[lo];
+  const Point& b = points[hi];
+  if (b.t == a.t) {
+    return b.value;
+  }
+  const double x = static_cast<double>(t - a.t) / static_cast<double>(b.t - a.t);
+  return a.value + (b.value - a.value) * model::curveValue(a.curve, x);
+}
+
+// --- Motor ------------------------------------------------------------------------
+
+namespace {
+
+struct LevelContext {
+  Engine* engine;
+  CompiledGraph* graph;
+  int begin;
+};
+
+void processLevelNode(void* context, int index) noexcept {
+  auto* c = static_cast<LevelContext*>(context);
+  c->engine->processNode(*c->graph->nodes[static_cast<std::size_t>(c->begin + index)]);
+}
+
+float peakOf(const float* x, std::uint32_t n) noexcept {
+  float p = 0.0f;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    p = std::max(p, std::fabs(x[i]));
+  }
+  return p;
+}
+
+void storeMax(std::atomic<float>& a, float v) noexcept {
+  if (v > a.load(std::memory_order_relaxed)) {
+    a.store(v, std::memory_order_relaxed);
+  }
+}
+
+// Ganho de um clip no instante t (amostras na timeline).
+float clipGainAt(const ClipSource& c, std::int64_t t) noexcept {
+  double g = c.gain;
+  if (c.fadeIn > 0 && t - c.start < c.fadeIn) {
+    g *= model::curveValue(c.fadeInCurve,
+                           static_cast<double>(t - c.start) / static_cast<double>(c.fadeIn));
+  }
+  if (c.fadeOut > 0 && c.end - t <= c.fadeOut) {
+    g *= model::curveValue(c.fadeOutCurve,
+                           static_cast<double>(c.end - t) / static_cast<double>(c.fadeOut));
+  }
+  return static_cast<float>(g);
+}
+
+}  // namespace
+
+Engine::Engine() {
+  prepare(48000.0, 512, 0);
+}
+
+Engine::~Engine() {
+  workers_.stop();
+  Command c;
+  while (commands_.tryPop(c)) {
+    if (c.type == Command::Type::Graph) {
+      delete c.graph;  // NOLINT(cppcoreguidelines-owning-memory)
+    }
+  }
+  CompiledGraph* g = nullptr;
+  while (retired_.tryPop(g)) {
+    delete g;  // NOLINT(cppcoreguidelines-owning-memory)
+  }
+  delete current_.load();  // NOLINT(cppcoreguidelines-owning-memory)
+}
+
+void Engine::prepare(double sampleRate, std::uint32_t maxBlock, int workerThreads) {
+  sampleRate_ = sampleRate;
+  maxBlock_ = std::max<std::uint32_t>(maxBlock, 16);
+  transport_ = plugins::TransportInfo{};
+  transport_.sampleRate = sampleRate;
+  if (workers_.threads() != workerThreads) {
+    workers_.start(workerThreads);
+  }
+}
+
+void Engine::setStreaming(bool streaming) {
+  if (streaming) {
+    audioFinished_.store(false);
+    streaming_ = true;
+  } else {
+    streaming_ = false;
+    applyCommands();
+  }
+}
+
+bool Engine::uiOwnsCommands() const {
+  return !streaming_ || audioFinished_.load(std::memory_order_acquire);
+}
+
+void Engine::setGraph(std::unique_ptr<CompiledGraph> graph) {
+  graph->generation = ++requestedGeneration_;
+  Command c;
+  c.type = Command::Type::Graph;
+  c.graph = graph.release();
+  if (!commands_.tryPush(c)) {
+    // Fila cheia: a interface manda grafos aos poucos; não deve acontecer.
+    log::error("Fila de comandos do motor cheia; grafo descartado");
+    delete c.graph;  // NOLINT(cppcoreguidelines-owning-memory)
+    return;
+  }
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+std::unique_ptr<CompiledGraph> Engine::takeRetired() {
+  CompiledGraph* g = nullptr;
+  return retired_.tryPop(g) ? std::unique_ptr<CompiledGraph>(g) : nullptr;
+}
+
+void Engine::locate(std::uint32_t epoch, std::int64_t origin, LoopRange loop) {
+  Command c;
+  c.type = Command::Type::Locate;
+  c.epoch = epoch;
+  c.origin = origin;
+  c.loop = loop;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::play() {
+  Command c;
+  c.type = Command::Type::Play;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::stop() {
+  Command c;
+  c.type = Command::Type::Stop;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::setParam(std::uint64_t track, ParamKind kind, float value, std::uint64_t send) {
+  Command c;
+  c.type = Command::Type::Param;
+  c.track = track;
+  c.param = kind;
+  c.value = value;
+  c.send = send;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::noteOn(int note, float velocity) {
+  notes_.tryPush({true, false, static_cast<std::uint8_t>(note), velocity});
+}
+
+void Engine::noteOff(int note) {
+  notes_.tryPush({false, false, static_cast<std::uint8_t>(note), 0.0f});
+}
+
+void Engine::allNotesOff() {
+  notes_.tryPush({false, true, 0, 0.0f});
+}
+
+void Engine::applyParam(const Command& c) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  if (g == nullptr) {
+    return;
+  }
+  Node* n = g->findNode(c.track);
+  if (n == nullptr) {
+    return;
+  }
+  switch (c.param) {
+    case ParamKind::Volume:
+      n->volume = c.value;
+      break;
+    case ParamKind::Pan:
+      n->pan = c.value;
+      break;
+    case ParamKind::SendLevel:
+      for (auto& node : g->nodes) {
+        for (Connection& conn : node->inputs) {
+          if (conn.isSend && conn.sendId == c.send) {
+            conn.level = c.value;
+          }
+        }
+      }
+      break;
+  }
+}
+
+void Engine::applyCommands() noexcept {
+  Command c;
+  while (commands_.tryPop(c)) {
+    switch (c.type) {
+      case Command::Type::Graph: {
+        CompiledGraph* old = current_.exchange(c.graph, std::memory_order_acq_rel);
+        if (old != nullptr && !retired_.tryPush(old)) {
+          // A interface não recolheu os anteriores: o grafo vaza em vez de
+          // ser destruído na thread de áudio.
+          log::code(log::kCodeQueueFull, 0, 7);
+        }
+        appliedGeneration_.store(c.graph->generation, std::memory_order_release);
+        break;
+      }
+      case Command::Type::Play:
+        wantPlay_ = true;
+        break;
+      case Command::Type::Stop:
+        wantPlay_ = false;
+        rolling_ = false;
+        break;
+      case Command::Type::Locate:
+        epoch_ = c.epoch;
+        map_ = PlaybackMap{c.origin, c.loop};
+        k_ = 0;
+        rolling_ = false;
+        clickRemaining_ = 0;
+        clock_.k.store(0, std::memory_order_release);
+        clock_.epoch.store(epoch_, std::memory_order_release);
+        position_.store(c.origin, std::memory_order_relaxed);
+        break;
+      case Command::Type::Param:
+        applyParam(c);
+        break;
+      case Command::Type::None:
+        break;
+    }
+  }
+}
+
+void Engine::audioStarting(const platform::AudioStreamFormat& /*format*/) {
+  running_.store(true);
+  applyCommands();
+}
+
+void Engine::audioStopped() {
+  applyCommands();
+  running_.store(false);
+  playing_.store(false);
+  audioFinished_.store(true, std::memory_order_release);
+}
+
+void Engine::process(float* const* outputs, std::uint32_t channels,
+                     std::uint32_t frames) noexcept {
+  const auto t0 = std::chrono::steady_clock::now();
+  applyCommands();
+  processBlock(outputs, channels, frames);
+  const std::chrono::duration<double> dt = std::chrono::steady_clock::now() - t0;
+  recordLoad(dt.count(), frames);
+}
+
+void Engine::recordLoad(double seconds, std::uint32_t frames) noexcept {
+  if (frames == 0) {
+    return;
+  }
+  const double load = seconds * sampleRate_ / static_cast<double>(frames) * 100.0;
+  const int bucket = std::clamp(static_cast<int>(load * 2.0), 0, kLoadBuckets - 1);
+  loadHist_[static_cast<std::size_t>(bucket)].fetch_add(1, std::memory_order_relaxed);
+  storeMax(loadMax_, static_cast<float>(load));
+}
+
+Engine::LoadStats Engine::loadStats() const {
+  LoadStats s;
+  std::uint64_t total = 0;
+  std::array<std::uint32_t, kLoadBuckets> h{};
+  for (int i = 0; i < kLoadBuckets; ++i) {
+    h[static_cast<std::size_t>(i)] = loadHist_[static_cast<std::size_t>(i)].load();
+    total += h[static_cast<std::size_t>(i)];
+  }
+  s.blocks = total;
+  s.max = loadMax_.load();
+  if (total == 0) {
+    return s;
+  }
+  std::uint64_t acc = 0;
+  bool got50 = false;
+  for (int i = 0; i < kLoadBuckets; ++i) {
+    acc += h[static_cast<std::size_t>(i)];
+    if (!got50 && acc * 2 >= total) {
+      s.p50 = static_cast<float>(i + 1) / 2.0f;
+      got50 = true;
+    }
+    if (acc * 100 >= total * 99) {
+      s.p99 = static_cast<float>(i + 1) / 2.0f;
+      break;
+    }
+  }
+  return s;
+}
+
+void Engine::resetLoadStats() {
+  for (auto& b : loadHist_) {
+    b.store(0);
+  }
+  loadMax_.store(0.0f);
+}
+
+void Engine::collectKeyboard(CompiledGraph& g) noexcept {
+  g.keyboardEvents.clear();
+  Note msg;
+  while (notes_.tryPop(msg)) {
+    using T = plugins::PluginEvent::Type;
+    if (msg.allOff) {
+      for (int note = 0; note < 128; ++note) {
+        g.keyboardEvents.push({T::NoteOff, 0, static_cast<std::uint8_t>(note), 0, 0.0f, -1});
+      }
+      continue;
+    }
+    if (!g.keyboardEvents.push(
+            {msg.on ? T::NoteOn : T::NoteOff, 0, msg.note, 0, msg.velocity, -1})) {
+      log::code(log::kCodeQueueFull, msg.note, 3);
+    }
+  }
+}
+
+void Engine::fillTransport(const CompiledGraph& g) noexcept {
+  const auto rate = static_cast<std::int64_t>(sampleRate_);
+  const Flicks t = samplesToFlicks(blockPos_, rate);
+  const model::TempoPoint& tp = g.tempo.at(t);
+  transport_.sampleRate = sampleRate_;
+  transport_.playing = rolling_;
+  transport_.tempo = tp.bpm;
+  transport_.timeSigNumerator = tp.numerator;
+  transport_.timeSigDenominator = tp.denominator;
+  transport_.samplePosition = blockPos_;
+  transport_.ppqPosition = g.tempo.quartersAt(t);
+  transport_.barStartPpq = g.tempo.barStartQuarters(t);
+  transport_.looping = map_.loop.active(map_.origin);
+  if (transport_.looping) {
+    transport_.loopStartPpq = g.tempo.quartersAt(samplesToFlicks(map_.loop.start, rate));
+    transport_.loopEndPpq = g.tempo.quartersAt(samplesToFlicks(map_.loop.end, rate));
+  }
+}
+
+void Engine::processBlock(float* const* outputs, std::uint32_t channels,
+                          std::uint32_t frames) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  if (wantPlay_ && !rolling_ && epoch_ != 0 &&
+      clock_.readyEpoch.load(std::memory_order_acquire) == epoch_) {
+    rolling_ = true;
+  }
+  playing_.store(wantPlay_, std::memory_order_relaxed);
+  waiting_.store(wantPlay_ && !rolling_, std::memory_order_relaxed);
+  if (g != nullptr) {
+    collectKeyboard(*g);
+  }
+  std::uint32_t done = 0;
+  while (done < frames) {
+    std::uint32_t len = std::min(frames - done, maxBlock_);
+    if (rolling_) {
+      len = static_cast<std::uint32_t>(std::min<std::int64_t>(len, map_.runLength(k_)));
+    }
+    blockPos_ = map_.positionAt(k_);
+    blockFrames_ = len;
+    float* sub[8] = {};
+    const std::uint32_t ch = std::min<std::uint32_t>(channels, 8);
+    for (std::uint32_t c = 0; c < ch; ++c) {
+      sub[c] = outputs[c] + done;
+      std::fill_n(sub[c], len, 0.0f);
+    }
+    if (g != nullptr && !g->nodes.empty()) {
+      fillTransport(*g);
+      runGraph(*g, len);
+      Node& m = g->master();
+      if (ch >= 2) {
+        std::copy_n(m.post[0], len, sub[0]);
+        std::copy_n(m.post[1], len, sub[1]);
+      } else if (ch == 1) {
+        for (std::uint32_t i = 0; i < len; ++i) {
+          sub[0][i] = 0.5f * (m.post[0][i] + m.post[1][i]);
+        }
+      }
+      g->keyboardEvents.clear();  // as notas valem só para o primeiro pedaço
+    }
+    if (rolling_ && metronome_.load(std::memory_order_relaxed)) {
+      renderMetronome(sub, ch, len);
+    }
+    if (rolling_) {
+      k_ += len;
+      clock_.k.store(k_, std::memory_order_release);
+    }
+    done += len;
+  }
+  position_.store(map_.positionAt(k_), std::memory_order_relaxed);
+}
+
+void Engine::runGraph(CompiledGraph& g, std::uint32_t /*frames*/) noexcept {
+  for (const auto& [begin, end] : g.levels) {
+    const int count = end - begin;
+    if (count > 1 && workers_.threads() > 0) {
+      LevelContext ctx{this, &g, begin};
+      workers_.run(count, &processLevelNode, &ctx);
+    } else {
+      for (int i = begin; i < end; ++i) {
+        processNode(*g.nodes[static_cast<std::size_t>(i)]);
+      }
+    }
+  }
+}
+
+void Engine::readClips(Node& node) noexcept {
+  const std::int64_t pos = blockPos_;
+  const auto n = static_cast<int>(blockFrames_);
+  const std::int64_t end = pos + n;
+  for (const ClipSource& c : node.clips) {
+    if (c.start >= end || c.end <= pos) {
+      continue;
+    }
+    const ClipStream::ReadResult r =
+        c.stream->read(epoch_, k_, n, node.clipTmp[0], node.clipTmp[1]);
+    if (r == ClipStream::ReadResult::Underrun || r == ClipStream::ReadResult::NotReady) {
+      node.diskUnderruns.fetch_add(1, std::memory_order_relaxed);
+      diskUnderruns_.fetch_add(1, std::memory_order_relaxed);
+    }
+    const int from = static_cast<int>(std::max<std::int64_t>(0, c.start - pos));
+    const int to = static_cast<int>(std::min<std::int64_t>(n, c.end - pos));
+    const bool plain = c.gain == 1.0f && (c.fadeIn == 0 || pos + from - c.start >= c.fadeIn) &&
+                       (c.fadeOut == 0 || c.end - (pos + to) >= c.fadeOut);
+    for (int i = from; i < to; ++i) {
+      const float gain = plain ? 1.0f : clipGainAt(c, pos + i);
+      node.buf[0][i] += node.clipTmp[0][i] * gain;
+      node.buf[1][i] += node.clipTmp[1][i] * gain;
+    }
+  }
+}
+
+void Engine::mixInputs(Node& node) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  const auto n = static_cast<int>(blockFrames_);
+  for (Connection& conn : node.inputs) {
+    Node& src = *g->nodes[static_cast<std::size_t>(conn.source)];
+    const float g0 = conn.current;
+    const float g1 = src.audible ? conn.level : 0.0f;
+    conn.current = g1;
+    float* const* in = conn.preFader ? src.pre : src.post;
+    conn.delay.process(in[0], in[1], node.buf[0], node.buf[1], n, g0, g1);
+  }
+}
+
+void Engine::emitAutomation(Node& node) noexcept {
+  if (!rolling_) {
+    return;
+  }
+  const std::int64_t pos = blockPos_;
+  const auto n = static_cast<std::int64_t>(blockFrames_);
+  for (CompiledLane& lane : node.lanes) {
+    if (lane.kind != model::AutomationTargetKind::PluginParam || lane.insert < 0 ||
+        lane.points.empty()) {
+      continue;
+    }
+    plugins::ParamChangeBuffer& out = node.inserts[static_cast<std::size_t>(lane.insert)].params;
+    const auto push = [&](std::int64_t offset, double v) {
+      if (v == lane.lastSent) {
+        return;
+      }
+      if (!out.push({lane.param, static_cast<std::int32_t>(offset), v})) {
+        log::code(log::kCodeQueueFull, lane.param, 4);
+      }
+      lane.lastSent = v;
+    };
+    push(0, lane.valueAt(pos));
+    // Pontos dentro do bloco, com deslocamento exato; curvas não lineares em
+    // pedaços de 64 amostras (o plugin interpola linearmente entre pontos).
+    std::int64_t next = 64;
+    for (const CompiledLane::Point& p : lane.points) {
+      if (p.t <= pos) {
+        continue;
+      }
+      if (p.t >= pos + n) {
+        break;
+      }
+      while (next < p.t - pos) {
+        push(next, lane.valueAt(pos + next));
+        next += 64;
+      }
+      push(p.t - pos, p.value);
+      next = p.t - pos + 64;
+    }
+    while (next < n - 1) {
+      push(next, lane.valueAt(pos + next));
+      next += 64;
+    }
+    push(n - 1, lane.valueAt(pos + n - 1));
+  }
+}
+
+void Engine::runInserts(Node& node) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  emitAutomation(node);
+  const auto n = static_cast<int>(blockFrames_);
+  for (InsertSlot& ins : node.inserts) {
+    plugins::ProcessBlock b;
+    b.inputs = node.buf;
+    b.numInputChannels = 2;
+    b.outputs = node.scratch;
+    b.numOutputChannels = 2;
+    b.numFrames = n;
+    b.inEvents = node.receivesKeyboard && ins.instrument ? &g->keyboardEvents : nullptr;
+    b.inParams = &ins.params;
+    b.transport = &transport_;
+    ins.plugin->process(b);
+    for (int c = 0; c < 2; ++c) {
+      for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(node.scratch[c][i])) {
+          std::fill_n(node.scratch[c], n, 0.0f);
+          node.nonFinite.fetch_add(1, std::memory_order_relaxed);
+          nonFinite_.fetch_add(1, std::memory_order_relaxed);
+          log::code(log::kCodePluginNonFinite, c, static_cast<std::int64_t>(ins.slotId));
+          break;
+        }
+      }
+    }
+    std::swap(node.buf[0], node.scratch[0]);
+    std::swap(node.buf[1], node.scratch[1]);
+    ins.params.clear();
+  }
+}
+
+void Engine::applyFader(Node& node) noexcept {
+  const auto n = static_cast<int>(blockFrames_);
+  const std::int64_t pos = blockPos_;
+  const bool automated =
+      rolling_ && ((node.volumeLane >= 0 &&
+                    !node.lanes[static_cast<std::size_t>(node.volumeLane)].points.empty()) ||
+                   (node.panLane >= 0 &&
+                    !node.lanes[static_cast<std::size_t>(node.panLane)].points.empty()));
+  const auto gainsAt = [&](std::int64_t t, float* gl, float* gr) {
+    float vol = node.volume;
+    float pan = node.pan;
+    if (automated && node.volumeLane >= 0) {
+      const CompiledLane& l = node.lanes[static_cast<std::size_t>(node.volumeLane)];
+      if (!l.points.empty()) {
+        vol = model::dbToGain(model::normalizedToVolume(l.valueAt(t)));
+      }
+    }
+    if (automated && node.panLane >= 0) {
+      const CompiledLane& l = node.lanes[static_cast<std::size_t>(node.panLane)];
+      if (!l.points.empty()) {
+        pan = model::normalizedToPan(l.valueAt(t));
+      }
+    }
+    float l = 1.0f;
+    float r = 1.0f;
+    model::panGains(pan, &l, &r);
+    const float a = node.audible ? 1.0f : 0.0f;
+    *gl = vol * l * a;
+    *gr = vol * r * a;
+  };
+  const int chunk = automated ? 64 : n;
+  for (int start = 0; start < n; start += chunk) {
+    const int len = std::min(chunk, n - start);
+    float tl = 0.0f;
+    float tr = 0.0f;
+    gainsAt(pos + start + len, &tl, &tr);
+    const float sl = (tl - node.appliedL) / static_cast<float>(len);
+    const float sr = (tr - node.appliedR) / static_cast<float>(len);
+    float gl = node.appliedL;
+    float gr = node.appliedR;
+    for (int i = start; i < start + len; ++i) {
+      gl += sl;
+      gr += sr;
+      node.post[0][i] = node.buf[0][i] * gl;
+      node.post[1][i] = node.buf[1][i] * gr;
+    }
+    node.appliedL = tl;
+    node.appliedR = tr;
+  }
+  storeMax(node.peakL, peakOf(node.post[0], blockFrames_));
+  storeMax(node.peakR, peakOf(node.post[1], blockFrames_));
+}
+
+void Engine::processNode(Node& node) noexcept {
+  const std::uint32_t n = blockFrames_;
+  std::fill_n(node.buf[0], n, 0.0f);
+  std::fill_n(node.buf[1], n, 0.0f);
+  if (node.kind == NodeKind::Track) {
+    if (rolling_) {
+      readClips(node);
+    }
+  } else {
+    mixInputs(node);
+  }
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  const bool inputActive = peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f ||
+                           (node.receivesKeyboard && g->keyboardEvents.count > 0);
+  if (inputActive) {
+    node.silentSamples = 0;
+    node.suspended = false;
+  }
+  if (!node.suspended && !node.inserts.empty()) {
+    runInserts(node);
+    const bool outputActive = peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f;
+    if (!inputActive && !outputActive) {
+      // Cauda: entrada e saída em silêncio por mais que a maior cauda.
+      node.silentSamples += n;
+      if (node.maxTail != UINT32_MAX &&
+          node.silentSamples > static_cast<std::int64_t>(node.maxTail) + n) {
+        node.suspended = true;
+      }
+    } else if (outputActive) {
+      node.silentSamples = 0;
+    }
+  }
+  if (node.needsPre) {
+    // pre[] aponta para o resultado da cadeia (buf pode ter trocado com scratch).
+    node.pre[0] = node.buf[0];
+    node.pre[1] = node.buf[1];
+  }
+  applyFader(node);
+}
+
+void Engine::renderMetronome(float* const* outputs, std::uint32_t channels,
+                             std::uint32_t frames) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  if (g == nullptr || channels == 0) {
+    return;
+  }
+  const auto rate = static_cast<std::int64_t>(sampleRate_);
+  const std::int64_t pos = blockPos_;
+  const Flicks t0 = samplesToFlicks(pos, rate);
+  const Flicks t1 = samplesToFlicks(pos + frames, rate);
+  const model::TempoPoint& tp = g->tempo.at(t0);
+  const double beat = 4.0 / static_cast<double>(tp.denominator);
+  const double q0 = g->tempo.quartersAt(t0);
+  const double q1 = g->tempo.quartersAt(t1);
+  double qb = std::ceil(q0 / beat - 1e-9) * beat;
+  const int clickLen = static_cast<int>(sampleRate_ * 0.03);
+  std::uint32_t i = 0;
+  const auto renderUntil = [&](std::uint32_t stop) {
+    for (; i < stop; ++i) {
+      if (clickRemaining_ <= 0) {
+        continue;
+      }
+      const double env = static_cast<double>(clickRemaining_) / clickLen;
+      const auto s =
+          static_cast<float>(0.5 * env * env * std::sin(clickPhase_ * 2.0 * std::numbers::pi));
+      clickPhase_ += clickFreq_ / sampleRate_;
+      --clickRemaining_;
+      for (std::uint32_t c = 0; c < std::min<std::uint32_t>(channels, 2); ++c) {
+        outputs[c][i] += s;
+      }
+    }
+  };
+  while (qb < q1) {
+    const Flicks tb = g->tempo.timeAtQuarters(qb);
+    const std::int64_t offset =
+        std::clamp<std::int64_t>(flicksToSamples(tb, rate) - pos, 0, frames - 1);
+    renderUntil(static_cast<std::uint32_t>(offset));
+    const bool downbeat = std::fabs(g->tempo.barStartQuarters(tb) - qb) < 1e-6;
+    clickFreq_ = downbeat ? 1500.0 : 1000.0;
+    clickPhase_ = 0.0;
+    clickRemaining_ = clickLen;
+    qb += beat;
+  }
+  renderUntil(frames);
+}
+
+void Engine::waitForDisk(CompiledGraph& g, std::uint32_t frames) {
+  if (!wantPlay_) {
+    return;
+  }
+  // Pré-carga da época.
+  for (int i = 0; i < 20000 && epoch_ != 0 &&
+                  clock_.readyEpoch.load(std::memory_order_acquire) != epoch_;
+       ++i) {
+    Sleep(1);
+  }
+  const std::int64_t pos = map_.positionAt(k_);
+  const std::int64_t end = pos + frames;
+  for (auto& node : g.nodes) {
+    for (const ClipSource& c : node->clips) {
+      if (c.start >= end || c.end <= pos) {
+        continue;
+      }
+      for (int i = 0; i < 20000; ++i) {
+        if (c.stream->epoch() == epoch_ &&
+            c.stream->writeK() >= k_ + static_cast<std::int64_t>(frames)) {
+          break;
+        }
+        Sleep(1);
+      }
+    }
+  }
+}
+
+void Engine::renderOffline(float* const* outputs, std::uint32_t channels, std::uint32_t frames) {
+  offline_ = true;
+  applyCommands();
+  std::uint32_t done = 0;
+  while (done < frames) {
+    std::uint32_t n = std::min(frames - done, maxBlock_);
+    CompiledGraph* g = current_.load(std::memory_order_relaxed);
+    if (g != nullptr) {
+      waitForDisk(*g, n);
+      if (rolling_ || wantPlay_) {
+        n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, map_.runLength(k_)));
+      }
+    }
+    float* sub[8] = {};
+    for (std::uint32_t c = 0; c < std::min<std::uint32_t>(channels, 8); ++c) {
+      sub[c] = outputs[c] + done;
+    }
+    processBlock(sub, channels, n);
+    done += n;
+  }
+  offline_ = false;
+}
+
+}  // namespace naar::audio

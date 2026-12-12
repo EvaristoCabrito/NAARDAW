@@ -41,10 +41,11 @@ add_custom_target(naar_test_plugins DEPENDS
   naar-params naar-crash naar-hang naar-latency naar-nan naar-crash-scan naar-hang-scan)
 
 # --- Testes com os plugins: host, editor, trilha de teste e varredura --------
-add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp scanner_test.cpp)
+add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp scanner_test.cpp
+  engine_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
-  doctest::doctest)
+  naar_test_support doctest::doctest)
 target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_TEST_VST3_DIR="${NAAR_TEST_VST3_DIR}/$<CONFIG>"
   NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>")

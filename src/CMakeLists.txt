@@ -75,11 +75,21 @@ add_executable(naar-scan scanner/scan_main.cpp)
 target_link_libraries(naar-scan PRIVATE naar_scanner naar_plugins naar_platform)
 naar_target_defaults(naar-scan)
 
-# --- audio: trilha de teste da etapa 1 --------------------------------------
+# --- audio: motor, grafo, streaming de disco e leitura de mídia -------------
 add_library(naar_audio STATIC
   audio/simple_synth.h
-  audio/test_track_engine.h audio/test_track_engine.cpp)
-target_link_libraries(naar_audio PUBLIC naar_core naar_model naar_plugins naar_platform)
+  audio/test_track_engine.h audio/test_track_engine.cpp
+  audio/media_reader.h audio/media_reader.cpp
+  audio/clip_stream.h
+  audio/disk_streamer.h audio/disk_streamer.cpp
+  audio/graph.h
+  audio/graph_builder.h audio/graph_builder.cpp
+  audio/worker_pool.h audio/worker_pool.cpp
+  audio/engine.h audio/engine.cpp)
+target_include_directories(naar_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(naar_audio PUBLIC ${FFMPEG_LIBRARY_DIRS})
+target_link_libraries(naar_audio PUBLIC naar_core naar_model naar_plugins naar_platform
+  PRIVATE ${FFMPEG_LIBRARIES} synchronization)
 naar_target_defaults(naar_audio)
 
 # --- ui ---------------------------------------------------------------------

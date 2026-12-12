@@ -1,5 +1,11 @@
 find_package(doctest CONFIG REQUIRED)
 
+# Apoio comum: mídia de teste e render offline.
+add_library(naar_test_support STATIC common/render_support.h common/render_support.cpp)
+target_include_directories(naar_test_support PUBLIC common)
+target_link_libraries(naar_test_support PUBLIC naar_audio naar_model naar_platform)
+naar_target_defaults(naar_test_support)
+
 add_subdirectory(plugins)
 
 # --- Testes unitários: um arquivo por módulo --------------------------------
@@ -9,9 +15,10 @@ add_executable(naar_unit_tests
   unit/platform_test.cpp
   unit/audio_test.cpp
   unit/plugins_test.cpp
-  unit/model_test.cpp)
+  unit/model_test.cpp
+  unit/engine_test.cpp)
 target_link_libraries(naar_unit_tests PRIVATE naar_rtcheck naar_core naar_platform naar_plugins
-  naar_scanner naar_audio naar_studio vst3::pluginterfaces doctest::doctest)
+  naar_scanner naar_audio naar_studio naar_test_support vst3::pluginterfaces doctest::doctest)
 naar_target_defaults(naar_unit_tests)
 add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)
 
