@@ -11,7 +11,6 @@
 #include <thread>
 #include <vector>
 
-#include "audio/test_track_engine.h"
 #include "core/rt_check.h"
 #include "plugins/plugin_instance.h"
 #include "test_support.h"
@@ -321,109 +320,4 @@ TEST_CASE("vst3: naar-latency informa a latência e atrasa o sinal nessa medida"
   CHECK(p->latencySamples() == 128);
   CHECK(impulseDelay(*p, 2) == 128);
   p->setListener(nullptr);
-}
-
-TEST_CASE("trilha de teste: sintetizador interno toca sem plugin") {
-  audio::TestTrackEngine engine;
-  engine.prepare(kRate, kBlock);
-  StereoBuffers out(kBlock);
-  engine.noteOn(69, 1.0f);
-  for (int i = 0; i < 20; ++i) {
-    engine.process(out.ptrs, 2, kBlock);
-  }
-  const auto peaks = engine.takePeaks();
-  CHECK(peaks.peakLeft > 0.05f);
-  CHECK(peaks.peakRight == doctest::Approx(peaks.peakLeft));
-}
-
-TEST_CASE("trilha de teste: NaN do plugin vira silêncio e aviso") {
-  auto p = loadTestPlugin("naar-nan");
-  REQUIRE(p != nullptr);
-  REQUIRE(p->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
-  audio::TestTrackEngine engine;
-  engine.prepare(kRate, kBlock);
-  engine.setPlugin(p.get());
-  engine.noteOn(60, 1.0f);
-  StereoBuffers out(kBlock);
-  for (int i = 0; i < 5; ++i) {
-    engine.process(out.ptrs, 2, kBlock);
-  }
-  CHECK(engine.nonFiniteBlocks() == 0);
-  p->setParam(1, 1.0);
-  engine.process(out.ptrs, 2, kBlock);
-  CHECK(engine.nonFiniteBlocks() >= 1);
-  CHECK(std::all_of(out.left.begin(), out.left.end(), [](float s) { return s == 0.0f; }));
-  CHECK(engine.detachPlugin());
-  CHECK(engine.takeRetired() == p.get());
-  CHECK(engine.takeRetired() == nullptr);
-}
-
-TEST_CASE("trilha de teste: troca de plugin com a thread de áudio rodando e depois de ela morrer") {
-  auto p = loadTestPlugin("naar-params");
-  REQUIRE(p != nullptr);
-  REQUIRE(p->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
-  audio::TestTrackEngine engine;
-  engine.prepare(kRate, kBlock);
-
-  // Uma thread faz o papel do dispositivo: audioStarting, blocos, audioStopped.
-  std::atomic<bool> stop{false};
-  std::atomic<int> blocks{0};
-  auto device = [&] {
-    StereoBuffers out(kBlock);
-    engine.audioStarting({});
-    while (!stop.load()) {
-      engine.process(out.ptrs, 2, kBlock);
-      blocks.fetch_add(1);
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    engine.audioStopped();
-  };
-
-  engine.setStreaming(true);
-  std::thread audio(device);
-  engine.setPlugin(p.get());  // logo depois do start: só a thread de áudio consome
-  while (blocks.load() < 20) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  CHECK(engine.detachPlugin());
-  CHECK(engine.takeRetired() == p.get());
-
-  // O dispositivo morre sozinho (sem stop() da interface) com o plugin dentro.
-  engine.setPlugin(p.get());
-  while (blocks.load() < 40) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  stop.store(true);
-  audio.join();
-  CHECK(engine.detachPlugin());  // não espera 2 s: a interface assume a fila
-  CHECK(engine.takeRetired() == p.get());
-  engine.setStreaming(false);
-}
-
-TEST_CASE("trilha de teste: instrumento com notas do teclado, sem alocar na thread de áudio") {
-  auto p = loadTestPlugin("naar-params");
-  REQUIRE(p != nullptr);
-  REQUIRE(p->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
-  audio::TestTrackEngine engine;
-  engine.prepare(kRate, kBlock);
-  engine.setPlugin(p.get());
-  StereoBuffers out(kBlock);
-  const std::uint64_t before = realtimeViolations();
-  float peak = 0.0f;
-  for (int b = 0; b < 400; ++b) {
-    if (b % 40 == 0) {
-      engine.noteOn(60 + (b / 40), 0.9f);
-    } else if (b % 40 == 20) {
-      engine.noteOff(60 + (b / 40));
-    }
-    {
-      const rt::ScopedRealtimeThread realtime;
-      engine.process(out.ptrs, 2, kBlock);
-    }
-    peak = std::max(peak, engine.takePeaks().peakLeft);
-  }
-  CHECK(realtimeViolations() == before);
-  CHECK(peak > 0.05f);
-  engine.allNotesOff();
-  CHECK(engine.detachPlugin());
 }

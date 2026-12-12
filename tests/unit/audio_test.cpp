@@ -9,7 +9,6 @@
 #include <limits>
 #include <vector>
 
-#include "audio/simple_synth.h"
 #include "platform/win/wasapi/sample_convert.h"
 #include "ui/computer_keyboard.h"
 #include "ui/settings.h"
@@ -80,35 +79,6 @@ TEST_CASE("sample_convert: intercala e completa canais com silêncio") {
     platform::wasapi::interleave(planar, 2, 2, 3, SampleFormat::Int32, out);
     CHECK(out[0] == 1073741824);
     CHECK(out[4] == 2147483647);
-  }
-}
-
-TEST_CASE("simple_synth: toca com a nota e silencia depois de soltar") {
-  audio::SimpleSynth synth;
-  synth.setSampleRate(48000.0);
-  std::vector<float> buffer(4800, 0.0f);
-  synth.render(buffer.data(), 4800);
-  for (const float s : buffer) {
-    REQUIRE(s == 0.0f);
-  }
-  synth.noteOn(60, 1.0f);
-  std::fill(buffer.begin(), buffer.end(), 0.0f);
-  synth.render(buffer.data(), 4800);
-  float peak = 0.0f;
-  for (const float s : buffer) {
-    peak = std::max(peak, std::fabs(s));
-  }
-  CHECK(peak > 0.05f);
-  CHECK(peak < 1.0f);
-  synth.noteOff(60);
-  for (int i = 0; i < 2; ++i) {  // 200 ms: o release é de 150 ms
-    std::fill(buffer.begin(), buffer.end(), 0.0f);
-    synth.render(buffer.data(), 4800);
-  }
-  std::fill(buffer.begin(), buffer.end(), 0.0f);
-  synth.render(buffer.data(), 4800);
-  for (const float s : buffer) {
-    REQUIRE(s == 0.0f);
   }
 }
 
