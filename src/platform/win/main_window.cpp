@@ -1,6 +1,7 @@
 #include "platform/win/main_window.h"
 
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
@@ -33,12 +34,14 @@ namespace {
 constexpr UINT kMsgRedraw = WM_APP + 1;
 // A thread de criação do dispositivo D3D11 terminou (wParam = 1 se deu certo).
 constexpr UINT kMsgDeviceReady = WM_APP + 2;
+// O estúdio tem ações que abrem caixas do Windows: rodam fora de um quadro.
+constexpr UINT kMsgDeferred = WM_APP + 3;
 
 constexpr UINT_PTR kPerfTimer = 1;
 constexpr UINT_PTR kIdleTimer = 2;
-// Trilha de teste: idle() do plugin, medidores e eventos do dispositivo.
+// Estúdio: idle() dos plugins, grafo, salvamento automático e medidores. O
+// intervalo vem de Studio::timerIntervalMs() (sem temporizador quando parado).
 constexpr UINT_PTR kStudioTimer = 3;
-constexpr UINT kStudioIntervalMs = 33;
 constexpr UINT kPerfIntervalMs = 500;
 
 // Um quadro por evento, mais 2 para as animações do ImGui assentarem.
@@ -114,7 +117,8 @@ class MainWindow {
       const bool ok = gfx_.create();
       PostMessageW(hwnd_, kMsgDeviceReady, ok ? 1 : 0, 0);
     });
-    ShowWindow(hwnd_, SW_SHOWDEFAULT);
+    // Medições e testes não tomam o foco de quem está usando o computador.
+    ShowWindow(hwnd_, options_.studio.automatic ? SW_SHOWNOACTIVATE : SW_SHOWDEFAULT);
     UpdateWindow(hwnd_);
     windowShownMs_ = msSinceProcessStart();
     log::info("Abertura: janela visível em {:.1f} ms", windowShownMs_);
@@ -122,7 +126,11 @@ class MainWindow {
     HWND hwnd = hwnd_;
     studio_ = std::make_unique<ui::Studio>(hwnd_, dataDir(),
                                            [hwnd] { PostMessageW(hwnd, kMsgRedraw, 0, 0); });
-    studio_->start(options_.audio);
+    studio_->start(options_.studio);
+    DragAcceptFiles(hwnd_, TRUE);
+    if (studio_->quitRequested()) {
+      PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    }
     updateStudioTimer();
 
     int exitCode = 0;
@@ -244,13 +252,41 @@ class MainWindow {
           if (studio_->quitRequested()) {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
           }
-          updateStudioTimer();
+          afterStudioCall();
         }
         return 0;
       case kMsgRedraw:
         requestFrames(1);
         updateStudioTimer();
         return 0;
+      case kMsgDeferred:
+        if (studio_ != nullptr) {
+          studio_->runDeferred();
+          requestFrames(kFramesPerEvent);
+          updateStudioTimer();
+        }
+        return 0;
+      case WM_DROPFILES: {
+        auto* drop = reinterpret_cast<HDROP>(wp);  // NOLINT(performance-no-int-to-ptr)
+        POINT pt{};
+        DragQueryPoint(drop, &pt);
+        std::vector<std::filesystem::path> files;
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+          const UINT len = DragQueryFileW(drop, i, nullptr, 0);
+          std::wstring name(len, L'\0');
+          DragQueryFileW(drop, i, name.data(), len + 1);
+          files.emplace_back(name);
+        }
+        DragFinish(drop);
+        if (studio_ != nullptr) {
+          SetForegroundWindow(hwnd);
+          studio_->dropFiles(files, pt);
+          requestFrames(kFramesPerEvent);
+          afterStudioCall();
+        }
+        return 0;
+      }
       case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_KEYMENU) {
           return 0;  // Alt sozinho não abre o menu do sistema
@@ -258,6 +294,9 @@ class MainWindow {
         break;
       case WM_CLOSE:
         if (studio_ != nullptr) {
+          if (!studio_->confirmClose()) {
+            return 0;  // o usuário cancelou
+          }
           studio_->shutdown();  // editores e áudio saem antes da janela dona
         }
         DestroyWindow(hwnd);
@@ -387,10 +426,11 @@ class MainWindow {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    app_.drawFrame(perf_);
+    const unsigned dockspace = app_.drawFrame(perf_);
     if (studio_ != nullptr) {
-      studio_->draw();
+      studio_->draw(dockspace);
     }
+    app_.drawMenuBar();
     ImGui::Render();
 
     ID3D11DeviceContext* ctx = gfx_.context();
@@ -419,24 +459,42 @@ class MainWindow {
     if (!firstFrameDone_) {
       onFirstFrame();
     }
-    if (app_.quitRequested() || (studio_ != nullptr && studio_->quitRequested())) {
+    if (studio_ != nullptr && studio_->quitRequested()) {
       PostMessageW(hwnd_, WM_CLOSE, 0, 0);
     }
     updatePerfTimer();
+    afterStudioCall();
+  }
+
+  // Depois de algo que pode mudar o estúdio: título, ações adiadas e temporizador.
+  void afterStudioCall() {
+    if (studio_ == nullptr) {
+      return;
+    }
+    const std::wstring title = studio_->windowTitle();
+    if (title != title_) {
+      title_ = title;
+      SetWindowTextW(hwnd_, title_.c_str());
+    }
+    if (studio_->hasDeferred()) {
+      PostMessageW(hwnd_, kMsgDeferred, 0, 0);
+    }
     updateStudioTimer();
   }
 
   // O temporizador da trilha só existe enquanto há algo vivo (plugin, áudio,
   // varredura ou medição); parado, a thread da interface dorme (seção 10).
   void updateStudioTimer() {
-    const bool want = studio_ != nullptr && studio_->wantsTimer();
-    if (want && !studioTimerActive_) {
-      SetTimer(hwnd_, kStudioTimer, kStudioIntervalMs, nullptr);
-      studioTimerActive_ = true;
-    } else if (!want && studioTimerActive_) {
-      KillTimer(hwnd_, kStudioTimer);
-      studioTimerActive_ = false;
+    const unsigned ms = studio_ != nullptr ? studio_->timerIntervalMs() : 0;
+    if (ms == studioTimerMs_) {
+      return;
     }
+    if (ms == 0) {
+      KillTimer(hwnd_, kStudioTimer);
+    } else {
+      SetTimer(hwnd_, kStudioTimer, ms, nullptr);  // troca o intervalo se já existe
+    }
+    studioTimerMs_ = ms;
   }
 
   // Perda de dispositivo: recria dispositivo, swap chain e recursos do ImGui
@@ -579,9 +637,9 @@ class MainWindow {
       studio_->shutdown();
       studio_.reset();
     }
-    if (studioTimerActive_ && hwnd_ != nullptr) {
+    if (studioTimerMs_ != 0 && hwnd_ != nullptr) {
       KillTimer(hwnd_, kStudioTimer);
-      studioTimerActive_ = false;
+      studioTimerMs_ = 0;
     }
     if (perfTimerActive_ && hwnd_ != nullptr) {
       KillTimer(hwnd_, kPerfTimer);
@@ -610,7 +668,8 @@ class MainWindow {
   SwapChain swap_;
   ui::App app_;
   std::unique_ptr<ui::Studio> studio_;
-  bool studioTimerActive_ = false;
+  unsigned studioTimerMs_ = 0;
+  std::wstring title_;
   ui::PerfStats perf_;
   std::string iniPath_;
 

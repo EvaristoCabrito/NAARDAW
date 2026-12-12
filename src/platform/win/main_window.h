@@ -15,8 +15,9 @@ struct MainWindowOptions {
   int measureIdleSeconds = 0;
   // --out: arquivo JSON das medições.
   std::filesystem::path measureOut;
-  // --measure-audio N e companhia: toca a trilha de teste e grava os números.
-  ui::AudioMeasureOptions audio;
+  // Projeto a abrir, medição de áudio (--measure-audio N e companhia) e os
+  // modos de teste do estúdio.
+  ui::StudioOptions studio;
 };
 
 // Cria a janela principal (Win32 + D3D11 + Dear ImGui) e roda o laço de

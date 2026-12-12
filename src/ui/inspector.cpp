@@ -1,0 +1,478 @@
+#include "ui/inspector.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <format>
+#include <string>
+
+#include "platform/win/paths.h"
+#include "ui/live_control.h"
+
+namespace naar::ui {
+
+namespace edits = model::edits;
+using model::Id;
+using model::kNoId;
+
+namespace {
+
+std::string lower(std::string_view s) {
+  std::string out(s);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return out;
+}
+
+double ms(Flicks t) {
+  return static_cast<double>(t) * 1000.0 / static_cast<double>(kFlicksPerSecond);
+}
+Flicks fromMs(double v) {
+  return static_cast<Flicks>(std::llround(v * static_cast<double>(kFlicksPerSecond) / 1000.0));
+}
+
+std::string targetName(Session& s, const model::Track& t, const model::AutomationTarget& target) {
+  switch (target.kind) {
+    case model::AutomationTargetKind::Volume:
+      return "Volume";
+    case model::AutomationTargetKind::Pan:
+      return "Pan";
+    case model::AutomationTargetKind::PluginParam:
+      break;
+  }
+  std::string plugin = "?";
+  for (const model::PluginSlot& slot : t.inserts) {
+    if (slot.id == target.slot) {
+      plugin = slot.name;
+    }
+  }
+  std::string param = std::to_string(target.param);
+  if (plugins::IPluginInstance* p = s.instance(target.slot)) {
+    for (std::uint32_t i = 0; i < p->paramCount(); ++i) {
+      const plugins::ParamInfo info = p->paramInfo(i);
+      if (info.id == target.param) {
+        param = info.name;
+        break;
+      }
+    }
+  }
+  return plugin + ": " + param;
+}
+
+bool curveCombo(const char* label, model::CurveShape* shape) {
+  bool changed = false;
+  if (ImGui::BeginCombo(label, model::curveName(*shape))) {
+    for (const model::CurveShape c : {model::CurveShape::Linear, model::CurveShape::Smooth,
+                                      model::CurveShape::Fast, model::CurveShape::Slow}) {
+      if (ImGui::Selectable(model::curveName(c), c == *shape)) {
+        *shape = c;
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  return changed;
+}
+
+}  // namespace
+
+void InspectorView::draw(Session& s, EditorState& e,
+                         const std::vector<plugins::PluginDescription>& plugins, bool* open) {
+  if (!ImGui::Begin("Inspetor", open)) {
+    ImGui::End();
+    return;
+  }
+  e.prune(s.project());
+  // Controles com 55% da largura: o rótulo cabe à direita.
+  ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+  if (!e.selectedClips.empty()) {
+    clipPanel(s, e);
+    ImGui::Spacing();
+  }
+  if (s.project().findTrack(e.selectedTrack) != nullptr) {
+    trackPanel(s, e, plugins);
+  } else if (e.selectedClips.empty()) {
+    ImGui::TextDisabled("Selecione um clip ou uma trilha.");
+  }
+  ImGui::PopItemWidth();
+  ImGui::End();
+}
+
+void InspectorView::clipPanel(Session& s, EditorState& e) {
+  const model::Clip* c = s.project().clip(e.selectedClips.front());
+  if (c == nullptr) {
+    return;
+  }
+  ImGui::SeparatorText(e.selectedClips.size() > 1
+                           ? std::format("{} clips", e.selectedClips.size()).c_str()
+                           : "Clip");
+  const model::Media* m = s.project().findMedia(c->media);
+  if (m != nullptr) {
+    ImGui::TextWrapped(
+        "%s", platform::toUtf8(platform::fromUtf8Path(m->path).filename().wstring()).c_str());
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s", m->path.c_str());
+    }
+    if (const model::MediaStream* st = m->audioStream(c->stream)) {
+      ImGui::TextDisabled("%d Hz · %d canais", st->sampleRate, st->channels);
+    }
+    if (!s.mediaOnline(c->media)) {
+      ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Mídia offline");
+    }
+  }
+  const model::TempoMap& tempo = s.project().settings.tempo;
+  ImGui::Text("Início %s (%s)", formatTime(c->start).c_str(), formatBars(tempo, c->start).c_str());
+  ImGui::Text("Duração %s", formatTime(c->length).c_str());
+  if (c->linkGroup != kNoId) {
+    ImGui::TextDisabled("Vinculado (grupo %llu)", static_cast<unsigned long long>(c->linkGroup));
+  }
+
+  // Ganho (vale para toda a seleção; grava ao soltar).
+  float gain = 0.0f;
+  const LiveEdit lg = liveControl("Ganho", c->gainDb, &gain, [&](const char* l, float* v) {
+    return ImGui::SliderFloat(l, v, -48.0f, 24.0f, "%.1f dB", ImGuiSliderFlags_AlwaysClamp);
+  });
+  if (resetClicked()) {
+    gain = 0.0f;
+  }
+  if (lg == LiveEdit::Committed || resetClicked()) {
+    const std::vector<Id> sel = e.selectedClips;
+    s.edit("Ganho do clip", [&](model::Transaction& tx) { edits::setClipGain(tx, sel, gain); });
+  }
+
+  // Fades.
+  const Id clipId = c->id;
+  for (const bool in : {true, false}) {
+    ImGui::PushID(in ? "in" : "out");
+    const model::Fade& f = in ? c->fadeIn : c->fadeOut;
+    const model::Fade& other = in ? c->fadeOut : c->fadeIn;
+    float len = static_cast<float>(ms(f.length));
+    const float maxLen = static_cast<float>(ms(c->length - other.length));
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.27f);
+    const LiveEdit le = liveControl("##len", len, &len, [&](const char* l, float* v) {
+      return ImGui::DragFloat(l, v, 2.0f, 0.0f, maxLen, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
+    });
+    if (le == LiveEdit::Committed) {
+      const model::Fade nf{std::clamp<Flicks>(fromMs(len), 0, c->length - other.length), f.curve};
+      s.edit("Fade", [&](model::Transaction& tx) { edits::setFade(tx, clipId, in, nf); });
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.38f);
+    model::CurveShape shape = f.curve;
+    if (curveCombo("##curva", &shape)) {
+      const model::Fade nf{f.length, shape};
+      s.edit("Curva do fade", [&](model::Transaction& tx) { edits::setFade(tx, clipId, in, nf); });
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(in ? "Entrada" : "Saída");
+    ImGui::PopID();
+  }
+}
+
+void InspectorView::trackPanel(Session& s, EditorState& e,
+                               const std::vector<plugins::PluginDescription>& plugins) {
+  const model::Track& t = *s.project().findTrack(e.selectedTrack);
+  const bool master = t.kind == model::TrackKind::Master;
+  const Id id = t.id;
+  ImGui::SeparatorText(master ? "Master" : model::trackKindName(t.kind));
+  if (!master) {
+    if (nameTrack_ != id || !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+      std::snprintf(name_.data(), name_.size(), "%s", t.name.c_str());
+      nameTrack_ = id;
+    }
+    ImGui::InputText("Nome", name_.data(), name_.size());
+    if (ImGui::IsItemDeactivatedAfterEdit() && t.name != name_.data()) {
+      const std::string name = name_.data();
+      s.edit("Renomear", [&](model::Transaction& tx) {
+        if (model::Track* tr = tx.track(id)) {
+          tr->name = name;
+        }
+      });
+    }
+  }
+  float vol = 0.0f;
+  const LiveEdit lv = liveControl(
+      "Volume", model::volumeToNormalized(t.volumeDb), &vol, [&](const char* l, float* v) {
+        const std::string text = formatDb(model::normalizedToVolume(*v));
+        return ImGui::SliderFloat(l, v, 0.0f, 1.0f, text.c_str(), ImGuiSliderFlags_NoInput);
+      });
+  if (resetClicked()) {
+    applyVolume(s, id, LiveEdit::Committed, model::volumeToNormalized(0.0f));
+  } else {
+    applyVolume(s, id, lv, vol);
+  }
+  if (!master) {
+    float pan = 0.0f;
+    const LiveEdit lp = liveControl("Pan", t.pan, &pan, [&](const char* l, float* v) {
+      return ImGui::SliderFloat(l, v, -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_NoInput);
+    });
+    if (resetClicked()) {
+      applyPan(s, id, LiveEdit::Committed, 0.0f);
+    } else {
+      applyPan(s, id, lp, pan);
+    }
+  }
+  const Session::Meter m = s.meter(id);
+  ImGui::Text("Pico E %s · D %s", formatDb(model::gainToDb(m.left)).c_str(),
+              formatDb(model::gainToDb(m.right)).c_str());
+  insertsPanel(s, t, plugins);
+  if (!master) {
+    sendsPanel(s, t);
+  }
+  automationPanel(s, e, t);
+}
+
+void InspectorView::insertsPanel(Session& s, const model::Track& t,
+                                 const std::vector<plugins::PluginDescription>& plugins) {
+  const Id id = t.id;
+  ImGui::SeparatorText("Inserts");
+  for (std::size_t i = 0; i < t.inserts.size(); ++i) {
+    const model::PluginSlot& slot = t.inserts[i];
+    const Id sid = slot.id;
+    ImGui::PushID(static_cast<int>(sid));
+    bool on = !slot.bypass;
+    if (ImGui::Checkbox("##on", &on)) {
+      s.edit("Desligar plugin",
+             [&](model::Transaction& tx) { edits::setPluginBypass(tx, id, sid, !on); });
+    }
+    ImGui::SameLine();
+    const bool open = s.editorOpen(sid);
+    if (ImGui::Selectable(
+            slot.name.c_str(), open, ImGuiSelectableFlags_AllowDoubleClick,
+            ImVec2(ImGui::GetContentRegionAvail().x - 90.0f * ImGui::GetFontSize() / 16.0f, 0)) &&
+        ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      open ? s.closeEditor(sid) : s.openEditor(sid);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s · %s\nDois cliques: editor", slot.vendor.c_str(), slot.path.c_str());
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(i == 0);
+    if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
+      s.edit("Mover plugin",
+             [&](model::Transaction& tx) { edits::movePlugin(tx, id, sid, i - 1); });
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(i + 1 == t.inserts.size());
+    if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
+      s.edit("Mover plugin",
+             [&](model::Transaction& tx) { edits::movePlugin(tx, id, sid, i + 1); });
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x")) {
+      s.removePlugin(id, sid);
+      ImGui::PopID();
+      return;  // a lista mudou
+    }
+    const std::string err = s.slotError(sid);
+    if (!err.empty()) {
+      ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", err.c_str());
+    } else if (plugins::IPluginInstance* p = s.instance(sid)) {
+      if (p->latencySamples() > 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%u amostras", p->latencySamples());
+      }
+    }
+    ImGui::PopID();
+  }
+  if (ImGui::Button("+ Plugin")) {
+    pluginSearch_.fill('\0');
+    ImGui::OpenPopup("add_plugin");
+  }
+  if (ImGui::BeginDragDropTarget()) {
+    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragPlugin)) {
+      if (onPluginDrop) {
+        onPluginDrop(*static_cast<const int*>(p->Data), id);
+      }
+    }
+    ImGui::EndDragDropTarget();
+  }
+  ImGui::SameLine();
+  ImGui::TextDisabled("ou arraste do navegador");
+  if (ImGui::BeginPopup("add_plugin")) {
+    if (ImGui::IsWindowAppearing()) {
+      ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::InputTextWithHint("##busca", "Buscar", pluginSearch_.data(), pluginSearch_.size());
+    const std::string q = lower(pluginSearch_.data());
+    ImGui::BeginChild("lista", ImVec2(320.0f * ImGui::GetFontSize() / 16.0f,
+                                      240.0f * ImGui::GetFontSize() / 16.0f));
+    for (const plugins::PluginDescription& d : plugins) {
+      if (!q.empty() && lower(d.name).find(q) == std::string::npos &&
+          lower(d.vendor).find(q) == std::string::npos) {
+        continue;
+      }
+      ImGui::PushID(d.id.c_str());
+      if (ImGui::Selectable(d.name.c_str())) {
+        if (onInsertPlugin) {
+          onInsertPlugin(d, id);
+        }
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", d.vendor.c_str());
+      ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::EndPopup();
+  }
+}
+
+void InspectorView::sendsPanel(Session& s, const model::Track& t) {
+  const Id id = t.id;
+  ImGui::SeparatorText("Envios");
+  for (const model::Send& send : t.sends) {
+    const model::Track* bus = s.project().findTrack(send.target);
+    const Id sid = send.id;
+    ImGui::PushID(static_cast<int>(sid));
+    float level = 0.0f;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+    const LiveEdit le = liveControl(
+        "##nivel", model::volumeToNormalized(send.levelDb), &level, [&](const char* l, float* v) {
+          const std::string text = formatDb(model::normalizedToVolume(*v));
+          return ImGui::SliderFloat(l, v, 0.0f, 1.0f, text.c_str(), ImGuiSliderFlags_NoInput);
+        });
+    applySendLevel(s, id, sid, le, level);
+    ImGui::SameLine();
+    bool pre = send.preFader;
+    if (ImGui::Checkbox("pré", &pre)) {
+      s.edit("Envio pré/pós", [&](model::Transaction& tx) {
+        if (model::Track* tr = tx.track(id)) {
+          for (model::Send& sd : tr->sends) {
+            if (sd.id == sid) {
+              sd.preFader = pre;
+            }
+          }
+        }
+      });
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(bus != nullptr ? bus->name.c_str() : "?");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x")) {
+      s.edit("Remover envio", [&](model::Transaction& tx) { edits::removeSend(tx, id, sid); });
+      ImGui::PopID();
+      return;
+    }
+    ImGui::PopID();
+  }
+  if (ImGui::BeginCombo("##novo_envio", "Novo envio para...", ImGuiComboFlags_NoArrowButton)) {
+    bool any = false;
+    for (const model::Track& bus : s.project().tracks) {
+      if (bus.kind != model::TrackKind::Bus || bus.id == id) {
+        continue;
+      }
+      any = true;
+      const bool cycle = edits::wouldCreateCycle(s.project(), id, bus.id);
+      ImGui::BeginDisabled(cycle);
+      if (ImGui::Selectable(bus.name.c_str())) {
+        const Id b = bus.id;
+        s.edit("Novo envio", [&](model::Transaction& tx) { edits::addSend(tx, id, b); });
+      }
+      ImGui::EndDisabled();
+    }
+    if (!any) {
+      ImGui::TextDisabled("Crie um barramento primeiro");
+    }
+    ImGui::EndCombo();
+  }
+}
+
+void InspectorView::automationPanel(Session& s, EditorState& e, const model::Track& t) {
+  const Id id = t.id;
+  ImGui::SeparatorText("Automação (leitura)");
+  for (const model::AutomationLane& lane : t.automation) {
+    const Id lid = lane.id;
+    ImGui::PushID(static_cast<int>(lid));
+    bool read = lane.mode == model::AutomationMode::Read;
+    if (ImGui::Checkbox("##ler", &read)) {
+      const model::AutomationMode mode =
+          read ? model::AutomationMode::Read : model::AutomationMode::Off;
+      s.edit("Modo da automação",
+             [&](model::Transaction& tx) { edits::setLaneMode(tx, id, lid, mode); });
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Ler (ligado) ou ignorar (desligado)");
+    }
+    ImGui::SameLine();
+    const bool editing = e.autoTrack == id && e.autoTarget == lane.target;
+    const std::string label =
+        std::format("{} ({} pontos)", targetName(s, t, lane.target), lane.points.size());
+    if (ImGui::Selectable(
+            label.c_str(), editing, ImGuiSelectableFlags_None,
+            ImVec2(ImGui::GetContentRegionAvail().x - 30.0f * ImGui::GetFontSize() / 16.0f, 0))) {
+      e.autoTrack = editing ? kNoId : id;
+      e.autoTarget = lane.target;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x")) {
+      if (editing) {
+        e.autoTrack = kNoId;
+      }
+      s.edit("Apagar automação", [&](model::Transaction& tx) { edits::removeLane(tx, id, lid); });
+      ImGui::PopID();
+      return;
+    }
+    ImGui::PopID();
+  }
+  if (ImGui::Button("Volume")) {
+    e.autoTrack = id;
+    e.autoTarget = {model::AutomationTargetKind::Volume, kNoId, 0};
+  }
+  if (t.kind != model::TrackKind::Master) {
+    ImGui::SameLine();
+    if (ImGui::Button("Pan")) {
+      e.autoTrack = id;
+      e.autoTarget = {model::AutomationTargetKind::Pan, kNoId, 0};
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Parâmetro...")) {
+    paramSearch_.fill('\0');
+    ImGui::OpenPopup("param");
+  }
+  ImGui::TextDisabled("Clique na trilha para pôr pontos; botão direito apaga.");
+  if (ImGui::BeginPopup("param")) {
+    ImGui::InputTextWithHint("##busca", "Buscar parâmetro", paramSearch_.data(),
+                             paramSearch_.size());
+    const std::string q = lower(paramSearch_.data());
+    ImGui::BeginChild("lista", ImVec2(340.0f * ImGui::GetFontSize() / 16.0f,
+                                      260.0f * ImGui::GetFontSize() / 16.0f));
+    bool any = false;
+    for (const model::PluginSlot& slot : t.inserts) {
+      plugins::IPluginInstance* p = s.instance(slot.id);
+      if (p == nullptr) {
+        continue;
+      }
+      any = true;
+      ImGui::SeparatorText(slot.name.c_str());
+      for (std::uint32_t i = 0; i < p->paramCount(); ++i) {
+        const plugins::ParamInfo info = p->paramInfo(i);
+        if (info.readOnly || (!q.empty() && lower(info.name).find(q) == std::string::npos)) {
+          continue;
+        }
+        ImGui::PushID(static_cast<int>(slot.id));
+        ImGui::PushID(static_cast<int>(info.id));
+        if (ImGui::Selectable(info.name.c_str())) {
+          e.autoTrack = id;
+          e.autoTarget = {model::AutomationTargetKind::PluginParam, slot.id, info.id};
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+      }
+    }
+    if (!any) {
+      ImGui::TextDisabled("Nenhum plugin carregado nesta trilha");
+    }
+    ImGui::EndChild();
+    ImGui::EndPopup();
+  }
+}
+
+}  // namespace naar::ui

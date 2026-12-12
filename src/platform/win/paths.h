@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace naar::platform {
 
@@ -16,5 +17,9 @@ std::filesystem::path fontsDir();
 std::filesystem::path executablePath();
 
 std::string toUtf8(const std::wstring& text);
+std::wstring fromUtf8(std::string_view text);
+inline std::filesystem::path fromUtf8Path(std::string_view text) {
+  return std::filesystem::path(fromUtf8(text));
+}
 
 }  // namespace naar::platform

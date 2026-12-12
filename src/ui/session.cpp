@@ -1,0 +1,849 @@
+#include "ui/session.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <set>
+
+#include "audio/graph_builder.h"
+#include "audio/media_reader.h"
+#include "audio/worker_pool.h"
+#include "core/log.h"
+#include "model/edits.h"
+#include "platform/win/files.h"
+#include "platform/win/paths.h"
+
+namespace naar::ui {
+
+namespace fs = std::filesystem;
+using model::Id;
+
+struct Session::LiveSlot {
+  Id id = model::kNoId;
+  std::unique_ptr<plugins::IPluginInstance> plugin;
+  std::unique_ptr<SlotListener> listener;
+  std::unique_ptr<PluginEditorWindow> editor;
+  std::string error;
+  bool crashed = false;
+  // Reiniciar (latência ou barramentos mudaram) ou recarregar (o plugin
+  // pediu): primeiro sai do grafo, depois mexe na instância.
+  enum class Pending : std::uint8_t { None, Restart, Reload };
+  Pending pending = Pending::None;
+  std::uint64_t waitGeneration = 0;
+};
+
+class Session::SlotListener final : public plugins::IPluginListener {
+ public:
+  SlotListener(Session& session, LiveSlot& live) : session_(session), live_(live) {}
+  void latencyChanged() override { request(LiveSlot::Pending::Restart); }
+  void parametersChanged() override {}
+  void busesChanged() override { request(LiveSlot::Pending::Restart); }
+  void restartRequested() override { request(LiveSlot::Pending::Reload); }
+  void editorResizeRequested(plugins::EditorSize size) override {
+    if (live_.editor != nullptr) {
+      live_.editor->resizeToEditor(size);
+    }
+  }
+
+ private:
+  void request(LiveSlot::Pending p) {
+    if (p > live_.pending) {
+      live_.pending = p;
+      live_.waitGeneration = 0;
+    }
+    session_.graphDirty_ = true;
+  }
+  Session& session_;
+  LiveSlot& live_;
+};
+
+namespace {
+
+std::string utf8(const fs::path& p) {
+  return platform::toUtf8(p.wstring());
+}
+
+std::vector<model::Track*> allTracks(model::Project& p) {
+  std::vector<model::Track*> out;
+  out.reserve(p.tracks.size() + 1);
+  for (model::Track& t : p.tracks) {
+    out.push_back(&t);
+  }
+  out.push_back(&p.master);
+  return out;
+}
+
+std::uint64_t nowFileTime() {
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  return (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+}  // namespace
+
+Session::Session(fs::path dataDir, HWND owner, std::function<void()> wake,
+                 std::function<bool()> ensureAudio, std::function<void()> beforePlugins)
+    : dataDir_(std::move(dataDir)),
+      owner_(owner),
+      wake_(std::move(wake)),
+      ensureAudio_(std::move(ensureAudio)),
+      beforePlugins_(std::move(beforePlugins)),
+      project_(model::makeEmptyProject()),
+      disk_(engine_.clock()) {
+  untitledAutosave_ = untitledAutosaveFile(dataDir_);
+}
+
+Session::~Session() {
+  shutdown();
+}
+
+std::string Session::displayName() const {
+  return file_.empty() ? std::string("Sem título") : utf8(file_.stem());
+}
+
+// --- Projeto ---------------------------------------------------------------------
+
+void Session::resetProject(model::Project project, fs::path file) {
+  stop();
+  autosaveWriter_.wait();
+  // O salvamento automático do projeto que sai não vale mais (a interface já
+  // perguntou se era para salvar).
+  removeAutosave(autosaveFile());
+  removeSessionRecord(dataDir_);
+  for (auto& [id, live] : slots_) {
+    live->editor.reset();
+    buried_.push_back({std::move(live), engine_.requestedGeneration() + 1});
+  }
+  slots_.clear();
+  project_ = std::move(project);
+  undo_.clear();
+  undo_.markSaved();
+  file_ = std::move(file);
+  forcedDirty_ = false;
+  autosaveNeeded_ = false;
+  recoveredFrom_.reset();
+  cursor_ = 0;
+  located_ = false;
+  keyboardTrack_ = model::kNoId;
+  for (const model::Track& t : project_.tracks) {
+    if (t.kind == model::TrackKind::Audio) {
+      keyboardTrack_ = t.id;
+      break;
+    }
+  }
+  mediaOnline_.clear();
+  checkMedia();
+  graphDirty_ = true;
+  syncPlugins();
+  rebuildGraph();
+  if (prepared_) {
+    relocate();
+  }
+}
+
+void Session::newProject() {
+  resetProject(model::makeEmptyProject(), {});
+}
+
+bool Session::open(const fs::path& file, std::string* error) {
+  model::Project p;
+  if (!loadProject(file, &p, error)) {
+    return false;
+  }
+  resetProject(std::move(p), file);
+  log::info("Projeto aberto: {}", utf8(file));
+  return true;
+}
+
+bool Session::recover(const SessionRecord& record, std::string* error) {
+  model::Project p;
+  if (!loadProject(record.autosave, &p, error)) {
+    return false;
+  }
+  resetProject(std::move(p), record.project);
+  // O que foi recuperado ainda não está salvo em lugar nenhum além do
+  // .autosave antigo, que só sai depois do primeiro salvamento desta sessão.
+  forcedDirty_ = true;
+  recoveredFrom_ = record;
+  autosaveNeeded_ = true;
+  nextAutosave_ = std::chrono::steady_clock::now() + autosaveInterval_;
+  log::info("Projeto recuperado do salvamento automático: {}", utf8(record.autosave));
+  return true;
+}
+
+void Session::captureStates() {
+  for (model::Track* t : allTracks(project_)) {
+    for (model::PluginSlot& s : t->inserts) {
+      const auto it = slots_.find(s.id);
+      if (it == slots_.end() || it->second->plugin == nullptr || it->second->crashed) {
+        continue;
+      }
+      std::vector<std::uint8_t> bytes = it->second->plugin->saveState();
+      if (bytes.empty()) {
+        continue;
+      }
+      model::Blob blob(std::move(bytes));
+      if (!(blob == s.state)) {
+        // Fora do desfazer: o estado do plugin não é uma edição do projeto.
+        s.state = std::move(blob);
+      }
+    }
+  }
+}
+
+bool Session::save(std::string* error) {
+  if (file_.empty()) {
+    *error = "o projeto ainda não tem nome";
+    return false;
+  }
+  captureStates();
+  if (!saveProject(project_, file_, error)) {
+    return false;
+  }
+  undo_.markSaved();
+  forcedDirty_ = false;
+  autosaveNeeded_ = false;
+  autosaveWriter_.wait();
+  removeAutosave(autosaveFile());
+  removeSessionRecord(dataDir_);
+  if (recoveredFrom_) {
+    forgetSession(*recoveredFrom_);
+    recoveredFrom_.reset();
+  }
+  log::info("Projeto salvo: {}", utf8(file_));
+  return true;
+}
+
+bool Session::saveAs(const fs::path& file, std::string* error) {
+  const fs::path oldAutosave = autosaveFile();
+  const fs::path oldFile = file_;
+  file_ = file;
+  if (!save(error)) {
+    file_ = oldFile;
+    return false;
+  }
+  autosaveWriter_.wait();
+  removeAutosave(oldAutosave);
+  return true;
+}
+
+bool Session::commit(std::unique_ptr<model::Command> command) {
+  if (command == nullptr) {
+    return false;
+  }
+  undo_.push(std::move(command));
+  graphDirty_ = true;
+  if (!autosaveNeeded_) {
+    autosaveNeeded_ = true;
+    nextAutosave_ = std::chrono::steady_clock::now() + autosaveInterval_;
+  }
+  checkMedia();
+  if (wake_) {
+    wake_();
+  }
+  return true;
+}
+
+bool Session::undo() {
+  if (!undo_.undo(project_)) {
+    return false;
+  }
+  graphDirty_ = true;
+  autosaveNeeded_ = true;
+  checkMedia();
+  return true;
+}
+
+bool Session::redo() {
+  if (!undo_.redo(project_)) {
+    return false;
+  }
+  graphDirty_ = true;
+  autosaveNeeded_ = true;
+  checkMedia();
+  return true;
+}
+
+// --- Mídia -----------------------------------------------------------------------
+
+void Session::checkMedia() {
+  std::map<Id, bool> next;
+  for (const model::Media& m : project_.media) {
+    const auto it = mediaOnline_.find(m.id);
+    // Só olha o disco para mídia nova ou que estava offline.
+    next[m.id] = it != mediaOnline_.end() && it->second
+                     ? true
+                     : platform::fileStamp(platform::fromUtf8Path(m.path)).exists;
+  }
+  if (next != mediaOnline_) {
+    graphDirty_ = true;
+  }
+  mediaOnline_ = std::move(next);
+}
+
+bool Session::mediaOnline(Id media) const {
+  const auto it = mediaOnline_.find(media);
+  return it != mediaOnline_.end() && it->second;
+}
+
+std::vector<Id> Session::offlineMedia() const {
+  std::vector<Id> out;
+  for (const auto& [id, online] : mediaOnline_) {
+    if (!online) {
+      out.push_back(id);
+    }
+  }
+  return out;
+}
+
+Id Session::importMedia(model::Transaction& tx, const fs::path& file, std::string* error) {
+  model::Media m;
+  if (!audio::probeMedia(utf8(file), &m, error)) {
+    return model::kNoId;
+  }
+  if (m.audioStream(0) == nullptr) {
+    *error = "o arquivo não tem áudio";
+    return model::kNoId;
+  }
+  const Id id = model::edits::addMedia(tx, std::move(m));
+  mediaOnline_[id] = true;
+  return id;
+}
+
+bool Session::relinkMedia(Id media, const fs::path& file, std::string* error) {
+  model::Media m;
+  if (!audio::probeMedia(utf8(file), &m, error)) {
+    return false;
+  }
+  const bool ok = edit("Localizar mídia", [&](model::Transaction& tx) {
+    for (model::Media& old : tx.media()) {
+      if (old.id == media) {
+        m.id = old.id;
+        old = m;
+      }
+    }
+  });
+  mediaOnline_.erase(media);
+  checkMedia();
+  return ok;
+}
+
+// --- Áudio -----------------------------------------------------------------------
+
+void Session::prepareAudio(double sampleRate, std::uint32_t maxBlock, int workers) {
+  engine_.prepare(sampleRate, maxBlock,
+                  workers < 0 ? audio::WorkerPool::defaultThreads() : workers);
+  if (!disk_.running() || disk_.sampleRate() != static_cast<int>(sampleRate)) {
+    disk_.start(static_cast<int>(sampleRate));
+  }
+  prepared_ = true;
+  for (auto& [id, live] : slots_) {
+    if (live->plugin == nullptr) {
+      continue;
+    }
+    live->plugin->release();
+    if (!live->plugin->prepare(sampleRate, static_cast<int>(maxBlock),
+                               plugins::ProcessMode::Realtime)) {
+      live->error = std::format("recusou {} Hz com bloco de {}", sampleRate, maxBlock);
+    }
+  }
+  graphDirty_ = true;
+  syncPlugins();
+  rebuildGraph();
+  relocate();
+}
+
+// --- Transporte --------------------------------------------------------------------
+
+Flicks Session::position() const {
+  if (playing_ && prepared_) {
+    return samplesToFlicks(engine_.position(), static_cast<std::int64_t>(engine_.sampleRate()));
+  }
+  return cursor_;
+}
+
+void Session::locate(Flicks time) {
+  cursor_ = std::max<Flicks>(0, time);
+  if (!prepared_) {
+    located_ = false;
+    return;
+  }
+  const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
+  audio::LoopRange range;
+  range.enabled = loop_.enabled && loop_.end > loop_.start;
+  range.start = flicksToSamples(loop_.start, rate);
+  range.end = flicksToSamples(loop_.end, rate);
+  ++epoch_;
+  const std::int64_t at = flicksToSamples(cursor_, rate);
+  disk_.locate(epoch_, at, range);
+  engine_.locate(epoch_, at, range);
+  located_ = true;
+}
+
+void Session::relocate() {
+  locate(position());
+}
+
+void Session::play() {
+  if (playing_) {
+    return;
+  }
+  if (ensureAudio_ && !ensureAudio_()) {
+    return;
+  }
+  if (!prepared_) {
+    return;
+  }
+  if (!located_) {
+    locate(cursor_);
+  }
+  engine_.play();
+  playing_ = true;
+  if (wake_) {
+    wake_();
+  }
+}
+
+void Session::stop() {
+  if (!playing_) {
+    return;
+  }
+  cursor_ = position();
+  engine_.stop();
+  playing_ = false;
+}
+
+void Session::togglePlay() {
+  if (playing_) {
+    stop();
+  } else {
+    play();
+  }
+}
+
+void Session::setLoop(Loop loop) {
+  loop_ = loop;
+  if (prepared_) {
+    relocate();
+  }
+}
+
+void Session::setKeyboardTrack(Id track) {
+  if (track != keyboardTrack_) {
+    keyboardTrack_ = track;
+    graphDirty_ = true;
+  }
+}
+
+// --- Plugins -----------------------------------------------------------------------
+
+void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
+  if (beforePlugins_) {
+    beforePlugins_();
+  }
+  plugins::PluginDescription d;
+  d.format = plugins::PluginFormat::Vst3;
+  d.id = slot.pluginId;
+  d.name = slot.name;
+  d.vendor = slot.vendor;
+  d.path = slot.path;
+  std::string error;
+  live.plugin = plugins::createPluginInstance(d, &error);
+  if (live.plugin == nullptr) {
+    live.error = error.empty() ? "não carregou" : error;
+    log::error("Plugin \"{}\" não carregou: {}", slot.name, live.error);
+    return;
+  }
+  live.plugin->setListener(live.listener.get());
+  if (prepared_ && !live.plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
+                                         plugins::ProcessMode::Realtime)) {
+    live.error = "recusou o formato do áudio";
+  }
+  if (!slot.state.empty() && !live.plugin->loadState(slot.state.bytes())) {
+    live.error = "recusou o estado salvo";
+    log::warn("Plugin \"{}\" recusou o estado salvo", slot.name);
+  }
+}
+
+bool Session::usable(const LiveSlot& live) const {
+  return live.plugin != nullptr && live.pending == LiveSlot::Pending::None && !live.crashed &&
+         live.plugin->isPrepared();
+}
+
+void Session::syncPlugins() {
+  std::set<Id> inModel;
+  for (model::Track* t : allTracks(project_)) {
+    for (const model::PluginSlot& s : t->inserts) {
+      inModel.insert(s.id);
+      if (slots_.contains(s.id)) {
+        continue;
+      }
+      auto live = std::make_unique<LiveSlot>();
+      live->id = s.id;
+      live->listener = std::make_unique<SlotListener>(*this, *live);
+      createInstance(*live, s);
+      slots_[s.id] = std::move(live);
+    }
+  }
+  for (auto it = slots_.begin(); it != slots_.end();) {
+    if (inModel.contains(it->first)) {
+      ++it;
+      continue;
+    }
+    it->second->editor.reset();
+    // Sai do grafo no próximo; a instância só morre quando o motor adotar
+    // esse grafo.
+    buried_.push_back({std::move(it->second), engine_.requestedGeneration() + 1});
+    it = slots_.erase(it);
+    graphDirty_ = true;
+  }
+}
+
+plugins::IPluginInstance* Session::instance(Id slot) {
+  const auto it = slots_.find(slot);
+  return it == slots_.end() ? nullptr : it->second->plugin.get();
+}
+
+std::string Session::slotError(Id slot) const {
+  const auto it = slots_.find(slot);
+  if (it == slots_.end()) {
+    return {};
+  }
+  if (it->second->crashed) {
+    return std::format("o plugin caiu (exceção 0x{:08X})", it->second->plugin->crashCode());
+  }
+  return it->second->error;
+}
+
+Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescription& d,
+                         std::string* error) {
+  if (beforePlugins_) {
+    beforePlugins_();
+  }
+  auto live = std::make_unique<LiveSlot>();
+  live->listener = std::make_unique<SlotListener>(*this, *live);
+  live->plugin = plugins::createPluginInstance(d, error);
+  if (live->plugin == nullptr) {
+    return model::kNoId;
+  }
+  live->plugin->setListener(live->listener.get());
+  if (prepared_ &&
+      !live->plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
+                             plugins::ProcessMode::Realtime)) {
+    *error = std::format("o plugin recusou {} Hz com bloco de {}", engine_.sampleRate(),
+                         engine_.maxBlock());
+    return model::kNoId;
+  }
+  model::PluginSlot slot;
+  slot.pluginId = d.id;
+  slot.name = d.name;
+  slot.vendor = d.vendor;
+  slot.path = d.path;
+  Id id = model::kNoId;
+  edit("Inserir plugin", [&](model::Transaction& tx) {
+    id = model::edits::insertPlugin(tx, track, index, std::move(slot));
+  });
+  if (id == model::kNoId) {
+    *error = "trilha inexistente";
+    return model::kNoId;
+  }
+  live->id = id;
+  slots_[id] = std::move(live);
+  return id;
+}
+
+void Session::removePlugin(Id track, Id slot) {
+  captureStates();  // desfazer traz o plugin de volta com o estado de agora
+  edit("Remover plugin",
+       [&](model::Transaction& tx) { model::edits::removePlugin(tx, track, slot); });
+}
+
+void Session::openEditor(Id slot) {
+  const auto it = slots_.find(slot);
+  if (it == slots_.end()) {
+    return;
+  }
+  LiveSlot& live = *it->second;
+  if (live.plugin == nullptr || !live.plugin->hasEditor() || live.crashed) {
+    return;
+  }
+  if (live.editor != nullptr && live.editor->isOpen()) {
+    SetForegroundWindow(live.editor->hwnd());
+    return;
+  }
+  live.editor = std::make_unique<PluginEditorWindow>();
+  const std::string title = live.plugin->description().name + " — NAAR";
+  if (!live.editor->open(owner_, live.plugin.get(), title, [this] {
+        if (wake_) {
+          wake_();
+        }
+      })) {
+    live.editor.reset();
+    live.error = "o editor não abriu";
+  }
+}
+
+void Session::closeEditor(Id slot) {
+  const auto it = slots_.find(slot);
+  if (it != slots_.end()) {
+    it->second->editor.reset();
+  }
+}
+
+bool Session::editorOpen(Id slot) const {
+  const auto it = slots_.find(slot);
+  return it != slots_.end() && it->second->editor != nullptr && it->second->editor->isOpen();
+}
+
+// --- Grafo -------------------------------------------------------------------------
+
+void Session::rebuildGraph() {
+  audio::GraphBuildInput in;
+  in.project = &project_;
+  in.sampleRate = engine_.sampleRate();
+  in.maxBlock = engine_.maxBlock();
+  in.plugin = [this](Id slot) -> plugins::IPluginInstance* {
+    const auto it = slots_.find(slot);
+    return it != slots_.end() && usable(*it->second) ? it->second->plugin.get() : nullptr;
+  };
+  in.mediaOnline = [this](Id media) { return mediaOnline(media); };
+  in.streamer = disk_.running() ? &disk_ : nullptr;
+  in.keyboardTrack = keyboardTrack_;
+  engine_.setGraph(audio::buildGraph(in));
+  builtRevision_ = undo_.revision();
+  graphDirty_ = false;
+  ++graphRebuilds_;
+  for (auto& [id, live] : slots_) {
+    if (live->pending != LiveSlot::Pending::None && live->waitGeneration == 0) {
+      live->waitGeneration = engine_.requestedGeneration();
+    }
+  }
+}
+
+void Session::collectGarbage() {
+  while (engine_.takeRetired() != nullptr) {
+  }
+  const std::uint64_t applied = engine_.appliedGeneration();
+  std::erase_if(buried_, [&](Buried& b) {
+    if (b.generation > applied) {
+      return false;
+    }
+    if (b.slot->plugin != nullptr) {
+      b.slot->plugin->setListener(nullptr);
+      b.slot->plugin->release();
+    }
+    return true;
+  });
+}
+
+void Session::processPending() {
+  const std::uint64_t applied = engine_.appliedGeneration();
+  for (auto& [id, live] : slots_) {
+    if (live->pending == LiveSlot::Pending::None || live->waitGeneration == 0 ||
+        live->waitGeneration > applied || live->plugin == nullptr) {
+      continue;
+    }
+    if (live->pending == LiveSlot::Pending::Restart) {
+      live->plugin->release();
+      if (prepared_ &&
+          !live->plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
+                                 plugins::ProcessMode::Realtime)) {
+        live->error = "recusou o formato do áudio";
+      }
+      log::info("Plugin \"{}\" preparado de novo (latência {} amostras)",
+                live->plugin->description().name, live->plugin->latencySamples());
+    } else {
+      // Recarregar com o estado atual.
+      const std::vector<std::uint8_t> state = live->plugin->saveState();
+      live->editor.reset();
+      live->plugin->setListener(nullptr);
+      live->plugin->release();
+      live->plugin.reset();
+      model::PluginSlot slot;
+      for (model::Track* t : allTracks(project_)) {
+        for (model::PluginSlot& s : t->inserts) {
+          if (s.id == id) {
+            if (!state.empty()) {
+              s.state = model::Blob(state);
+            }
+            slot = s;
+          }
+        }
+      }
+      createInstance(*live, slot);
+    }
+    live->pending = LiveSlot::Pending::None;
+    live->waitGeneration = 0;
+    graphDirty_ = true;
+  }
+}
+
+// --- Salvamento automático -----------------------------------------------------------
+
+fs::path Session::autosaveFile() const {
+  return file_.empty() ? untitledAutosave_ : autosaveFileFor(file_);
+}
+
+void Session::writeAutosave() {
+  captureStates();
+  const fs::path target = autosaveFile();
+  autosaveWriter_.write(model::serializeProject(project_, target.parent_path()), target);
+  SessionRecord r;
+  r.autosave = target;
+  r.project = file_;
+  r.savedAt = nowFileTime();
+  writeSessionRecord(dataDir_, r);
+  autosaveNeeded_ = false;
+  autosavedRevision_ = undo_.revision();
+  if (recoveredFrom_) {
+    autosaveWriter_.wait();
+    if (recoveredFrom_->autosave != target) {
+      removeAutosave(recoveredFrom_->autosave);
+    }
+    std::error_code ec;
+    fs::remove(recoveredFrom_->recordFile, ec);
+    recoveredFrom_.reset();
+  }
+  log::info("Salvamento automático: {}", utf8(target));
+}
+
+void Session::maybeAutosave() {
+  if (!autosaveNeeded_ || !dirty()) {
+    return;
+  }
+  if (std::chrono::steady_clock::now() >= nextAutosave_) {
+    writeAutosave();
+    nextAutosave_ = std::chrono::steady_clock::now() + autosaveInterval_;
+  }
+}
+
+void Session::autosaveNow() {
+  writeAutosave();
+  autosaveWriter_.wait();
+}
+
+// --- Laço --------------------------------------------------------------------------
+
+bool Session::tick() {
+  bool changed = false;
+  collectGarbage();
+  processPending();
+  for (auto& [id, live] : slots_) {
+    if (live->plugin == nullptr) {
+      continue;
+    }
+    changed |= live->plugin->idle();
+    if (live->plugin->crashed() && !live->crashed) {
+      live->crashed = true;
+      live->editor.reset();
+      graphDirty_ = true;
+      changed = true;
+      log::error("Plugin \"{}\" caiu (0x{:08X}); a trilha segue sem ele",
+                 live->plugin->description().name, live->plugin->crashCode());
+    }
+  }
+  if (graphDirty_ || undo_.revision() != builtRevision_) {
+    syncPlugins();
+    rebuildGraph();
+    changed = true;
+  }
+  maybeAutosave();
+  return changed || playing_;
+}
+
+unsigned Session::timerIntervalMs() const {
+  bool editors = false;
+  bool pending = !buried_.empty();
+  for (const auto& [id, live] : slots_) {
+    editors = editors || (live->editor != nullptr && live->editor->isOpen());
+    pending = pending || live->pending != LiveSlot::Pending::None;
+  }
+  if (playing_ || editors || pending) {
+    return 33;
+  }
+  if (!slots_.empty()) {
+    return 250;  // latência, pedidos de reinício e quedas dos plugins
+  }
+  if (autosaveNeeded_ && dirty()) {
+    return 1000;
+  }
+  return 0;
+}
+
+void Session::shutdown() {
+  stop();
+  for (auto& [id, live] : slots_) {
+    live->editor.reset();
+  }
+  autosaveWriter_.wait();
+  removeAutosave(autosaveFile());
+  removeSessionRecord(dataDir_);
+  disk_.stop();
+  // O dispositivo já parou: nenhum grafo está em uso.
+  for (auto& [id, live] : slots_) {
+    if (live->plugin != nullptr) {
+      live->plugin->setListener(nullptr);
+      live->plugin->release();
+    }
+  }
+  for (Buried& b : buried_) {
+    if (b.slot->plugin != nullptr) {
+      b.slot->plugin->setListener(nullptr);
+      b.slot->plugin->release();
+    }
+  }
+  engine_.setGraph(std::make_unique<audio::CompiledGraph>());
+  collectGarbage();
+  slots_.clear();
+  buried_.clear();
+  peaks_.reset();
+}
+
+// --- Medidores ---------------------------------------------------------------------
+
+void Session::updateMeters() {
+  const auto now = std::chrono::steady_clock::now();
+  const float dt = metersAt_.time_since_epoch().count() == 0
+                       ? 0.0f
+                       : std::min(0.5f, std::chrono::duration<float>(now - metersAt_).count());
+  metersAt_ = now;
+  const float fall = std::pow(10.0f, -20.0f * dt / 20.0f);
+  for (auto& [id, m] : meters_) {
+    m.left *= fall;
+    m.right *= fall;
+  }
+  audio::CompiledGraph* g = prepared_ ? engine_.currentGraph() : nullptr;
+  if (g == nullptr) {
+    return;
+  }
+  for (const auto& node : g->nodes) {
+    const float l = node->peakL.exchange(0.0f, std::memory_order_relaxed);
+    const float r = node->peakR.exchange(0.0f, std::memory_order_relaxed);
+    Meter& m = meters_[node->trackId];
+    m.left = std::max(m.left, l);
+    m.right = std::max(m.right, r);
+    m.clipped = m.clipped || l > 1.0f || r > 1.0f;
+  }
+}
+
+Session::Meter Session::meter(Id track) const {
+  const auto it = meters_.find(track);
+  return it != meters_.end() ? it->second : Meter{};
+}
+
+void Session::resetClip(Id track) {
+  meters_[track].clipped = false;
+}
+
+std::shared_ptr<const Peaks> Session::peaks(Id media, int stream) {
+  const model::Media* m = project_.findMedia(media);
+  if (m == nullptr || !mediaOnline(media)) {
+    return nullptr;
+  }
+  if (peaks_ == nullptr) {
+    peaks_ = std::make_unique<PeakCache>(dataDir_ / L"peaks", wake_);
+  }
+  return peaks_->get(m->path, stream, m->quickHash);
+}
+
+}  // namespace naar::ui

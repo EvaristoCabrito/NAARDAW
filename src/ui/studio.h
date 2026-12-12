@@ -1,8 +1,8 @@
 #pragma once
 
-// Etapa 1 na thread da interface: dispositivo de áudio, varredura, navegador
-// de plugins, trilha de teste com teclado do computador e editor em janela
-// própria. Desenha com ImGui; tudo aqui roda na thread da interface.
+// A interface da etapa 2 na thread da interface: dispositivo de áudio,
+// varredura de plugins, o projeto (Session) e os painéis: transporte,
+// navegador, timeline, inspetor e mixer. Desenha com ImGui.
 
 #include <windows.h>
 
@@ -15,16 +15,23 @@
 #include <string>
 #include <vector>
 
-#include "audio/test_track_engine.h"
 #include "platform/audio_device.h"
 #include "plugins/plugin_instance.h"
 #include "scanner/scanner.h"
-#include "ui/plugin_editor_window.h"
+#include "ui/browser.h"
+#include "ui/editor_state.h"
+#include "ui/inspector.h"
+#include "ui/mixer.h"
+#include "ui/project_io.h"
+#include "ui/session.h"
 #include "ui/settings.h"
+#include "ui/shortcuts.h"
+#include "ui/timeline.h"
+#include "ui/transport_bar.h"
 
 namespace naar::ui {
 
-// --measure-audio: toca a trilha de teste por N segundos e grava os números.
+// --measure-audio: toca notas no plugin dado por N segundos e grava os números.
 struct AudioMeasureOptions {
   int seconds = 0;  // 0 = sem medição
   bool overrideMode = false;
@@ -32,9 +39,28 @@ struct AudioMeasureOptions {
   std::uint32_t blockSize = 0;
   std::uint32_t sampleRate = 0;
   std::wstring pluginPath;  // VST3 carregado na trilha durante a medição
-  // Por padrão a medição roda muda (volume 0, a cadeia inteira processa).
+  // Por padrão a medição roda muda (volume da trilha em silêncio; a cadeia
+  // inteira processa).
   bool audible = false;
   std::filesystem::path out;
+};
+
+struct StudioOptions {
+  AudioMeasureOptions measure;
+  std::filesystem::path openFile;  // projeto da linha de comando
+  int autosaveSeconds = 0;         // 0 = padrão da especificação (120 s)
+  // Teste do salvamento automático (critério 5 da etapa 2):
+  // --test-edits <mídia>: aplica uma sequência fixa de edições com a mídia,
+  // força o salvamento automático e grava o projeto em --test-ready; depois
+  // continua aberto até o processo ser morto.
+  std::filesystem::path testEditsMedia;
+  std::filesystem::path testReady;
+  // --recover-report <arquivo>: recupera a sessão que caiu, grava o projeto
+  // recuperado (JSON) e fecha.
+  std::filesystem::path recoverReport;
+  // Medição ou teste automático: a janela abre sem tomar o foco e fecha sem
+  // perguntar nada (uma tecla digitada nela por engano não trava o fechamento).
+  bool automatic = false;
 };
 
 // Números do áudio para o painel de desempenho.
@@ -55,33 +81,38 @@ struct AudioPerf {
   std::uint64_t nonFinite = 0;
 };
 
-class Studio final : public plugins::IPluginListener {
+class Studio {
  public:
   // wake: pede um quadro; pode ser chamado de qualquer thread.
   Studio(HWND window, std::filesystem::path dataDir, std::function<void()> wake);
-  ~Studio() override;
+  ~Studio();
   Studio(const Studio&) = delete;
   Studio& operator=(const Studio&) = delete;
 
-  // Lê configurações e o cache de plugins; confere plugins novos em segundo
-  // plano. Não abre o áudio (só quando a trilha precisa), salvo em medição.
-  void start(const AudioMeasureOptions& measure);
+  // Lê configurações, atalhos e o cache de plugins; confere plugins novos em
+  // segundo plano; abre o projeto pedido ou oferece recuperar uma sessão que
+  // caiu. Não abre o áudio (só ao tocar), salvo em medição.
+  void start(const StudioOptions& options);
   void shutdown();
 
-  // Dentro de um quadro do ImGui.
-  void draw();
+  // Dentro de um quadro do ImGui. dockspace: id do DockSpace da janela.
+  void draw(unsigned dockspace);
+  // Fora de um quadro: o que abre caixas de diálogo do Windows.
+  bool hasDeferred() const { return !deferred_.empty(); }
+  void runDeferred();
   // Pelo temporizador da janela. Devolve true se algo visível mudou.
   bool idle();
-  bool wantsTimer() const;
+  // 0 = nada vivo (sem temporizador); senão, o intervalo em ms.
+  unsigned timerIntervalMs() const;
   bool quitRequested() const { return quit_; }
   AudioPerf audioPerf() const;
+  // Título da janela ("Projeto* — NAAR").
+  std::wstring windowTitle() const;
 
-  // IPluginListener (thread da interface, de dentro de plugin->idle()).
-  void latencyChanged() override { needReprepare_ = true; }
-  void parametersChanged() override {}
-  void busesChanged() override { needReprepare_ = true; }
-  void restartRequested() override { needReload_ = true; }
-  void editorResizeRequested(plugins::EditorSize size) override { editor_.resizeToEditor(size); }
+  // Arquivos soltos do Explorer; point em coordenadas da área cliente.
+  void dropFiles(const std::vector<std::filesystem::path>& files, POINT point);
+  // Antes de fechar: pergunta sobre alterações não salvas. false = cancelar.
+  bool confirmClose();
 
  private:
   static void deviceNotify(void* context);
@@ -89,73 +120,86 @@ class Studio final : public plugins::IPluginListener {
   // Áudio.
   bool openAudio();
   void stopAudio();
-  void ensureAudio();
+  bool ensureAudio();
   bool pollDevice();
-  // Plugin da trilha.
-  void loadPlugin(const plugins::PluginDescription& description);
-  void removePlugin();
-  bool preparePlugin(plugins::IPluginInstance& plugin);
-  void reprepare();
-  void reloadWithState();
-  void saveState();
-  void restoreState();
-  std::filesystem::path statePath() const;
-  void openEditor();
-  // Varredura.
-  void rebuildLists();
-  // Desenho.
-  void drawMenu();
-  void drawBrowser();
-  void drawTrack();
-  void drawAudio();
-  void handleKeyboard();
-  // Medição.
-  void measureStep();
-  // completed: false se a janela fechou antes do tempo.
-  void finishMeasurement(bool completed);
   void ensureOle();
+  // Projeto.
+  bool confirmDiscard();
+  void newProject();
+  void openProject();
+  void openProjectFile(const std::filesystem::path& file);
+  bool save();
+  bool saveAs();
+  void importDialog();
+  void relinkDialog(model::Id media);
+  void insertPlugin(const plugins::PluginDescription& d, model::Id track);
+  void afterLoad();
+  void defer(std::function<void()> fn) { deferred_.push_back(std::move(fn)); }
+  // Desenho.
+  void setupLayout(unsigned dockspace);
+  void drawMenu();
+  void drawAudio();
+  void drawModals();
+  void handleShortcuts();
+  void handleKeyboard();
+  void releaseNotes();
+  // Medição e testes.
+  void startMeasurement();
+  void measureStep();
+  void finishMeasurement(bool completed);
+  void testEditsStep();
+  void writeRecoverReport();
 
   HWND window_;
   std::filesystem::path dataDir_;
   std::function<void()> wake_;
   Settings settings_;
   Settings edited_;  // valores do painel de áudio antes de "Aplicar"
+  Shortcuts shortcuts_;
+  StudioOptions options_;
 
   std::unique_ptr<platform::IAudioDevice> device_;
   bool audioWanted_ = false;
   std::string deviceError_;
   std::vector<platform::AudioDeviceInfo> devices_;
-  audio::TestTrackEngine engine_;
-  audio::TestTrackEngine::Meter meter_;
 
   std::unique_ptr<scanner::Scanner> scanner_;
-  std::uint64_t listVersion_ = ~0ull;
-  std::vector<plugins::PluginDescription> plugins_;
-  std::vector<scanner::ModuleEntry> problems_;  // bloqueados e falhos
-  std::vector<std::size_t> filtered_;
-  std::array<char, 128> search_{};
-  std::string lastSearch_;
+  std::unique_ptr<Session> session_;
+  EditorState editor_;
+  BrowserView browser_;
+  TimelineView timeline_;
+  MixerView mixer_;
+  InspectorView inspector_;
+  TransportBar transport_;
+  std::vector<std::function<void()>> deferred_;
+  bool runningDeferred_ = false;
 
-  std::unique_ptr<plugins::IPluginInstance> plugin_;
-  PluginEditorWindow editor_;
-  std::string pluginMessage_;
-  bool needReprepare_ = false;
-  bool needReload_ = false;
+  // Janelas e caixas.
+  bool showBrowser_ = true;
+  bool showTimeline_ = true;
+  bool showInspector_ = true;
+  bool showMixer_ = true;
+  bool showAudio_ = false;
+  bool layoutDone_ = false;
+  std::vector<SessionRecord> crashed_;
+  bool askRecover_ = false;
+  bool askOffline_ = false;
+  std::string message_;  // caixa de aviso
 
+  // Teclado musical.
+  bool musicalKeyboard_ = false;
   int octave_ = 4;
   int velocity_ = 100;
   std::array<int, 128> heldByKey_{};  // nota tocada por cada tecla (-1 = solta)
 
-  bool showBrowser_ = true;
-  bool showTrack_ = true;
-  bool showAudio_ = true;
-
-  AudioMeasureOptions measure_;
+  // Medição e testes.
   bool measuring_ = false;
+  model::Id measureSlot_ = model::kNoId;
   std::chrono::steady_clock::time_point measureEnd_;
   std::chrono::steady_clock::time_point nextStep_;
   int measureStep_ = 0;
   int measureNote_ = -1;
+  int testStep_ = -1;
   bool quit_ = false;
   bool oleInitialized_ = false;
 };

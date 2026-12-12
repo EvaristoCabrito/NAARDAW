@@ -43,26 +43,21 @@ void App::applyStyle(float dpiScale) {
   ImGui::GetStyle() = style;
 }
 
-void App::drawFrame(const PerfStats& stats) {
+unsigned App::drawFrame(const PerfStats& stats) {
   if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal)) {
     perfPanelVisible_ = !perfPanelVisible_;
   }
-  drawMenuBar();
-  ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+  const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
   if (perfPanelVisible_) {
     drawPerfPanel(stats);
   }
+  return dockspace;
 }
 
 void App::drawMenuBar() {
+  // Depois dos menus do estúdio: o item entra no fim do menu Exibir dele.
   if (!ImGui::BeginMainMenuBar()) {
     return;
-  }
-  if (ImGui::BeginMenu("Arquivo")) {
-    if (ImGui::MenuItem("Sair", "Alt+F4")) {
-      quitRequested_ = true;
-    }
-    ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Exibir")) {
     ImGui::MenuItem("Painel de desempenho", "Ctrl+Shift+P", &perfPanelVisible_);

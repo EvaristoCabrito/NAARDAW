@@ -45,17 +45,17 @@ class App {
   // Tema escuro único, escalado para o DPI do monitor (1.0 = 96 dpi).
   void applyStyle(float dpiScale);
 
-  void drawFrame(const PerfStats& stats);
+  // Área de encaixe e painel de desempenho. Devolve o id do DockSpace.
+  unsigned drawFrame(const PerfStats& stats);
+  // O item "Painel de desempenho" no menu Exibir (depois dos menus do estúdio).
+  void drawMenuBar();
 
   bool perfPanelVisible() const { return perfPanelVisible_; }
-  bool quitRequested() const { return quitRequested_; }
 
  private:
-  void drawMenuBar();
   void drawPerfPanel(const PerfStats& stats);
 
   bool perfPanelVisible_ = false;
-  bool quitRequested_ = false;
 };
 
 }  // namespace naar::ui

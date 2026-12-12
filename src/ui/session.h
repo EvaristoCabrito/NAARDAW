@@ -1,0 +1,212 @@
+#pragma once
+
+// O projeto aberto na thread da interface: modelo, desfazer, instâncias dos
+// plugins de cada slot, grafo de áudio, transporte, salvamento automático e
+// picos. Não desenha nada (os painéis em ui/ desenham a partir daqui).
+
+#include <windows.h>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "audio/disk_streamer.h"
+#include "audio/engine.h"
+#include "model/project.h"
+#include "model/undo.h"
+#include "plugins/plugin_instance.h"
+#include "ui/peaks.h"
+#include "ui/plugin_editor_window.h"
+#include "ui/project_io.h"
+
+namespace naar::ui {
+
+class Session {
+ public:
+  // wake: pede um quadro (qualquer thread). ensureAudio: liga o dispositivo
+  // (thread da interface); devolve false se não houver áudio. beforePlugins:
+  // chamado antes de carregar o primeiro plugin (OLE).
+  Session(std::filesystem::path dataDir, HWND owner, std::function<void()> wake,
+          std::function<bool()> ensureAudio, std::function<void()> beforePlugins);
+  ~Session();
+  Session(const Session&) = delete;
+  Session& operator=(const Session&) = delete;
+
+  // --- Projeto ----------------------------------------------------------------
+  model::Project& project() { return project_; }
+  const model::Project& project() const { return project_; }
+  const model::UndoStack& history() const { return undo_; }
+  const std::filesystem::path& file() const { return file_; }
+  bool dirty() const { return forcedDirty_ || undo_.dirty(); }
+  std::string displayName() const;
+
+  void newProject();
+  bool open(const std::filesystem::path& file, std::string* error);
+  bool recover(const SessionRecord& record, std::string* error);
+  bool save(std::string* error);
+  bool saveAs(const std::filesystem::path& file, std::string* error);
+  // Estados atuais dos plugins para dentro do modelo (antes de serializar).
+  void captureStates();
+
+  // Uma edição: fn recebe a transação; nada muda se fn não mexer em nada.
+  template <typename Fn>
+  bool edit(const char* name, Fn&& fn) {
+    model::Transaction tx(project_, name);
+    fn(tx);
+    return commit(tx.finish());
+  }
+  bool commit(std::unique_ptr<model::Command> command);
+  bool undo();
+  bool redo();
+
+  // Mídia offline (arquivo sumiu ou mudou de lugar).
+  bool mediaOnline(model::Id media) const;
+  std::vector<model::Id> offlineMedia() const;
+  bool relinkMedia(model::Id media, const std::filesystem::path& file, std::string* error);
+  // Lê o arquivo e acrescenta a mídia (ou devolve a que já existe).
+  model::Id importMedia(model::Transaction& tx, const std::filesystem::path& file,
+                        std::string* error);
+
+  // --- Áudio --------------------------------------------------------------------
+  audio::Engine& engine() { return engine_; }
+  // Com o dispositivo parado: novo formato.
+  // workers < 0: o padrão do WorkerPool.
+  void prepareAudio(double sampleRate, std::uint32_t maxBlock, int workers = -1);
+  bool audioPrepared() const { return prepared_; }
+  double sampleRate() const { return engine_.sampleRate(); }
+
+  // --- Transporte ---------------------------------------------------------------
+  void play();
+  void stop();
+  void togglePlay();
+  bool playing() const { return playing_; }
+  bool waitingForDisk() const { return playing_ && engine_.waiting(); }
+  // Cursor (parado) ou posição tocando.
+  Flicks position() const;
+  void locate(Flicks time);
+  struct Loop {
+    bool enabled = false;
+    Flicks start = 0;
+    Flicks end = 0;
+  };
+  const Loop& loop() const { return loop_; }
+  void setLoop(Loop loop);
+  void setMetronome(bool on) { engine_.setMetronome(on); }
+  bool metronome() const { return engine_.metronome(); }
+
+  // Trilha que recebe o teclado do computador (instrumentos).
+  model::Id keyboardTrack() const { return keyboardTrack_; }
+  void setKeyboardTrack(model::Id track);
+
+  // Medidores de pico por trilha (o master pelo id de project().master).
+  struct Meter {
+    float left = 0.0f;  // pico com queda de 20 dB/s
+    float right = 0.0f;
+    bool clipped = false;  // passou de 0 dBFS (zera com resetClip)
+  };
+  // Lê e zera os picos do grafo em uso. Uma vez por quadro.
+  void updateMeters();
+  Meter meter(model::Id track) const;
+  void resetClip(model::Id track);
+
+  // --- Plugins ------------------------------------------------------------------
+  plugins::IPluginInstance* instance(model::Id slot);
+  // Mensagem de erro do slot (plugin não encontrado, recusou o formato...).
+  std::string slotError(model::Id slot) const;
+  // Carrega e prepara o plugin; só então acrescenta o slot (desfazível).
+  model::Id insertPlugin(model::Id track, std::size_t index,
+                         const plugins::PluginDescription& description, std::string* error);
+  void removePlugin(model::Id track, model::Id slot);
+  void openEditor(model::Id slot);
+  void closeEditor(model::Id slot);
+  bool editorOpen(model::Id slot) const;
+
+  // --- Picos --------------------------------------------------------------------
+  // Picos do n-ésimo fluxo de áudio da mídia; nullptr enquanto calcula.
+  std::shared_ptr<const Peaks> peaks(model::Id media, int stream);
+
+  // --- Laço ---------------------------------------------------------------------
+  // Pelo temporizador da janela: idle dos plugins, grafos devolvidos,
+  // reconstrução do grafo, salvamento automático. true se algo visível mudou.
+  bool tick();
+  // 0: nada vivo; senão, intervalo pedido para tick() em ms.
+  unsigned timerIntervalMs() const;
+  void setAutosaveInterval(std::chrono::seconds interval) { autosaveInterval_ = interval; }
+  // Força o salvamento automático agora (testes).
+  void autosaveNow();
+  // Fechar: para o áudio do projeto, fecha editores, apaga o salvamento
+  // automático e o registro da sessão.
+  void shutdown();
+
+  std::uint64_t graphRebuilds() const { return graphRebuilds_; }
+
+ private:
+  struct LiveSlot;
+  class SlotListener;
+  struct Buried {
+    std::unique_ptr<LiveSlot> slot;
+    std::uint64_t generation = 0;
+  };
+
+  void resetProject(model::Project project, std::filesystem::path file);
+  void syncPlugins();
+  void createInstance(LiveSlot& live, const model::PluginSlot& slot);
+  bool usable(const LiveSlot& live) const;
+  void rebuildGraph();
+  void collectGarbage();
+  void processPending();
+  void maybeAutosave();
+  void writeAutosave();
+  std::filesystem::path autosaveFile() const;
+  void relocate();
+  void checkMedia();
+
+  std::filesystem::path dataDir_;
+  HWND owner_;
+  std::function<void()> wake_;
+  std::function<bool()> ensureAudio_;
+  std::function<void()> beforePlugins_;
+
+  model::Project project_;
+  model::UndoStack undo_;
+  std::filesystem::path file_;
+  bool forcedDirty_ = false;
+  std::map<model::Id, bool> mediaOnline_;
+
+  audio::Engine engine_;
+  audio::DiskStreamer disk_;
+  bool prepared_ = false;
+  std::uint64_t builtRevision_ = ~0ull;
+  bool graphDirty_ = true;
+  std::uint64_t graphRebuilds_ = 0;
+
+  std::map<model::Id, std::unique_ptr<LiveSlot>> slots_;
+  std::vector<Buried> buried_;
+
+  bool playing_ = false;
+  std::uint32_t epoch_ = 0;
+  bool located_ = false;
+  Flicks cursor_ = 0;
+  Loop loop_;
+  model::Id keyboardTrack_ = model::kNoId;
+  std::map<model::Id, Meter> meters_;
+  std::chrono::steady_clock::time_point metersAt_;
+
+  std::chrono::seconds autosaveInterval_{120};
+  std::chrono::steady_clock::time_point nextAutosave_;
+  std::uint64_t autosavedRevision_ = 0;
+  bool autosaveNeeded_ = false;
+  AutosaveWriter autosaveWriter_;
+  std::filesystem::path untitledAutosave_;
+  std::optional<SessionRecord> recoveredFrom_;
+
+  std::unique_ptr<PeakCache> peaks_;
+};
+
+}  // namespace naar::ui

@@ -1,0 +1,24 @@
+#pragma once
+
+// Barra de transporte (seção 10): tocar, parar, loop, posição em tempo e em
+// compassos, andamento, compasso e carga da CPU do áudio.
+
+#include "ui/editor_state.h"
+#include "ui/session.h"
+
+namespace naar::ui {
+
+struct TransportStatus {
+  float audioLoadPercent = 0.0f;  // carga do callback (último bloco medido)
+  bool audioRunning = false;
+  std::string audioError;
+  bool* musicalKeyboard = nullptr;
+  int octave = 4;
+};
+
+class TransportBar {
+ public:
+  void draw(Session& s, EditorState& e, const TransportStatus& status);
+};
+
+}  // namespace naar::ui

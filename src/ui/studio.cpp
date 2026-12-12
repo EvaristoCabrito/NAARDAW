@@ -1,25 +1,34 @@
 #include "ui/studio.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <ole2.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <yyjson.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cwctype>
 #include <format>
-#include <span>
 
 #include "core/log.h"
+#include "model/edits.h"
+#include "model/project_file.h"
+#include "platform/win/file_dialog.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "ui/computer_keyboard.h"
+#include "ui/edit_actions.h"
 
 namespace naar::ui {
 
 namespace fs = std::filesystem;
+namespace edits = model::edits;
+using model::Id;
+using model::kNoId;
 using plugins::PluginDescription;
 
 namespace {
@@ -27,33 +36,6 @@ namespace {
 constexpr std::uint32_t kSampleRates[] = {0, 44100, 48000, 88200, 96000, 192000};
 constexpr std::uint32_t kBlockSizes[] = {32, 64, 128, 256, 512, 1024, 2048};
 constexpr auto kMeasureStep = std::chrono::milliseconds(120);
-
-fs::path fromUtf8(const std::string& s) {
-  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-  std::wstring w(static_cast<std::size_t>(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-  return fs::path(w);
-}
-
-std::string lower(std::string_view s) {
-  std::string out(s);
-  std::transform(out.begin(), out.end(), out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out;
-}
-
-bool contains(const std::string& haystackLower, const std::string& needleLower) {
-  return needleLower.empty() || haystackLower.find(needleLower) != std::string::npos;
-}
-
-std::string sanitizeFileName(const std::string& name) {
-  std::string out;
-  for (const char c : name) {
-    const bool ok = std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '-' || c == '_';
-    out += ok ? c : '_';
-  }
-  return out.empty() ? "plugin" : out;
-}
 
 // Tecla física -> letra da posição no layout US (computer_keyboard.h).
 struct KeyMap {
@@ -81,6 +63,23 @@ const char* eventName(platform::DeviceEvent e) {
   }
 }
 
+const std::vector<platform::FileFilter>& projectFilters() {
+  static const std::vector<platform::FileFilter> f = {{L"Projetos NAAR", L"*.naar"}};
+  return f;
+}
+
+const std::vector<platform::FileFilter>& audioFilters() {
+  static const std::vector<platform::FileFilter> f = {
+      {L"Áudio", L"*.wav;*.w64;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.oga;*.opus"},
+      {L"Vídeo com áudio", L"*.mp4;*.mov;*.mkv;*.webm;*.mka"},
+      {L"Todos os arquivos", L"*.*"}};
+  return f;
+}
+
+bool writeJson(const fs::path& file, const std::string& json) {
+  return platform::writeFileAtomic(file, json);
+}
+
 }  // namespace
 
 Studio::Studio(HWND window, fs::path dataDir, std::function<void()> wake)
@@ -94,7 +93,7 @@ Studio::~Studio() {
   } catch (...) {
     // Destrutor não lança. shutdown() só pode lançar por falta de memória ao
     // gravar uma medição interrompida; o programa já está fechando.
-    OutputDebugStringA("NAAR: exceção ao encerrar a trilha de teste\n");
+    OutputDebugStringA("NAAR: exceção ao encerrar o estúdio\n");
   }
 }
 
@@ -105,61 +104,81 @@ void Studio::deviceNotify(void* context) {
   }
 }
 
-void Studio::start(const AudioMeasureOptions& measure) {
+void Studio::start(const StudioOptions& options) {
+  options_ = options;
   loadSettings(dataDir_ / L"settings.json", settings_);
   edited_ = settings_;
+  shortcuts_.load(dataDir_ / L"atalhos.json");
 
   scanner::ScanConfig config;
   config.cacheFile = dataDir_ / L"plugins.json";
   config.scanExe = platform::executablePath().parent_path() / L"naar-scan.exe";
   config.vst3Folders = scanner::defaultVst3Folders();
   for (const std::string& extra : settings_.extraVst3Folders) {
-    config.vst3Folders.emplace_back(fromUtf8(extra));
+    config.vst3Folders.emplace_back(platform::fromUtf8Path(extra));
   }
   scanner_ = std::make_unique<scanner::Scanner>(std::move(config));
   const bool cached = scanner_->loadCache();
   log::info("Cache de plugins: {}", cached ? "lido" : "ausente (primeira varredura)");
   // A abertura não varre: a conferência de módulos novos roda em segundo plano.
-  scanner_->startBackground(false, [this] {
-    if (wake_) {
-      wake_();
-    }
-  });
+  scanner_->startBackground(false, wake_);
 
-  measure_ = measure;
-  if (measure_.seconds > 0) {
-    if (measure_.overrideMode) {
-      settings_.audio.mode = measure_.mode;
+  session_ = std::make_unique<Session>(
+      dataDir_, window_, wake_, [this] { return ensureAudio(); }, [this] { ensureOle(); });
+  if (options_.autosaveSeconds > 0) {
+    session_->setAutosaveInterval(std::chrono::seconds(options_.autosaveSeconds));
+  }
+
+  browser_.wake = wake_;
+  browser_.onImportFile = [this](const fs::path& f) {
+    std::string errors;
+    actions::importFiles(*session_, editor_, {f}, editor_.selectedTrack, session_->position(),
+                         &errors);
+    if (!errors.empty()) {
+      message_ = errors;
     }
-    if (measure_.blockSize != 0) {
-      settings_.audio.blockSize = measure_.blockSize;
+  };
+  browser_.onInsertPlugin = [this](const PluginDescription& d) {
+    insertPlugin(d, editor_.selectedTrack);
+  };
+  browser_.onRelink = [this](Id media) { defer([this, media] { relinkDialog(media); }); };
+  const auto dropPlugin = [this](int index, Id track) {
+    if (const PluginDescription* d = browser_.plugin(index)) {
+      insertPlugin(*d, track);
     }
-    if (measure_.sampleRate != 0) {
-      settings_.audio.sampleRate = measure_.sampleRate;
+  };
+  timeline_.onPluginDrop = dropPlugin;
+  mixer_.onPluginDrop = dropPlugin;
+  inspector_.onPluginDrop = dropPlugin;
+  inspector_.onInsertPlugin = [this](const PluginDescription& d, Id track) {
+    insertPlugin(d, track);
+  };
+  {
+    wchar_t* music = nullptr;
+    fs::path folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Music, 0, nullptr, &music))) {
+      folder = music;
     }
-    edited_ = settings_;
-    if (!measure_.pluginPath.empty()) {
-      std::vector<PluginDescription> list;
-      std::string error;
-      if (plugins::vst3::describeModule(platform::toUtf8(measure_.pluginPath), false, list,
-                                        &error) &&
-          !list.empty()) {
-        loadPlugin(list.front());
-      } else {
-        log::error("Medição: o plugin não carregou: {}", error);
-      }
-    }
-    if (!measure_.audible) {
-      engine_.setGain(0.0f);
-    }
-    ensureAudio();
-    if (device_ != nullptr) {
-      device_->stats().reset();
-    }
-    measuring_ = true;
-    measureEnd_ = std::chrono::steady_clock::now() + std::chrono::seconds(measure_.seconds);
-    nextStep_ = std::chrono::steady_clock::now();
-    log::info("Medição de áudio por {} s", measure_.seconds);
+    CoTaskMemFree(music);
+    browser_.setFolder(folder);
+  }
+
+  if (!options_.recoverReport.empty()) {
+    writeRecoverReport();
+    return;
+  }
+  if (options_.measure.seconds > 0) {
+    startMeasurement();
+    return;
+  }
+  if (!options_.testEditsMedia.empty()) {
+    testStep_ = 0;
+    return;
+  }
+  crashed_ = findCrashedSessions(dataDir_);
+  askRecover_ = !crashed_.empty();
+  if (!options_.openFile.empty()) {
+    openProjectFile(options_.openFile);
   }
 }
 
@@ -171,11 +190,12 @@ void Studio::shutdown() {
   if (scanner_ != nullptr) {
     scanner_->cancel();
   }
-  editor_.close();
-  if (plugin_ != nullptr) {
-    removePlugin();
-  }
+  releaseNotes();
   stopAudio();
+  if (session_ != nullptr) {
+    session_->shutdown();  // o dispositivo já parou
+    session_.reset();
+  }
   device_.reset();
   scanner_.reset();
   if (oleInitialized_) {
@@ -184,7 +204,15 @@ void Studio::shutdown() {
   }
 }
 
-// --- Áudio ----------------------------------------------------------------
+// --- Áudio ------------------------------------------------------------------------
+
+void Studio::ensureOle() {
+  // Plugins, seus editores e as caixas de arquivo usam COM e OLE (arrastar e
+  // soltar, área de transferência). Só quando preciso: a abertura não paga.
+  if (!oleInitialized_) {
+    oleInitialized_ = SUCCEEDED(OleInitialize(nullptr));
+  }
+}
 
 bool Studio::openAudio() {
   ensureOle();  // o WASAPI usa COM na thread da interface
@@ -192,7 +220,7 @@ bool Studio::openAudio() {
     device_ = platform::createWasapiDevice(&Studio::deviceNotify, this);
   }
   device_->stop();
-  engine_.setStreaming(false);
+  session_->engine().setStreaming(false);
   device_->close();
   deviceError_.clear();
   std::string error;
@@ -202,13 +230,10 @@ bool Studio::openAudio() {
     return false;
   }
   const platform::AudioStreamFormat fmt = device_->format();
-  engine_.prepare(fmt.sampleRate, fmt.maxBlock);
-  if (plugin_ != nullptr) {
-    preparePlugin(*plugin_);
-  }
-  engine_.setStreaming(true);
-  if (!device_->start(&engine_, &error)) {
-    engine_.setStreaming(false);
+  session_->prepareAudio(fmt.sampleRate, fmt.maxBlock);
+  session_->engine().setStreaming(true);
+  if (!device_->start(&session_->engine(), &error)) {
+    session_->engine().setStreaming(false);
     deviceError_ = error;
     return false;
   }
@@ -218,17 +243,19 @@ bool Studio::openAudio() {
 void Studio::stopAudio() {
   if (device_ != nullptr) {
     device_->stop();
-    engine_.setStreaming(false);
+    if (session_ != nullptr) {
+      session_->engine().setStreaming(false);
+    }
     device_->close();
   }
-  engine_.allNotesOff();
 }
 
-void Studio::ensureAudio() {
+bool Studio::ensureAudio() {
   audioWanted_ = true;
   if (device_ == nullptr || !device_->isRunning()) {
-    openAudio();
+    return openAudio();
   }
+  return true;
 }
 
 bool Studio::pollDevice() {
@@ -240,199 +267,267 @@ bool Studio::pollDevice() {
     return false;
   }
   log::warn("Áudio: {}; reabrindo o dispositivo", eventName(event));
-  if (audioWanted_) {
-    openAudio();  // para, refaz o formato e o plugin, e reinicia
+  const bool wasPlaying = session_->playing();
+  session_->stop();
+  if (audioWanted_ && openAudio() && wasPlaying) {
+    session_->play();
   }
   return true;
 }
 
-// --- Plugin da trilha -----------------------------------------------------
+// --- Projeto ----------------------------------------------------------------------
 
-bool Studio::preparePlugin(plugins::IPluginInstance& plugin) {
-  double rate = 48000.0;
-  int maxBlock = 1024;
-  if (device_ != nullptr && device_->isOpen()) {
-    rate = device_->format().sampleRate;
-    maxBlock = static_cast<int>(device_->format().maxBlock);
+bool Studio::confirmDiscard() {
+  if (session_ == nullptr || !session_->dirty()) {
+    return true;
   }
-  if (!plugin.prepare(rate, maxBlock, plugins::ProcessMode::Realtime)) {
-    pluginMessage_ = std::format("O plugin recusou {} Hz com bloco de {}", rate, maxBlock);
+  const std::wstring text =
+      L"Salvar as alterações em \"" + platform::fromUtf8(session_->displayName()) + L"\"?";
+  const int answer = MessageBoxW(window_, text.c_str(), L"NAAR", MB_YESNOCANCEL | MB_ICONQUESTION);
+  if (answer == IDCANCEL) {
+    return false;
+  }
+  if (answer == IDYES) {
+    return save();
+  }
+  return true;
+}
+
+void Studio::newProject() {
+  if (!confirmDiscard()) {
+    return;
+  }
+  session_->newProject();
+  editor_ = EditorState{};
+}
+
+void Studio::openProject() {
+  if (!confirmDiscard()) {
+    return;
+  }
+  ensureOle();
+  const auto files = platform::openFileDialog(window_, L"Abrir projeto", projectFilters(), false);
+  if (!files.empty()) {
+    openProjectFile(files.front());
+  }
+}
+
+void Studio::openProjectFile(const fs::path& file) {
+  std::string error;
+  if (!session_->open(file, &error)) {
+    message_ = "Não foi possível abrir o projeto:\n" + error;
+    return;
+  }
+  editor_ = EditorState{};
+  afterLoad();
+}
+
+void Studio::afterLoad() {
+  // Mídia que sumiu: oferece localizar.
+  askOffline_ = !session_->offlineMedia().empty();
+  if (const Id kb = session_->keyboardTrack(); kb != kNoId) {
+    editor_.selectedTrack = kb;
+  }
+}
+
+bool Studio::save() {
+  if (session_->file().empty()) {
+    return saveAs();
+  }
+  std::string error;
+  if (!session_->save(&error)) {
+    message_ = "Não foi possível salvar:\n" + error;
     return false;
   }
   return true;
 }
 
-void Studio::ensureOle() {
-  // Plugins e seus editores usam arrastar e soltar e a área de transferência
-  // (OLE). Só aqui, e não na abertura: a abertura não paga por isso.
-  if (!oleInitialized_) {
-    oleInitialized_ = SUCCEEDED(OleInitialize(nullptr));
-  }
-}
-
-void Studio::loadPlugin(const PluginDescription& description) {
+bool Studio::saveAs() {
   ensureOle();
+  const fs::path initial = session_->file().empty()
+                               ? fs::path(platform::fromUtf8(session_->displayName() + ".naar"))
+                               : session_->file();
+  const auto file =
+      platform::saveFileDialog(window_, L"Salvar projeto", projectFilters(), L"naar", initial);
+  if (!file) {
+    return false;
+  }
   std::string error;
-  std::unique_ptr<plugins::IPluginInstance> instance =
-      plugins::createPluginInstance(description, &error);
-  if (instance == nullptr) {
-    pluginMessage_ = "Não carregou: " + error;
-    log::error("Plugin \"{}\" não carregou: {}", description.name, error);
-    return;
+  if (!session_->saveAs(*file, &error)) {
+    message_ = "Não foi possível salvar:\n" + error;
+    return false;
   }
-  removePlugin();
-  instance->setListener(this);
-  if (!audioWanted_ || device_ == nullptr || !device_->isRunning()) {
-    audioWanted_ = true;
-    openAudio();  // prepara a trilha com o formato do dispositivo
-  }
-  if (!preparePlugin(*instance)) {
-    return;
-  }
-  engine_.setPlugin(instance.get());
-  plugin_ = std::move(instance);
-  pluginMessage_ = std::format("Carregado: {} ({})", plugin_->description().name,
-                               plugins::formatName(plugin_->description().format));
-  log::info("Trilha de teste: \"{}\" carregado", plugin_->description().name);
+  return true;
 }
 
-void Studio::removePlugin() {
-  editor_.close();
-  if (plugin_ == nullptr) {
+void Studio::importDialog() {
+  ensureOle();
+  const auto files = platform::openFileDialog(window_, L"Importar áudio", audioFilters(), true);
+  if (files.empty()) {
     return;
   }
-  if (!engine_.detachPlugin()) {
-    // O áudio não confirmou: o plugin ainda pode estar em uso. Fica vivo.
-    log::error("Plugin \"{}\" não pôde sair do áudio; ficará carregado",
-               plugin_->description().name);
-    static std::vector<std::unique_ptr<plugins::IPluginInstance>> stuck;
-    stuck.push_back(std::move(plugin_));
-    return;
-  }
-  while (engine_.takeRetired() != nullptr) {
-  }
-  plugin_->setListener(nullptr);
-  plugin_->release();
-  plugin_.reset();
-}
-
-void Studio::reprepare() {
-  if (plugin_ == nullptr) {
-    return;
-  }
-  if (!engine_.detachPlugin()) {
-    return;
-  }
-  while (engine_.takeRetired() != nullptr) {
-  }
-  plugin_->release();
-  if (preparePlugin(*plugin_)) {
-    engine_.setPlugin(plugin_.get());
-  }
-  log::info("Plugin \"{}\" preparado de novo (latência {} amostras)", plugin_->description().name,
-            plugin_->latencySamples());
-}
-
-void Studio::reloadWithState() {
-  if (plugin_ == nullptr) {
-    return;
-  }
-  const std::vector<std::uint8_t> state = plugin_->saveState();
-  const PluginDescription description = plugin_->description();
-  removePlugin();
-  loadPlugin(description);
-  if (plugin_ != nullptr) {
-    const bool ok = plugin_->loadState(state);
-    pluginMessage_ = ok ? std::format("Recarregado com o estado ({} bytes)", state.size())
-                        : "Recarregado, mas o plugin recusou o estado";
+  std::string errors;
+  actions::importFiles(*session_, editor_, files, editor_.selectedTrack, session_->position(),
+                       &errors);
+  if (!errors.empty()) {
+    message_ = "Alguns arquivos não entraram:\n" + errors;
   }
 }
 
-fs::path Studio::statePath() const {
-  return dataDir_ / L"states" / (sanitizeFileName(plugin_->description().name) + ".bin");
+void Studio::relinkDialog(Id media) {
+  ensureOle();
+  const model::Media* m = session_->project().findMedia(media);
+  if (m == nullptr) {
+    return;
+  }
+  const std::wstring title = L"Localizar " + platform::fromUtf8Path(m->path).filename().wstring();
+  const auto files = platform::openFileDialog(window_, title, audioFilters(), false);
+  if (files.empty()) {
+    return;
+  }
+  std::string error;
+  if (!session_->relinkMedia(media, files.front(), &error)) {
+    message_ = "Não foi possível usar o arquivo:\n" + error;
+  }
 }
 
-void Studio::saveState() {
-  if (plugin_ == nullptr) {
+void Studio::insertPlugin(const PluginDescription& d, Id track) {
+  if (session_->project().findTrack(track) == nullptr) {
+    track = actions::addTrack(*session_, editor_, model::TrackKind::Audio);
+  }
+  const model::Track* t = session_->project().findTrack(track);
+  ensureAudio();  // o plugin entra já preparado no formato do dispositivo
+  std::string error;
+  const Id slot = session_->insertPlugin(track, t->inserts.size(), d, &error);
+  if (slot == kNoId) {
+    message_ = std::format("\"{}\" não carregou:\n{}", d.name, error);
     return;
   }
-  const std::vector<std::uint8_t> state = plugin_->saveState();
-  const fs::path path = statePath();
-  const bool ok =
-      !state.empty() &&
-      platform::writeFileAtomic(
-          path, std::string_view(reinterpret_cast<const char*>(state.data()), state.size()));
-  pluginMessage_ = ok ? std::format("Estado salvo: {} bytes em {}", state.size(),
-                                    platform::toUtf8(path.wstring()))
-                      : "Não foi possível salvar o estado";
+  editor_.selectedTrack = track;
+  if (d.isInstrument) {
+    session_->setKeyboardTrack(track);
+  }
 }
 
-void Studio::restoreState() {
-  if (plugin_ == nullptr) {
+void Studio::dropFiles(const std::vector<fs::path>& files, POINT point) {
+  if (session_ == nullptr || files.empty()) {
     return;
   }
-  const auto data = platform::readFile(statePath());
-  if (!data) {
-    pluginMessage_ = "Nenhum estado salvo para este plugin";
-    return;
-  }
-  const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(data->data()),
-                                            data->size());
-  pluginMessage_ = plugin_->loadState(bytes)
-                       ? std::format("Estado restaurado ({} bytes)", data->size())
-                       : "O plugin recusou o estado salvo";
-}
-
-void Studio::openEditor() {
-  if (plugin_ == nullptr || editor_.isOpen()) {
-    return;
-  }
-  const std::string title = plugin_->description().name + " — NAAR";
-  if (!editor_.open(window_, plugin_.get(), title, [this] {
-        if (wake_) {
-          wake_();
+  // Um projeto solto: abre.
+  for (const fs::path& f : files) {
+    std::wstring ext = f.extension().wstring();
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
+    if (ext == L".naar") {
+      defer([this, file = f.wstring()] {
+        if (confirmDiscard()) {
+          openProjectFile(fs::path(file));
         }
-      })) {
-    pluginMessage_ = "O editor não abriu";
+      });
+      return;
+    }
+  }
+  std::vector<fs::path> media;
+  std::string errors;
+  for (const fs::path& f : files) {
+    if (actions::isImportable(f)) {
+      media.push_back(f);
+    } else {
+      errors += platform::toUtf8(f.filename().wstring()) + ": formato não aceito\n";
+    }
+  }
+  Flicks at = session_->position();
+  Id track = kNoId;
+  const ImVec2 p(static_cast<float>(point.x), static_cast<float>(point.y));
+  if (!timeline_.hitTest(p, &at, &track)) {
+    at = session_->position();
+    track = kNoId;
+  }
+  if (!media.empty()) {
+    actions::importFiles(*session_, editor_, media, track, at, &errors);
+  }
+  if (!errors.empty()) {
+    message_ = "Alguns arquivos não entraram:\n" + errors;
+  }
+  if (wake_) {
+    wake_();
   }
 }
 
-// --- Laço -----------------------------------------------------------------
+bool Studio::confirmClose() {
+  if (options_.automatic) {
+    return true;  // modos automáticos não perguntam
+  }
+  return confirmDiscard();
+}
 
-bool Studio::wantsTimer() const {
-  const bool audioRunning = device_ != nullptr && device_->isRunning();
-  return plugin_ != nullptr || measuring_ || audioRunning ||
-         (scanner_ != nullptr && scanner_->scanning());
+std::wstring Studio::windowTitle() const {
+  if (session_ == nullptr) {
+    return L"NAAR";
+  }
+  return platform::fromUtf8(session_->displayName()) + (session_->dirty() ? L"*" : L"") +
+         L" — NAAR";
+}
+
+void Studio::runDeferred() {
+  if (runningDeferred_) {
+    return;  // uma caixa já está aberta; o resto espera
+  }
+  runningDeferred_ = true;
+  while (!deferred_.empty()) {
+    auto fn = std::move(deferred_.front());
+    deferred_.erase(deferred_.begin());
+    fn();
+  }
+  runningDeferred_ = false;
+  if (wake_) {
+    wake_();
+  }
+}
+
+// --- Laço -------------------------------------------------------------------------
+
+unsigned Studio::timerIntervalMs() const {
+  unsigned ms = session_ != nullptr ? session_->timerIntervalMs() : 0;
+  const auto want = [&ms](unsigned v) { ms = ms == 0 ? v : std::min(ms, v); };
+  if (measuring_ || testStep_ >= 0) {
+    want(33);
+  }
+  if (device_ != nullptr && device_->isRunning() && session_ != nullptr) {
+    // Medidores caindo ou notas tocando: quadros até o silêncio.
+    bool sound = false;
+    for (const int n : heldByKey_) {
+      sound = sound || n >= 0;
+    }
+    const Session::Meter m = session_->meter(session_->project().master.id);
+    sound = sound || m.left > 1e-4f || m.right > 1e-4f;
+    if (sound) {
+      want(33);
+    }
+  }
+  if (scanner_ != nullptr && scanner_->scanning()) {
+    want(250);
+  }
+  return ms;
 }
 
 bool Studio::idle() {
   bool changed = false;
-  if (plugin_ != nullptr) {
-    changed |= plugin_->idle();
-  }
-  if (needReload_) {
-    needReload_ = false;
-    needReprepare_ = false;
-    reloadWithState();
-    changed = true;
-  }
-  if (needReprepare_) {
-    needReprepare_ = false;
-    reprepare();
-    changed = true;
+  if (session_ != nullptr) {
+    changed |= session_->tick();
   }
   changed |= pollDevice();
   if (device_ != nullptr && device_->isRunning()) {
-    const auto peaks = engine_.takePeaks();
-    meter_.peakLeft = std::max(peaks.peakLeft, meter_.peakLeft * 0.8f);
-    meter_.peakRight = std::max(peaks.peakRight, meter_.peakRight * 0.8f);
-    changed = true;
+    changed = true;  // medidores
   }
-  if (scanner_ != nullptr && scanner_->version() != listVersion_) {
+  if (browser_.refreshPlugins(scanner_.get())) {
     changed = true;
   }
   if (measuring_) {
     measureStep();
+  }
+  if (testStep_ >= 0) {
+    testEditsStep();
+    changed = true;
   }
   return changed;
 }
@@ -457,253 +552,206 @@ AudioPerf Studio::audioPerf() const {
   p.callbacks = s.callbacks.load();
   p.underruns = s.underruns.load();
   p.overloads = s.overloads.load();
-  p.nonFinite = engine_.nonFiniteBlocks();
+  p.nonFinite = session_ != nullptr ? session_->engine().nonFiniteBlocks() : 0;
   return p;
 }
 
-// --- Varredura ------------------------------------------------------------
+// --- Desenho ----------------------------------------------------------------------
 
-void Studio::rebuildLists() {
-  const std::string query = lower(search_.data());
-  if (scanner_ != nullptr && scanner_->version() != listVersion_) {
-    listVersion_ = scanner_->version();
-    const scanner::PluginCache cache = scanner_->snapshot();
-    plugins_.clear();
-    problems_.clear();
-    for (const scanner::ModuleEntry& m : cache.modules) {
-      if (m.status == scanner::ModuleStatus::Ok) {
-        plugins_.insert(plugins_.end(), m.plugins.begin(), m.plugins.end());
-      } else {
-        problems_.push_back(m);
-      }
-    }
-    std::sort(plugins_.begin(), plugins_.end(),
-              [](const PluginDescription& a, const PluginDescription& b) {
-                return lower(a.name) < lower(b.name);
-              });
-    lastSearch_ = "\x01";  // força refazer o filtro
-  }
-  if (query == lastSearch_) {
+void Studio::setupLayout(unsigned dockspace) {
+  if (layoutDone_) {
     return;
   }
-  lastSearch_ = query;
-  filtered_.clear();
-  for (std::size_t i = 0; i < plugins_.size(); ++i) {
-    const PluginDescription& d = plugins_[i];
-    if (contains(lower(d.name), query) || contains(lower(d.vendor), query) ||
-        contains(lower(d.category), query)) {
-      filtered_.push_back(i);
-    }
+  layoutDone_ = true;
+  ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
+  if (node != nullptr && node->IsSplitNode()) {
+    return;  // o usuário já tem um arranjo (imgui.ini)
   }
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::DockBuilderRemoveNode(dockspace);
+  ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderSetNodeSize(dockspace, vp->WorkSize);
+  ImGuiID center = dockspace;
+  ImGuiID top = 0;
+  ImGuiID left = 0;
+  ImGuiID right = 0;
+  ImGuiID bottom = 0;
+  const float k = ImGui::GetFontSize() / 16.0f;
+  top = ImGui::DockBuilderSplitNode(
+      center, ImGuiDir_Up,
+      (ImGui::GetFrameHeightWithSpacing() * 1.6f + 8.0f * k) / std::max(1.0f, vp->WorkSize.y),
+      nullptr, &center);
+  left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.2f, nullptr, &center);
+  right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+  bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+  if (ImGuiDockNode* t = ImGui::DockBuilderGetNode(top)) {
+    t->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResizeY;
+  }
+  ImGui::DockBuilderDockWindow("Transporte", top);
+  ImGui::DockBuilderDockWindow("Navegador", left);
+  ImGui::DockBuilderDockWindow("Inspetor", right);
+  ImGui::DockBuilderDockWindow("Áudio", right);
+  ImGui::DockBuilderDockWindow("Mixer", bottom);
+  ImGui::DockBuilderDockWindow("Timeline", center);
+  ImGui::DockBuilderFinish(dockspace);
 }
 
-// --- Desenho --------------------------------------------------------------
-
-void Studio::draw() {
+void Studio::draw(unsigned dockspace) {
+  if (session_ == nullptr) {
+    return;
+  }
   if (pollDevice() && wake_) {
     wake_();
   }
-  rebuildLists();
+  setupLayout(dockspace);
+  session_->updateMeters();
   drawMenu();
+
+  TransportStatus status;
+  status.audioRunning = device_ != nullptr && device_->isRunning();
+  status.audioLoadPercent = status.audioRunning ? device_->stats().loadPercent.load() : 0.0f;
+  status.audioError = deviceError_;
+  status.musicalKeyboard = &musicalKeyboard_;
+  status.octave = octave_;
+  transport_.draw(*session_, editor_, status);
   if (showBrowser_) {
-    drawBrowser();
+    browser_.draw(*session_, editor_, scanner_.get(), &showBrowser_);
   }
-  if (showTrack_) {
-    drawTrack();
+  if (showTimeline_) {
+    timeline_.draw(*session_, editor_, &showTimeline_);
+  }
+  if (showInspector_) {
+    inspector_.draw(*session_, editor_, browser_.plugins(), &showInspector_);
+  }
+  if (showMixer_) {
+    mixer_.draw(*session_, editor_, &showMixer_);
   }
   if (showAudio_) {
     drawAudio();
   }
+  drawModals();
+  handleShortcuts();
   handleKeyboard();
+  if (!editor_.status.empty()) {
+    // Mensagens curtas das ações vão para o log; a barra de status é o título.
+    log::info("{}", editor_.status);
+    editor_.status.clear();
+  }
 }
 
 void Studio::drawMenu() {
   if (!ImGui::BeginMainMenuBar()) {
     return;
   }
-  if (ImGui::BeginMenu("Exibir")) {
+  const auto item = [this](Action a, bool enabled = true) {
+    const std::string sc = shortcuts_.label(a);
+    return ImGui::MenuItem(actionInfo(a).label, sc.empty() ? nullptr : sc.c_str(), false, enabled);
+  };
+  if (ImGui::BeginMenu("Arquivo")) {
+    if (item(Action::New)) {
+      defer([this] { newProject(); });
+    }
+    if (item(Action::Open)) {
+      defer([this] { openProject(); });
+    }
+    if (item(Action::Save)) {
+      defer([this] { save(); });
+    }
+    if (item(Action::SaveAs)) {
+      defer([this] { saveAs(); });
+    }
     ImGui::Separator();
-    ImGui::MenuItem("Plugins", nullptr, &showBrowser_);
-    ImGui::MenuItem("Trilha de teste", nullptr, &showTrack_);
+    if (item(Action::Import)) {
+      defer([this] { importDialog(); });
+    }
+    ImGui::MenuItem("Exportar...", "Ctrl+E", false, false);  // etapa 7
+    ImGui::Separator();
+    if (ImGui::MenuItem("Sair", "Alt+F4")) {
+      quit_ = true;
+    }
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Editar")) {
+    const model::UndoStack& h = session_->history();
+    const std::string undoLabel =
+        h.canUndo() ? std::format("Desfazer {}", *h.undoName()) : std::string("Desfazer");
+    const std::string redoLabel =
+        h.canRedo() ? std::format("Refazer {}", *h.redoName()) : std::string("Refazer");
+    if (ImGui::MenuItem(undoLabel.c_str(), shortcuts_.label(Action::Undo).c_str(), false,
+                        h.canUndo())) {
+      session_->undo();
+      editor_.prune(session_->project());
+    }
+    if (ImGui::MenuItem(redoLabel.c_str(), shortcuts_.label(Action::Redo).c_str(), false,
+                        h.canRedo())) {
+      session_->redo();
+      editor_.prune(session_->project());
+    }
+    ImGui::Separator();
+    const bool sel = !editor_.selectedClips.empty();
+    if (item(Action::Split)) {
+      actions::splitAtCursor(*session_, editor_);
+    }
+    if (item(Action::Copy, sel)) {
+      actions::copySelection(*session_, editor_);
+    }
+    if (item(Action::Paste, !editor_.clipboard.empty())) {
+      actions::paste(*session_, editor_);
+    }
+    if (item(Action::Duplicate, sel)) {
+      actions::duplicateSelection(*session_, editor_);
+    }
+    if (item(Action::Delete, sel)) {
+      actions::deleteSelection(*session_, editor_);
+    }
+    if (item(Action::SelectAll)) {
+      actions::selectAll(*session_, editor_);
+    }
+    if (ImGui::MenuItem("Vincular clips", nullptr, false, editor_.selectedClips.size() > 1)) {
+      actions::linkSelection(*session_, editor_);
+    }
+    if (ImGui::MenuItem("Desvincular clips", nullptr, false, sel)) {
+      actions::unlinkSelection(*session_, editor_);
+    }
+    ImGui::Separator();
+    ImGui::MenuItem(actionInfo(Action::Snap).label, shortcuts_.label(Action::Snap).c_str(),
+                    &editor_.snap);
+    ImGui::MenuItem(actionInfo(Action::Ripple).label, shortcuts_.label(Action::Ripple).c_str(),
+                    &editor_.ripple);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Trilha")) {
+    if (ImGui::MenuItem("Nova trilha de áudio")) {
+      actions::addTrack(*session_, editor_, model::TrackKind::Audio);
+    }
+    if (ImGui::MenuItem("Novo barramento")) {
+      actions::addTrack(*session_, editor_, model::TrackKind::Bus);
+    }
+    const bool has = session_->project().trackIndex(editor_.selectedTrack) >= 0;
+    if (ImGui::MenuItem("Apagar trilha selecionada", nullptr, false, has)) {
+      actions::deleteSelectedTrack(*session_, editor_);
+    }
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Exibir")) {
+    ImGui::MenuItem("Navegador", nullptr, &showBrowser_);
+    ImGui::MenuItem("Timeline", nullptr, &showTimeline_);
+    ImGui::MenuItem("Inspetor", nullptr, &showInspector_);
+    ImGui::MenuItem("Mixer", nullptr, &showMixer_);
     ImGui::MenuItem("Áudio", nullptr, &showAudio_);
+    ImGui::MenuItem(actionInfo(Action::MusicalKeyboard).label,
+                    shortcuts_.label(Action::MusicalKeyboard).c_str(), &musicalKeyboard_);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Editar atalhos (atalhos.json)")) {
+      const fs::path file = dataDir_ / L"atalhos.json";
+      ShellExecuteW(window_, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    if (ImGui::MenuItem("Recarregar atalhos")) {
+      shortcuts_.load(dataDir_ / L"atalhos.json");
+    }
     ImGui::EndMenu();
   }
   ImGui::EndMainMenuBar();
-}
-
-void Studio::drawBrowser() {
-  if (!ImGui::Begin("Plugins", &showBrowser_)) {
-    ImGui::End();
-    return;
-  }
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  ImGui::InputTextWithHint("##busca", "Buscar por nome, fabricante ou categoria", search_.data(),
-                           search_.size());
-  if (scanner_ != nullptr) {
-    if (scanner_->scanning()) {
-      ImGui::Text("Varrendo %u de %u: %s", scanner_->progressDone(), scanner_->progressTotal(),
-                  scanner_->currentModule().c_str());
-    } else {
-      ImGui::Text("%zu plugins (%zu mostrados)", plugins_.size(), filtered_.size());
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Procurar novos")) {
-        scanner_->startBackground(false, [this] { wake_(); });
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Varrer tudo de novo")) {
-        scanner_->startBackground(true, [this] { wake_(); });
-      }
-    }
-  }
-  const float problemsHeight =
-      problems_.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 6.0f;
-  if (ImGui::BeginTable("lista", 4,
-                        ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-                            ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
-                        ImVec2(0.0f, -problemsHeight))) {
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Nome", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-    ImGui::TableSetupColumn("Fabricante", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Categoria", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Formato", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableHeadersRow();
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(filtered_.size()));
-    while (clipper.Step()) {
-      for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-        const PluginDescription& d = plugins_[filtered_[static_cast<std::size_t>(row)]];
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::PushID(row);
-        const bool loaded = plugin_ != nullptr && plugin_->description().id == d.id &&
-                            plugin_->description().path == d.path;
-        if (ImGui::Selectable(
-                d.name.c_str(), loaded,
-                ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick) &&
-            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-          loadPlugin(d);
-        }
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("%s\nDois cliques: carregar na trilha de teste", d.path.c_str());
-        }
-        ImGui::PopID();
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextUnformatted(d.vendor.c_str());
-        ImGui::TableSetColumnIndex(2);
-        ImGui::TextUnformatted(d.category.c_str());
-        ImGui::TableSetColumnIndex(3);
-        ImGui::TextUnformatted(plugins::formatName(d.format));
-      }
-    }
-    ImGui::EndTable();
-  }
-  if (!problems_.empty()) {
-    ImGui::SeparatorText("Lista de bloqueio e falhas");
-    ImGui::BeginChild("problemas");
-    for (std::size_t i = 0; i < problems_.size(); ++i) {
-      const scanner::ModuleEntry& m = problems_[i];
-      ImGui::PushID(static_cast<int>(i));
-      if (ImGui::SmallButton("Tentar de novo")) {
-        scanner_->forget(m.path);
-        scanner_->startBackground(false, [this] { wake_(); });
-      }
-      ImGui::SameLine();
-      ImGui::TextColored(m.status == scanner::ModuleStatus::Blocked ? ImVec4(0.95f, 0.45f, 0.35f, 1)
-                                                                    : ImVec4(0.85f, 0.75f, 0.4f, 1),
-                         "%s", platform::toUtf8(fromUtf8(m.path).filename().wstring()).c_str());
-      ImGui::SameLine();
-      ImGui::TextDisabled("%s", m.reason.c_str());
-      ImGui::PopID();
-    }
-    ImGui::EndChild();
-  }
-  ImGui::End();
-}
-
-void Studio::drawTrack() {
-  if (!ImGui::Begin("Trilha de teste", &showTrack_)) {
-    ImGui::End();
-    return;
-  }
-  if (plugin_ == nullptr) {
-    ImGui::TextDisabled("Nenhum plugin. Dê dois cliques num plugin da lista.");
-  } else {
-    const PluginDescription& d = plugin_->description();
-    ImGui::Text("%s", d.name.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s · %s · %s", d.vendor.c_str(), plugins::formatName(d.format),
-                        d.isInstrument ? "instrumento" : "efeito");
-    if (plugin_->crashed()) {
-      ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.35f, 1),
-                         "O plugin caiu (exceção 0x%08X). A trilha toca silêncio.",
-                         plugin_->crashCode());
-    }
-    ImGui::BeginDisabled(!plugin_->hasEditor() || plugin_->crashed());
-    if (editor_.isOpen() ? ImGui::Button("Fechar editor") : ImGui::Button("Abrir editor")) {
-      editor_.isOpen() ? editor_.close() : openEditor();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Remover")) {
-      removePlugin();
-      pluginMessage_.clear();
-    }
-    if (plugin_ != nullptr) {
-      ImGui::BeginDisabled(plugin_->crashed());
-      if (ImGui::Button("Salvar estado")) {
-        saveState();
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Restaurar estado")) {
-        restoreState();
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Recarregar com o estado")) {
-        reloadWithState();
-      }
-      ImGui::EndDisabled();
-    }
-    if (plugin_ != nullptr) {
-      const std::uint32_t tail = plugin_->tailSamples();
-      ImGui::Text("Parâmetros: %u · Latência: %u amostras · Cauda: %s", plugin_->paramCount(),
-                  plugin_->latencySamples(),
-                  tail == 0xFFFFFFFFu ? "infinita" : std::to_string(tail).c_str());
-      if (ImGui::CollapsingHeader("Parâmetros")) {
-        const std::uint32_t shown = std::min<std::uint32_t>(plugin_->paramCount(), 64);
-        for (std::uint32_t i = 0; i < shown; ++i) {
-          const plugins::ParamInfo info = plugin_->paramInfo(i);
-          if (info.readOnly) {
-            continue;
-          }
-          auto value = static_cast<float>(plugin_->paramValue(info.id));
-          const std::string text = plugin_->paramText(info.id, value);
-          ImGui::PushID(static_cast<int>(info.id));
-          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
-          if (ImGui::SliderFloat(info.name.c_str(), &value, 0.0f, 1.0f, text.c_str())) {
-            plugin_->setParam(info.id, value);
-          }
-          ImGui::PopID();
-        }
-        if (plugin_->paramCount() > shown) {
-          ImGui::TextDisabled("(mais %u no editor do plugin)", plugin_->paramCount() - shown);
-        }
-      }
-    }
-  }
-  if (!pluginMessage_.empty()) {
-    ImGui::TextWrapped("%s", pluginMessage_.c_str());
-  }
-  ImGui::SeparatorText("Teclado do computador");
-  ImGui::TextWrapped(
-      "A W S E D F T G Y H U J K O L P Ç tocam notas; Z/X: oitava; C/V: velocidade.");
-  ImGui::Text("Oitava %d · Velocidade %d", octave_, velocity_);
-  int held = 0;
-  for (const int n : heldByKey_) {
-    held += n >= 0 ? 1 : 0;
-  }
-  ImGui::SameLine();
-  ImGui::TextDisabled("· %d notas presas", held);
-  ImGui::End();
 }
 
 void Studio::drawAudio() {
@@ -718,6 +766,8 @@ void Studio::drawAudio() {
     if (wanted) {
       openAudio();
     } else {
+      session_->stop();
+      releaseNotes();
       stopAudio();
     }
   }
@@ -779,15 +829,15 @@ void Studio::drawAudio() {
     settings_.audio = edited_.audio;
     saveSettings(dataDir_ / L"settings.json", settings_);
     if (audioWanted_) {
-      openAudio();
+      const bool wasPlaying = session_->playing();
+      session_->stop();
+      if (openAudio() && wasPlaying) {
+        session_->play();
+      }
     }
   }
   if (!deviceError_.empty()) {
     ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", deviceError_.c_str());
-  }
-  float gain = engine_.gain();
-  if (ImGui::SliderFloat("Volume", &gain, 0.0f, 1.0f, "%.2f")) {
-    engine_.setGain(gain);
   }
   if (running) {
     const AudioPerf p = audioPerf();
@@ -797,34 +847,230 @@ void Studio::drawAudio() {
     ImGui::Text("Carga %.1f%% (máx %.1f%%) · falhas %llu · sobrecargas %llu", p.loadPercent,
                 p.maxLoadPercent, static_cast<unsigned long long>(p.underruns),
                 static_cast<unsigned long long>(p.overloads));
-    ImGui::ProgressBar(std::min(meter_.peakLeft, 1.0f), ImVec2(-FLT_MIN, 0), "E");
-    ImGui::ProgressBar(std::min(meter_.peakRight, 1.0f), ImVec2(-FLT_MIN, 0), "D");
+    const audio::Engine::LoadStats ls = session_->engine().loadStats();
+    ImGui::Text("Callback: p50 %.1f%% · p99 %.1f%% · máx %.1f%%", ls.p50, ls.p99, ls.max);
     if (p.nonFinite > 0) {
       ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1),
                          "Aviso: %llu blocos com NaN ou infinito foram zerados",
                          static_cast<unsigned long long>(p.nonFinite));
     }
   } else {
-    ImGui::TextDisabled("Parado. Liga sozinho ao carregar um plugin ou tocar uma tecla.");
+    ImGui::TextDisabled("Parado. Liga sozinho ao tocar ou ao carregar um plugin.");
   }
   ImGui::End();
 }
 
+void Studio::drawModals() {
+  if (askRecover_) {
+    ImGui::OpenPopup("Recuperar projeto");
+    askRecover_ = false;
+  }
+  if (askOffline_) {
+    ImGui::OpenPopup("Mídia offline");
+    askOffline_ = false;
+  }
+  if (!message_.empty() && !ImGui::IsPopupOpen("Aviso")) {
+    ImGui::OpenPopup("Aviso");
+  }
+  if (ImGui::BeginPopupModal("Recuperar projeto", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted("O NAAR fechou sem salvar. Há um salvamento automático:");
+    for (std::size_t i = 0; i < crashed_.size(); ++i) {
+      const SessionRecord& r = crashed_[i];
+      ImGui::PushID(static_cast<int>(i));
+      const std::string name = r.project.empty() ? std::string("Sem título")
+                                                 : platform::toUtf8(r.project.filename().wstring());
+      ImGui::BulletText("%s", name.c_str());
+      ImGui::SameLine();
+      if (ImGui::Button("Recuperar")) {
+        std::string error;
+        if (session_->recover(r, &error)) {
+          editor_ = EditorState{};
+          afterLoad();
+        } else {
+          message_ = "Não foi possível recuperar:\n" + error;
+        }
+        crashed_.clear();
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Descartar")) {
+        forgetSession(r);
+        crashed_.erase(crashed_.begin() + static_cast<std::ptrdiff_t>(i));
+        if (crashed_.empty()) {
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopID();
+        break;
+      }
+      ImGui::PopID();
+    }
+    if (!crashed_.empty() && ImGui::Button("Agora não")) {
+      ImGui::CloseCurrentPopup();  // os registros ficam para a próxima abertura
+    }
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopupModal("Mídia offline", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    const std::vector<Id> offline = session_->offlineMedia();
+    ImGui::TextUnformatted("Estes arquivos não foram encontrados:");
+    for (const Id id : offline) {
+      const model::Media* m = session_->project().findMedia(id);
+      if (m == nullptr) {
+        continue;
+      }
+      ImGui::PushID(static_cast<int>(id));
+      ImGui::BulletText("%s", m->path.c_str());
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Localizar...")) {
+        defer([this, id] { relinkDialog(id); });
+      }
+      ImGui::PopID();
+    }
+    if (offline.empty() || ImGui::Button("Continuar sem eles")) {
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopupModal("Aviso", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(message_.c_str());
+    if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+      message_.clear();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+}
+
+void Studio::handleShortcuts() {
+  const ImGuiIO& io = ImGui::GetIO();
+  if (io.WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    return;
+  }
+  const bool letters = !musicalKeyboard_;
+  const auto pressed = [&](Action a) { return shortcuts_.pressed(a, letters); };
+  Session& s = *session_;
+  if (pressed(Action::MusicalKeyboard)) {
+    musicalKeyboard_ = !musicalKeyboard_;
+    if (!musicalKeyboard_) {
+      releaseNotes();
+    }
+  }
+  if (pressed(Action::PlayStop)) {
+    s.togglePlay();
+  }
+  if (pressed(Action::Undo)) {
+    s.undo();
+    editor_.prune(s.project());
+  }
+  if (pressed(Action::Redo)) {
+    s.redo();
+    editor_.prune(s.project());
+  }
+  if (pressed(Action::Split)) {
+    actions::splitAtCursor(s, editor_);
+  }
+  if (pressed(Action::Delete)) {
+    actions::deleteSelection(s, editor_);
+  }
+  if (pressed(Action::Copy)) {
+    actions::copySelection(s, editor_);
+  }
+  if (pressed(Action::Paste)) {
+    actions::paste(s, editor_);
+  }
+  if (pressed(Action::Duplicate)) {
+    actions::duplicateSelection(s, editor_);
+  }
+  if (pressed(Action::SelectAll)) {
+    actions::selectAll(s, editor_);
+  }
+  if (pressed(Action::Save)) {
+    defer([this] { save(); });
+  }
+  if (pressed(Action::SaveAs)) {
+    defer([this] { saveAs(); });
+  }
+  if (pressed(Action::Open)) {
+    defer([this] { openProject(); });
+  }
+  if (pressed(Action::New)) {
+    defer([this] { newProject(); });
+  }
+  if (pressed(Action::Import)) {
+    defer([this] { importDialog(); });
+  }
+  if (s.project().findTrack(editor_.selectedTrack) != nullptr) {
+    if (pressed(Action::Mute)) {
+      actions::toggleMute(s, editor_.selectedTrack);
+    }
+    if (pressed(Action::Solo)) {
+      actions::toggleSolo(s, editor_.selectedTrack);
+    }
+  }
+  if (pressed(Action::Loop)) {
+    Session::Loop loop = s.loop();
+    if (loop.end <= loop.start && !editor_.selectedClips.empty()) {
+      // Sem loop marcado: o trecho dos clips selecionados.
+      loop.start = INT64_MAX;
+      loop.end = 0;
+      for (const Id id : editor_.selectedClips) {
+        if (const model::Clip* c = s.project().clip(id)) {
+          loop.start = std::min(loop.start, c->start);
+          loop.end = std::max(loop.end, c->end());
+        }
+      }
+      loop.enabled = true;
+    } else {
+      loop.enabled = !loop.enabled && loop.end > loop.start;
+    }
+    s.setLoop(loop);
+  }
+  if (pressed(Action::ZoomIn)) {
+    timeline_.zoomAroundCursor(s, 1.5);
+  }
+  if (pressed(Action::ZoomOut)) {
+    timeline_.zoomAroundCursor(s, 1.0 / 1.5);
+  }
+  if (pressed(Action::Home)) {
+    s.locate(0);
+    timeline_.showTime(0);
+  }
+  if (pressed(Action::End)) {
+    s.locate(s.project().endTime());
+    timeline_.showTime(s.project().endTime());
+  }
+  if (pressed(Action::Snap)) {
+    editor_.snap = !editor_.snap;
+  }
+  if (pressed(Action::Ripple)) {
+    editor_.ripple = !editor_.ripple;
+  }
+}
+
+void Studio::releaseNotes() {
+  bool any = false;
+  for (int& n : heldByKey_) {
+    if (n >= 0) {
+      if (session_ != nullptr) {
+        session_->engine().noteOff(n);
+      }
+      n = -1;
+      any = true;
+    }
+  }
+  if (any && wake_) {
+    wake_();
+  }
+}
+
 void Studio::handleKeyboard() {
   ImGuiIO& io = ImGui::GetIO();
-  // Sem foco na janela principal ou digitando num campo: solta tudo.
-  if (io.WantTextInput || io.AppFocusLost) {
-    bool any = false;
-    for (int& n : heldByKey_) {
-      if (n >= 0) {
-        engine_.noteOff(n);
-        n = -1;
-        any = true;
-      }
-    }
-    if (any && wake_) {
-      wake_();
-    }
+  // Teclado musical desligado, sem foco na janela ou digitando num campo:
+  // solta tudo.
+  if (!musicalKeyboard_ || io.WantTextInput || io.AppFocusLost) {
+    releaseNotes();
+    return;
+  }
+  if (io.KeyCtrl || io.KeyAlt) {
     return;
   }
   if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
@@ -841,20 +1087,65 @@ void Studio::handleKeyboard() {
   }
   for (const KeyMap& k : kNoteKeys) {
     int& held = heldByKey_[static_cast<unsigned char>(k.letter)];
-    if (held < 0 && ImGui::IsKeyDown(k.key) && !io.KeyCtrl && !io.KeyAlt) {
+    if (held < 0 && ImGui::IsKeyDown(k.key)) {
       if (const auto note = keyboard::noteForKey(k.letter, octave_)) {
-        ensureAudio();
-        engine_.noteOn(*note, static_cast<float>(velocity_) / 127.0f);
-        held = *note;
+        if (ensureAudio()) {
+          session_->engine().noteOn(*note, static_cast<float>(velocity_) / 127.0f);
+          held = *note;
+        }
       }
     } else if (held >= 0 && !ImGui::IsKeyDown(k.key)) {
-      engine_.noteOff(held);
+      session_->engine().noteOff(held);
       held = -1;
     }
   }
 }
 
-// --- Medição --------------------------------------------------------------
+// --- Medição --------------------------------------------------------------------
+
+void Studio::startMeasurement() {
+  const AudioMeasureOptions& m = options_.measure;
+  if (m.overrideMode) {
+    settings_.audio.mode = m.mode;
+  }
+  if (m.blockSize != 0) {
+    settings_.audio.blockSize = m.blockSize;
+  }
+  if (m.sampleRate != 0) {
+    settings_.audio.sampleRate = m.sampleRate;
+  }
+  edited_ = settings_;
+  Id track = kNoId;
+  session_->edit("Medição", [&](model::Transaction& tx) {
+    track = edits::addTrack(tx, model::TrackKind::Audio, "Medição", 0);
+    if (!m.audible) {
+      // Fader em silêncio: a cadeia inteira processa, nada sai no alto-falante.
+      tx.track(track)->volumeDb = model::kMinVolumeDb;
+    }
+  });
+  session_->setKeyboardTrack(track);
+  ensureAudio();
+  if (!m.pluginPath.empty()) {
+    ensureOle();
+    std::vector<PluginDescription> list;
+    std::string error;
+    if (plugins::vst3::describeModule(platform::toUtf8(m.pluginPath), false, list, &error) &&
+        !list.empty()) {
+      measureSlot_ = session_->insertPlugin(track, 0, list.front(), &error);
+    }
+    if (measureSlot_ == kNoId) {
+      log::error("Medição: o plugin não carregou: {}", error);
+    }
+  }
+  session_->tick();  // grafo com o plugin
+  if (device_ != nullptr) {
+    device_->stats().reset();
+  }
+  measuring_ = true;
+  measureEnd_ = std::chrono::steady_clock::now() + std::chrono::seconds(m.seconds);
+  nextStep_ = std::chrono::steady_clock::now();
+  log::info("Medição de áudio por {} s", m.seconds);
+}
 
 void Studio::measureStep() {
   const auto now = std::chrono::steady_clock::now();
@@ -869,32 +1160,37 @@ void Studio::measureStep() {
   // Arpejo de Dó maior e varredura do parâmetro 0: exercita as filas de
   // notas e de parâmetros enquanto o áudio roda.
   static constexpr int kArp[] = {60, 64, 67, 72, 67, 64};
+  audio::Engine& engine = session_->engine();
   if (measureNote_ >= 0) {
-    engine_.noteOff(measureNote_);
+    engine.noteOff(measureNote_);
   }
   measureNote_ = kArp[measureStep_ % 6];
-  engine_.noteOn(measureNote_, 0.8f);
-  if (plugin_ != nullptr && plugin_->paramCount() > 0) {
-    const plugins::ParamInfo info = plugin_->paramInfo(0);
-    plugin_->setParam(info.id, 0.5 + 0.5 * std::sin(measureStep_ * 0.1));
+  engine.noteOn(measureNote_, 0.8f);
+  if (plugins::IPluginInstance* p = session_->instance(measureSlot_);
+      p != nullptr && p->paramCount() > 0) {
+    const plugins::ParamInfo info = p->paramInfo(0);
+    p->setParam(info.id, 0.5 + 0.5 * std::sin(measureStep_ * 0.1));
   }
   ++measureStep_;
 }
 
 void Studio::finishMeasurement(bool completed) {
   measuring_ = false;
+  const AudioMeasureOptions& m = options_.measure;
   const AudioPerf p = audioPerf();
   const double elapsed =
-      measure_.seconds -
+      m.seconds -
       std::chrono::duration<double>(measureEnd_ - std::chrono::steady_clock::now()).count();
+  plugins::IPluginInstance* plugin =
+      session_ != nullptr ? session_->instance(measureSlot_) : nullptr;
   yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
   yyjson_mut_val* root = yyjson_mut_obj(doc);
   yyjson_mut_doc_set_root(doc, root);
-  yyjson_mut_obj_add_int(doc, root, "audio_seconds", measure_.seconds);
+  yyjson_mut_obj_add_int(doc, root, "audio_seconds", m.seconds);
   yyjson_mut_obj_add_bool(doc, root, "audio_completed", completed);
   yyjson_mut_obj_add_real(doc, root, "audio_elapsed_seconds",
-                          completed ? measure_.seconds : std::max(0.0, elapsed));
-  yyjson_mut_obj_add_bool(doc, root, "audio_audible", measure_.audible);
+                          completed ? m.seconds : std::max(0.0, elapsed));
+  yyjson_mut_obj_add_bool(doc, root, "audio_audible", m.audible);
   yyjson_mut_obj_add_bool(doc, root, "audio_running", p.running);
   yyjson_mut_obj_add_strcpy(doc, root, "audio_error", deviceError_.c_str());
   yyjson_mut_obj_add_strcpy(doc, root, "audio_device", p.device.c_str());
@@ -910,11 +1206,11 @@ void Studio::finishMeasurement(bool completed) {
   yyjson_mut_obj_add_real(doc, root, "audio_max_load_percent", p.maxLoadPercent);
   yyjson_mut_obj_add_uint(doc, root, "audio_nonfinite_blocks", p.nonFinite);
   yyjson_mut_obj_add_strcpy(doc, root, "plugin",
-                            plugin_ != nullptr ? plugin_->description().name.c_str() : "");
-  yyjson_mut_obj_add_bool(doc, root, "plugin_crashed", plugin_ != nullptr && plugin_->crashed());
+                            plugin != nullptr ? plugin->description().name.c_str() : "");
+  yyjson_mut_obj_add_bool(doc, root, "plugin_crashed", plugin != nullptr && plugin->crashed());
   std::size_t len = 0;
   char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
-  const fs::path out = measure_.out.empty() ? dataDir_ / L"medicao-audio.json" : measure_.out;
+  const fs::path out = m.out.empty() ? dataDir_ / L"medicao-audio.json" : m.out;
   if (text != nullptr) {
     platform::writeFileAtomic(out, std::string_view(text, len));
     std::free(text);
@@ -923,6 +1219,111 @@ void Studio::finishMeasurement(bool completed) {
   log::info("Medição de áudio{}: {} chamadas, {} falhas, {} sobrecargas, carga máx {:.1f}%",
             completed ? "" : " (interrompida)", p.callbacks, p.underruns, p.overloads,
             p.maxLoadPercent);
+  quit_ = true;
+}
+
+// --- Testes do salvamento automático (critério 5) ---------------------------------
+
+void Studio::testEditsStep() {
+  // Uma edição por passo, como um usuário: importar, cortar, mover, volume,
+  // barramento com envio, automação, fade e ganho. Depois o salvamento
+  // automático e o projeto esperado em --test-ready.
+  Session& s = *session_;
+  const auto audioTrack = [&] {
+    for (const model::Track& t : s.project().tracks) {
+      if (t.kind == model::TrackKind::Audio) {
+        return t.id;
+      }
+    }
+    return kNoId;
+  };
+  const auto firstClip = [&] {
+    const Id t = audioTrack();
+    const model::Track* tr = s.project().findTrack(t);
+    return tr != nullptr && !tr->clips.empty() ? tr->clips.front().id : kNoId;
+  };
+  switch (testStep_) {
+    case 0: {
+      std::string errors;
+      actions::importFiles(s, editor_, {options_.testEditsMedia}, kNoId, 0, &errors);
+      if (!errors.empty()) {
+        log::error("--test-edits: {}", errors);
+      }
+      break;
+    }
+    case 1:
+      s.locate(kFlicksPerSecond / 2);
+      editor_.selectedClips = {firstClip()};
+      actions::splitAtCursor(s, editor_);
+      break;
+    case 2: {
+      const Id c = firstClip();
+      s.edit("Mover", [&](model::Transaction& tx) {
+        edits::moveClips(tx, std::span<const Id>(&c, 1), kFlicksPerSecond / 4, 0);
+      });
+      break;
+    }
+    case 3: {
+      const Id t = audioTrack();
+      s.edit("Volume", [&](model::Transaction& tx) { tx.track(t)->volumeDb = -4.5f; });
+      break;
+    }
+    case 4: {
+      const Id t = audioTrack();
+      Id bus = kNoId;
+      s.edit("Barramento", [&](model::Transaction& tx) {
+        bus = edits::addTrack(tx, model::TrackKind::Bus, "Reverb", 1);
+      });
+      s.edit("Envio", [&](model::Transaction& tx) { edits::addSend(tx, t, bus); });
+      break;
+    }
+    case 5: {
+      const Id t = audioTrack();
+      s.edit("Automação", [&](model::Transaction& tx) {
+        const Id lane = edits::ensureLane(tx, t, model::AutomationTarget{});
+        edits::setLanePoints(tx, t, lane,
+                             {{0, 0.8, model::CurveShape::Linear},
+                              {kFlicksPerSecond, 0.4, model::CurveShape::Smooth}});
+      });
+      break;
+    }
+    case 6: {
+      const Id c = firstClip();
+      s.edit("Fade", [&](model::Transaction& tx) {
+        edits::setFade(tx, c, true, {kFlicksPerSecond / 10, model::CurveShape::Fast});
+      });
+      s.edit("Ganho", [&](model::Transaction& tx) {
+        edits::setClipGain(tx, std::span<const Id>(&c, 1), -3.0f);
+      });
+      break;
+    }
+    case 7: {
+      s.autosaveNow();
+      const model::SerializedProject sp = model::serializeProject(s.project(), {});
+      if (!options_.testReady.empty()) {
+        writeJson(options_.testReady, sp.json);
+      }
+      log::info("--test-edits: salvamento automático gravado; esperando o processo morrer");
+      break;
+    }
+    default:
+      return;  // continua aberto até ser morto
+  }
+  ++testStep_;
+}
+
+void Studio::writeRecoverReport() {
+  std::string report;
+  const std::vector<SessionRecord> crashed = findCrashedSessions(dataDir_);
+  std::string error =
+      crashed.empty() ? std::string("nenhuma sessão para recuperar") : std::string();
+  if (!crashed.empty() && session_->recover(crashed.front(), &error)) {
+    report = model::serializeProject(session_->project(), {}).json;
+  } else {
+    log::error("--recover-report: {}", error);
+    report = "{\"erro\":\"" + error + "\"}";
+  }
+  writeJson(options_.recoverReport, report);
   quit_ = true;
 }
 
