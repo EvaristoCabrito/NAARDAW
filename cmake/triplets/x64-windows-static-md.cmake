@@ -6,3 +6,8 @@ set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_PLATFORM_TOOLSET v143)
 set(VCPKG_PLATFORM_TOOLSET_VERSION 14.44)
+
+# FFmpeg (LGPL 2.1) sempre em DLL, nunca estático (seção 2).
+if(PORT STREQUAL "ffmpeg")
+  set(VCPKG_LIBRARY_LINKAGE dynamic)
+endif()

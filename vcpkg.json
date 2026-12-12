@@ -10,6 +10,11 @@
       "features": [ "docking-experimental", "dx11-binding", "win32-binding" ]
     },
     "doctest",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [ "avcodec", "avformat", "swresample" ]
+    },
     "vst3sdk",
     "yyjson"
   ],

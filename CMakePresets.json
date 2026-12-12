@@ -11,7 +11,8 @@
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
-        "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed"
+        "VCPKG_INSTALLED_DIR": "$env{LOCALAPPDATA}/NAAR/vcpkg/installed",
+        "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=$env{LOCALAPPDATA}/NAAR/vcpkg/bt;--x-packages-root=$env{LOCALAPPDATA}/NAAR/vcpkg/pk"
       }
     },
     {
@@ -25,7 +26,8 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
-        "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed"
+        "VCPKG_INSTALLED_DIR": "$env{LOCALAPPDATA}/NAAR/vcpkg/installed",
+        "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=$env{LOCALAPPDATA}/NAAR/vcpkg/bt;--x-packages-root=$env{LOCALAPPDATA}/NAAR/vcpkg/pk"
       }
     },
     {
