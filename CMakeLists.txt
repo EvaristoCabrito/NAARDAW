@@ -33,6 +33,7 @@ if(NAAR_PROFILE)
 endif()
 
 add_subdirectory(src)
+add_subdirectory(tools)
 
 if(NAAR_BUILD_TESTS)
   enable_testing()

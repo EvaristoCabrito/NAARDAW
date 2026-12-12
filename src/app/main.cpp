@@ -14,6 +14,7 @@
 #include "platform/win/paths.h"
 #include "platform/win/process_stats.h"
 #include "platform/win/rt_check_win.h"
+#include "ui/bench.h"
 
 namespace {
 
@@ -21,6 +22,8 @@ struct Options {
   naar::platform::MainWindowOptions window;
   std::wstring dataDir;
   bool testCrash = false;
+  bool bench = false;
+  naar::ui::BenchOptions benchOptions;
   std::wstring unknown;
 };
 
@@ -40,22 +43,46 @@ Options parseArguments() {
       o.window.measureIdleSeconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--out" && hasValue) {
       o.window.measureOut = argv[++i];
-      o.window.audio.out = o.window.measureOut;
+      o.window.studio.measure.out = o.window.measureOut;
+      o.benchOptions.out = o.window.measureOut;
     } else if (arg == L"--measure-audio" && hasValue) {
-      o.window.audio.seconds = std::max(1, _wtoi(argv[++i]));
+      o.window.studio.measure.seconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--audio-mode" && hasValue) {
       const std::wstring mode = argv[++i];
-      o.window.audio.overrideMode = true;
-      o.window.audio.mode = mode == L"exclusive" ? naar::platform::ShareMode::Exclusive
-                                                 : naar::platform::ShareMode::Shared;
+      o.window.studio.measure.overrideMode = true;
+      o.window.studio.measure.mode = mode == L"exclusive" ? naar::platform::ShareMode::Exclusive
+                                                          : naar::platform::ShareMode::Shared;
     } else if (arg == L"--audio-block" && hasValue) {
-      o.window.audio.blockSize = static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));
+      o.window.studio.measure.blockSize =
+          static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));
     } else if (arg == L"--audio-rate" && hasValue) {
-      o.window.audio.sampleRate = static_cast<std::uint32_t>(std::max(0, _wtoi(argv[++i])));
+      o.window.studio.measure.sampleRate =
+          static_cast<std::uint32_t>(std::max(0, _wtoi(argv[++i])));
     } else if (arg == L"--audio-plugin" && hasValue) {
-      o.window.audio.pluginPath = argv[++i];
+      o.window.studio.measure.pluginPath = argv[++i];
     } else if (arg == L"--audio-audible") {
-      o.window.audio.audible = true;
+      o.window.studio.measure.audible = true;
+    } else if (arg == L"--bench" && hasValue) {
+      o.bench = true;
+      o.benchOptions.project = argv[++i];
+    } else if (arg == L"--seconds" && hasValue) {
+      o.benchOptions.seconds = std::max(1, _wtoi(argv[++i]));
+    } else if (arg == L"--workers" && hasValue) {
+      o.benchOptions.workers = std::max(0, _wtoi(argv[++i]));
+    } else if (arg == L"--block" && hasValue) {
+      o.benchOptions.blockSize = static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));
+    } else if (arg == L"--rate" && hasValue) {
+      o.benchOptions.sampleRate = static_cast<std::uint32_t>(std::max(8000, _wtoi(argv[++i])));
+    } else if (arg == L"--autosave-seconds" && hasValue) {
+      o.window.studio.autosaveSeconds = std::max(1, _wtoi(argv[++i]));
+    } else if (arg == L"--test-edits" && hasValue) {
+      o.window.studio.testEditsMedia = argv[++i];
+    } else if (arg == L"--test-ready" && hasValue) {
+      o.window.studio.testReady = argv[++i];
+    } else if (arg == L"--recover-report" && hasValue) {
+      o.window.studio.recoverReport = argv[++i];
+    } else if (arg.size() > 5 && arg.ends_with(L".naar")) {
+      o.window.studio.openFile = arg;  // projeto aberto pelo Explorer
     } else if (arg == L"--data-dir" && hasValue) {
       o.dataDir = argv[++i];
     } else if (arg == L"--test-crash") {
@@ -65,6 +92,10 @@ Options parseArguments() {
     }
   }
   LocalFree(reinterpret_cast<HLOCAL>(argv));
+  const naar::ui::StudioOptions& s = o.window.studio;
+  o.window.studio.automatic = o.window.measureStartup || o.window.measureIdleSeconds > 0 ||
+                              s.measure.seconds > 0 || !s.testEditsMedia.empty() ||
+                              !s.recoverReport.empty();
   return o;
 }
 
@@ -93,6 +124,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     naar::log::info("--test-crash: provocando falha");
     naar::log::stop();
     naar::platform::triggerTestCrash();
+  }
+
+  if (options.bench) {
+    const int code = naar::ui::runBench(options.benchOptions, dataDir);
+    naar::log::info("NAAR encerrando o --bench (código {})", code);
+    naar::log::stop();
+    return code;
   }
 
   // OLE (editores de plugin) é iniciado só ao carregar o primeiro plugin.

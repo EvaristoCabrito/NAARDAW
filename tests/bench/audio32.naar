@@ -1,0 +1,1671 @@
+{
+  "format": 1,
+  "settings": {
+    "sampleRate": 48000,
+    "frameRate": [
+      30,
+      1
+    ],
+    "width": 1920,
+    "height": 1080,
+    "tempo": [
+      {
+        "time": 0,
+        "bpm": 120.0,
+        "numerator": 4,
+        "denominator": 4
+      }
+    ]
+  },
+  "nextId": 98,
+  "media": [
+    {
+      "id": 2,
+      "path": "media/pista01.wav",
+      "size": 57600044,
+      "time": 134415897882870700,
+      "hash": "0f0db6904e1d157a",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "path": "media/pista02.wav",
+      "size": 57600044,
+      "time": 134415897893372418,
+      "hash": "ccdea82a1fb1376c",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "path": "media/pista03.wav",
+      "size": 57600044,
+      "time": 134415897904292399,
+      "hash": "de4adb18fbcd783d",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "path": "media/pista04.wav",
+      "size": 57600044,
+      "time": 134415897915070336,
+      "hash": "191ae4aa8f19cbd4",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "path": "media/pista05.wav",
+      "size": 57600044,
+      "time": 134415897925896630,
+      "hash": "bac88834a9de11a5",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "path": "media/pista06.wav",
+      "size": 57600044,
+      "time": 134415897936755382,
+      "hash": "27bae108413ff372",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "path": "media/pista07.wav",
+      "size": 57600044,
+      "time": 134415897947632501,
+      "hash": "825710e6083148f2",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "path": "media/pista08.wav",
+      "size": 57600044,
+      "time": 134415897958558652,
+      "hash": "0593a88bf72eca2b",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "path": "media/pista09.wav",
+      "size": 57600044,
+      "time": 134415897969358510,
+      "hash": "c72c1a97c44cf6ee",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "path": "media/pista10.wav",
+      "size": 57600044,
+      "time": 134415897980155914,
+      "hash": "8d95b594e597ae45",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "path": "media/pista11.wav",
+      "size": 57600044,
+      "time": 134415897991037367,
+      "hash": "ea35f305977e134e",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "path": "media/pista12.wav",
+      "size": 57600044,
+      "time": 134415898001969756,
+      "hash": "960a7f18f1f68ec7",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "path": "media/pista13.wav",
+      "size": 57600044,
+      "time": 134415898012796915,
+      "hash": "03506d1eae893b3d",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "path": "media/pista14.wav",
+      "size": 57600044,
+      "time": 134415898023701031,
+      "hash": "9b94446c9983a45d",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "path": "media/pista15.wav",
+      "size": 57600044,
+      "time": 134415898034516819,
+      "hash": "4de7f4b331a3cbe4",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "path": "media/pista16.wav",
+      "size": 57600044,
+      "time": 134415898045353030,
+      "hash": "98337d0931e9133c",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "path": "media/pista17.wav",
+      "size": 57600044,
+      "time": 134415898056199226,
+      "hash": "b13f32c971803440",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "path": "media/pista18.wav",
+      "size": 57600044,
+      "time": 134415898067213168,
+      "hash": "148af4f72857f8f9",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "path": "media/pista19.wav",
+      "size": 57600044,
+      "time": 134415898078328277,
+      "hash": "bd9e5f7e14312c8c",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "path": "media/pista20.wav",
+      "size": 57600044,
+      "time": 134415898089280348,
+      "hash": "3bec6f04a1825c95",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "path": "media/pista21.wav",
+      "size": 57600044,
+      "time": 134415898100179534,
+      "hash": "f352103f12ffb3eb",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "path": "media/pista22.wav",
+      "size": 57600044,
+      "time": 134415898111218387,
+      "hash": "08b20db2749c1f7a",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 68,
+      "path": "media/pista23.wav",
+      "size": 57600044,
+      "time": 134415898122133464,
+      "hash": "13ba80003be026c4",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "path": "media/pista24.wav",
+      "size": 57600044,
+      "time": 134415898133323436,
+      "hash": "44bf897c0ce4cc2b",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 74,
+      "path": "media/pista25.wav",
+      "size": 57600044,
+      "time": 134415898144742291,
+      "hash": "a62abe83f87e4bba",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 77,
+      "path": "media/pista26.wav",
+      "size": 57600044,
+      "time": 134415898155551898,
+      "hash": "3f9cc57c017a7e9a",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 80,
+      "path": "media/pista27.wav",
+      "size": 57600044,
+      "time": 134415898166480557,
+      "hash": "73807e44a18f860b",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 83,
+      "path": "media/pista28.wav",
+      "size": 57600044,
+      "time": 134415898177121004,
+      "hash": "69a3792f109256c4",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "path": "media/pista29.wav",
+      "size": 57600044,
+      "time": 134415898188407494,
+      "hash": "46152d24c32d56f5",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "path": "media/pista30.wav",
+      "size": 57600044,
+      "time": 134415898199207236,
+      "hash": "33849daea619d143",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "path": "media/pista31.wav",
+      "size": 57600044,
+      "time": 134415898210282730,
+      "hash": "60ee48b3f957a76d",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    },
+    {
+      "id": 95,
+      "path": "media/pista32.wav",
+      "size": 57600044,
+      "time": 134415898221186704,
+      "hash": "3eb16f6a7c8f77b6",
+      "duration": 211680000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "duration": 211680000000
+        }
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": 3,
+      "kind": "audio",
+      "name": "Trilha 1",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 4,
+          "media": 2,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 6,
+      "kind": "audio",
+      "name": "Trilha 2",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 7,
+          "media": 5,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 9,
+      "kind": "audio",
+      "name": "Trilha 3",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 10,
+          "media": 8,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 12,
+      "kind": "audio",
+      "name": "Trilha 4",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 13,
+          "media": 11,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 15,
+      "kind": "audio",
+      "name": "Trilha 5",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 16,
+          "media": 14,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 18,
+      "kind": "audio",
+      "name": "Trilha 6",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 19,
+          "media": 17,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 21,
+      "kind": "audio",
+      "name": "Trilha 7",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 22,
+          "media": 20,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 24,
+      "kind": "audio",
+      "name": "Trilha 8",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 25,
+          "media": 23,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 27,
+      "kind": "audio",
+      "name": "Trilha 9",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 28,
+          "media": 26,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 30,
+      "kind": "audio",
+      "name": "Trilha 10",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 31,
+          "media": 29,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 33,
+      "kind": "audio",
+      "name": "Trilha 11",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 34,
+          "media": 32,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 36,
+      "kind": "audio",
+      "name": "Trilha 12",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 37,
+          "media": 35,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 39,
+      "kind": "audio",
+      "name": "Trilha 13",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 40,
+          "media": 38,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 42,
+      "kind": "audio",
+      "name": "Trilha 14",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 43,
+          "media": 41,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 45,
+      "kind": "audio",
+      "name": "Trilha 15",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 46,
+          "media": 44,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 48,
+      "kind": "audio",
+      "name": "Trilha 16",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 49,
+          "media": 47,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 51,
+      "kind": "audio",
+      "name": "Trilha 17",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 52,
+          "media": 50,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 54,
+      "kind": "audio",
+      "name": "Trilha 18",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 55,
+          "media": 53,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 57,
+      "kind": "audio",
+      "name": "Trilha 19",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 58,
+          "media": 56,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 60,
+      "kind": "audio",
+      "name": "Trilha 20",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 61,
+          "media": 59,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 63,
+      "kind": "audio",
+      "name": "Trilha 21",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 64,
+          "media": 62,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 66,
+      "kind": "audio",
+      "name": "Trilha 22",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 67,
+          "media": 65,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 69,
+      "kind": "audio",
+      "name": "Trilha 23",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 70,
+          "media": 68,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 72,
+      "kind": "audio",
+      "name": "Trilha 24",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 73,
+          "media": 71,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 75,
+      "kind": "audio",
+      "name": "Trilha 25",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 76,
+          "media": 74,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 78,
+      "kind": "audio",
+      "name": "Trilha 26",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 79,
+          "media": 77,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 81,
+      "kind": "audio",
+      "name": "Trilha 27",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 82,
+          "media": 80,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 84,
+      "kind": "audio",
+      "name": "Trilha 28",
+      "volumeDb": -6.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 85,
+          "media": 83,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 87,
+      "kind": "audio",
+      "name": "Trilha 29",
+      "volumeDb": -6.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 88,
+          "media": 86,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 90,
+      "kind": "audio",
+      "name": "Trilha 30",
+      "volumeDb": -6.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 91,
+          "media": 89,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 93,
+      "kind": "audio",
+      "name": "Trilha 31",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 94,
+          "media": 92,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 96,
+      "kind": "audio",
+      "name": "Trilha 32",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "clips": [
+        {
+          "id": 97,
+          "media": 95,
+          "stream": 0,
+          "start": 0,
+          "length": 211680000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    }
+  ],
+  "master": {
+    "id": 1,
+    "kind": "master",
+    "name": "Master",
+    "volumeDb": 0.0,
+    "pan": 0.0,
+    "mute": false,
+    "solo": false,
+    "output": 0,
+    "clips": [],
+    "inserts": [],
+    "sends": [],
+    "automation": []
+  }
+}

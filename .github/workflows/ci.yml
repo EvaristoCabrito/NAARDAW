@@ -86,7 +86,8 @@ jobs:
         shell: pwsh
         run: |
           $baseline = if (Test-Path bench-main/bench.json) { "bench-main/bench.json" } else { "" }
-          ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json -Baseline $baseline
+          ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json -Baseline $baseline `
+            -GenExe build/msvc/tools/Release/naar-gen-media.exe -BenchMinutes 1
 
       - name: Guardar o benchmark
         if: always()

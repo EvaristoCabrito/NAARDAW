@@ -37,6 +37,8 @@ add_library(naar_platform STATIC
   platform/win/process_stats.h platform/win/process_stats.cpp
   platform/win/d3d11_device.h platform/win/d3d11_device.cpp
   platform/win/files.h platform/win/files.cpp
+  platform/win/file_dialog.h platform/win/file_dialog.cpp
+  platform/win/null_audio_device.h platform/win/null_audio_device.cpp
   platform/audio_device.h
   platform/win/wasapi/sample_convert.h
   platform/win/wasapi/wasapi_device.cpp)
@@ -77,8 +79,6 @@ naar_target_defaults(naar-scan)
 
 # --- audio: motor, grafo, streaming de disco e leitura de mídia -------------
 add_library(naar_audio STATIC
-  audio/simple_synth.h
-  audio/test_track_engine.h audio/test_track_engine.cpp
   audio/media_reader.h audio/media_reader.cpp
   audio/clip_stream.h
   audio/disk_streamer.h audio/disk_streamer.cpp
@@ -102,6 +102,19 @@ add_library(naar_studio STATIC
   ui/computer_keyboard.h
   ui/settings.h ui/settings.cpp
   ui/plugin_editor_window.h ui/plugin_editor_window.cpp
+  ui/project_io.h ui/project_io.cpp
+  ui/peaks.h ui/peaks.cpp
+  ui/session.h ui/session.cpp
+  ui/editor_state.h ui/editor_state.cpp
+  ui/shortcuts.h ui/shortcuts.cpp
+  ui/edit_actions.h ui/edit_actions.cpp
+  ui/timeline.h ui/timeline.cpp
+  ui/live_control.h
+  ui/mixer.h ui/mixer.cpp
+  ui/inspector.h ui/inspector.cpp
+  ui/browser.h ui/browser.cpp
+  ui/transport_bar.h ui/transport_bar.cpp
+  ui/bench.h ui/bench.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
   PUBLIC naar_audio naar_scanner naar_plugins naar_platform imgui::imgui

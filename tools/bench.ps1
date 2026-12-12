@@ -1,7 +1,10 @@
-﻿<#
+<#
 .SYNOPSIS
-  Benchmark do NAAR (seção 12 da espec). Mede abertura, CPU parado, RAM e
-  tamanho do binário, compara com um resultado anterior e confere as metas.
+  Benchmark do NAAR (seção 12 da espec). Mede abertura, CPU parado, RAM,
+  tamanho dos binários e os projetos de tests/bench tocando por 30 s
+  (naar.exe --bench), compara com um resultado anterior e confere as metas.
+  A mídia do audio32.naar (32 pistas estéreo, cerca de 1,8 GB com 5 min) é
+  gerada pelo naar-gen-media na primeira vez.
 
 .EXAMPLE
   ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json
@@ -17,7 +20,17 @@ param(
   # janela utilizável menor que 1 s"; Etapa 0 "CPU parado menor que 0,1%".
   [double] $WindowBudgetMs = 300,
   [double] $UsableBudgetMs = 1000,
-  [double] $IdleCpuBudgetPercent = 0.1
+  [double] $IdleCpuBudgetPercent = 0.1,
+  # Projetos de benchmark (seção 12). Sem -GenExe, usa o que já está em BenchDir.
+  [string] $GenExe = "",
+  [string] $BenchDir = "",
+  [int] $BenchSeconds = 30,
+  [int] $BenchMinutes = 5,
+  # Etapa 2: "audio32.naar toca com carga do callback < 10% em bloco 128".
+  [double] $CallbackLoadBudgetPercent = 10,
+  # Seção 12: naar.exe < 8 MB; DLLs do FFmpeg < 25 MB.
+  [double] $ExeBudgetMb = 8,
+  [double] $FfmpegBudgetMb = 25
 )
 
 $ErrorActionPreference = "Stop"
@@ -66,6 +79,30 @@ $idleJson = Join-Path $work "idle.json"
 Invoke-Naar @("--measure-idle", "$IdleSeconds", "--out", "`"$idleJson`"", "--data-dir", "`"$dataDir`"") ($IdleSeconds + 60)
 $idle = Get-Content $idleJson -Raw | ConvertFrom-Json
 
+# --- Projetos de benchmark: 30 s tocando com o dispositivo nulo ---
+if ($BenchDir -eq "") { $BenchDir = Join-Path (Split-Path -Parent $PSScriptRoot) "tests\bench" }
+if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\pista32.wav"))) {
+  Write-Host "Gerando a mídia do audio32.naar ($BenchMinutes min por pista)"
+  & (Resolve-Path $GenExe).Path bench $BenchDir --minutos $BenchMinutes --trilhas 32 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }
+}
+$projects = [ordered]@{}
+foreach ($name in "vazio", "audio32") {
+  $project = Join-Path $BenchDir "$name.naar"
+  if (-not (Test-Path $project)) { throw "Falta $project (rode com -GenExe)" }
+  Write-Host "Bench $name.naar: $BenchSeconds s, bloco 128"
+  $json = Join-Path $work "bench-$name.json"
+  Invoke-Naar @("--bench", "`"$project`"", "--seconds", "$BenchSeconds", "--block", "128",
+    "--out", "`"$json`"", "--data-dir", "`"$dataDir`"") ($BenchSeconds + 60)
+  $projects[$name] = Get-Content $json -Raw | ConvertFrom-Json
+}
+
+$exeDir = Split-Path -Parent $Exe
+$ffmpegDlls = Get-ChildItem (Join-Path $exeDir "*.dll") -File |
+  Where-Object { $_.Name -match '^(avcodec|avformat|avutil|swresample)-\d+\.dll$' }
+if (-not $ffmpegDlls) { throw "DLLs do FFmpeg não encontradas ao lado de $Exe" }
+$ffmpegBytes = ($ffmpegDlls | Measure-Object Length -Sum).Sum
+
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $os = Get-CimInstance Win32_OperatingSystem
 $result = [ordered]@{
@@ -87,6 +124,18 @@ $result = [ordered]@{
   idle_ram_working_set_mb   = [math]::Round([double]$idle.working_set_mb, 1)
   idle_ram_private_mb       = [math]::Round([double]$idle.private_mb, 1)
   naar_exe_bytes            = (Get-Item $Exe).Length
+  ffmpeg_dll_bytes          = [long]$ffmpegBytes
+}
+foreach ($name in $projects.Keys) {
+  $b = $projects[$name]
+  $result["${name}_load_p50_percent"] = [double]$b.callback_load_p50_percent
+  $result["${name}_load_p99_percent"] = [double]$b.callback_load_p99_percent
+  $result["${name}_load_max_percent"] = [math]::Round([double]$b.callback_load_max_percent, 1)
+  $result["${name}_late_blocks"] = [int]$b.late_blocks
+  $result["${name}_disk_underruns"] = [int]$b.disk_underruns
+  $result["${name}_cpu_percent_one_core"] = [math]::Round([double]$b.process_cpu_percent_one_core, 2)
+  $result["${name}_ram_private_mb"] = [math]::Round([double]$b.private_mb, 1)
+  $result["${name}_load_ms"] = [math]::Round([double]$b.project_load_ms, 2)
 }
 $result | ConvertTo-Json | Set-Content -Encoding utf8 $Out
 $result.GetEnumerator() | ForEach-Object { "{0,-28} {1}" -f $_.Key, $_.Value } | Write-Host
@@ -107,6 +156,24 @@ if ($result.idle_cpu_percent_machine -ge $IdleCpuBudgetPercent) {
   Write-Host "META: CPU parado $($result.idle_cpu_percent_machine)% >= $IdleCpuBudgetPercent%" -ForegroundColor Red
   $failed = $true
 }
+if ($result.audio32_load_p99_percent -ge $CallbackLoadBudgetPercent) {
+  Write-Host "META: audio32 com carga p99 $($result.audio32_load_p99_percent)% >= $CallbackLoadBudgetPercent%" -ForegroundColor Red
+  $failed = $true
+}
+foreach ($name in $projects.Keys) {
+  if ($result["${name}_late_blocks"] -ne 0 -or $result["${name}_disk_underruns"] -ne 0) {
+    Write-Host "META: $name com blocos atrasados ou falta de disco" -ForegroundColor Red
+    $failed = $true
+  }
+}
+if ($result.naar_exe_bytes -ge $ExeBudgetMb * 1MB) {
+  Write-Host "META: naar.exe com $($result.naar_exe_bytes) bytes >= $ExeBudgetMb MB" -ForegroundColor Red
+  $failed = $true
+}
+if ($result.ffmpeg_dll_bytes -ge $FfmpegBudgetMb * 1MB) {
+  Write-Host "META: DLLs do FFmpeg com $($result.ffmpeg_dll_bytes) bytes >= $FfmpegBudgetMb MB" -ForegroundColor Red
+  $failed = $true
+}
 
 # --- Comparação: piora acima de 10% bloqueia (seção 12) ---
 # Pisos de ruído: diferenças menores que estas não contam como piora.
@@ -116,12 +183,21 @@ $metrics = @(
   @{ name = "ram_working_set_mb"; floor = 2 },
   @{ name = "idle_cpu_percent_machine"; floor = 0.01 },
   @{ name = "idle_ram_private_mb"; floor = 2 },
-  @{ name = "naar_exe_bytes"; floor = 16384 }
+  @{ name = "naar_exe_bytes"; floor = 16384 },
+  @{ name = "ffmpeg_dll_bytes"; floor = 16384 },
+  @{ name = "audio32_load_p99_percent"; floor = 1 },
+  @{ name = "audio32_cpu_percent_one_core"; floor = 2 },
+  @{ name = "audio32_ram_private_mb"; floor = 2 },
+  @{ name = "vazio_load_p99_percent"; floor = 1 }
 )
 if ($Baseline -ne "" -and (Test-Path $Baseline)) {
   $base = Get-Content $Baseline -Raw | ConvertFrom-Json
   Write-Host "Comparação com $Baseline"
   foreach ($m in $metrics) {
+    if ($null -eq $base.($m.name)) {
+      Write-Host ("  --  {0,-28} sem valor anterior" -f $m.name)
+      continue
+    }
     $old = [double]$base.($m.name)
     $new = [double]$result[$m.name]
     $delta = $new - $old

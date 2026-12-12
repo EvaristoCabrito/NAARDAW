@@ -1,0 +1,14 @@
+# Ferramentas de desenvolvimento (não entram na instalação).
+
+# Mídia de teste e projetos de benchmark (seções 12 e 15; D-041).
+add_executable(naar-gen-media gen_media/gen_media.cpp)
+target_link_libraries(naar-gen-media PRIVATE naar_audio naar_model naar_platform)
+naar_target_defaults(naar-gen-media)
+
+# cmake --build --preset ... --target bench_media: gera tests/bench/media (cerca
+# de 1,8 GB, fora do git) e regrava vazio.naar e audio32.naar.
+add_custom_target(bench_media
+  COMMAND naar-gen-media bench ${PROJECT_SOURCE_DIR}/tests/bench
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+  COMMENT "Gerando a mídia dos projetos de benchmark em tests/bench/media"
+  VERBATIM)

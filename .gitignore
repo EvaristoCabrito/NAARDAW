@@ -4,3 +4,4 @@
 /.vs/
 *.user
 *.dmp
+/tests/bench/media/
