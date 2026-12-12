@@ -16,7 +16,8 @@ add_executable(naar_unit_tests
   unit/audio_test.cpp
   unit/plugins_test.cpp
   unit/model_test.cpp
-  unit/engine_test.cpp)
+  unit/engine_test.cpp
+  unit/shortcuts_test.cpp)
 target_link_libraries(naar_unit_tests PRIVATE naar_rtcheck naar_core naar_platform naar_plugins
   naar_scanner naar_audio naar_studio naar_test_support vst3::pluginterfaces doctest::doctest)
 naar_target_defaults(naar_unit_tests)
@@ -40,7 +41,8 @@ foreach(mode shared exclusive)
       -DBLOCK=128
       -DSECONDS=5
       -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/audio_test.cmake)
-  set_tests_properties(integration.audio_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "NAAR_SKIP")
+  set_tests_properties(integration.audio_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "NAAR_SKIP"
+    RESOURCE_LOCK audio_device)
 endforeach()
 
 add_test(NAME integration.crash_dump
@@ -48,3 +50,21 @@ add_test(NAME integration.crash_dump
     -DNAAR_EXE=$<TARGET_FILE:naar>
     -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/crash-$<CONFIG>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/crash_dump_test.cmake)
+
+# Critério 5 da etapa 2: matar o processo durante a edição e recuperar.
+add_executable(naar_recovery_test integration/recovery_test.cpp)
+target_link_libraries(naar_recovery_test PRIVATE naar_test_support)
+naar_target_defaults(naar_recovery_test)
+add_test(NAME integration.recovery
+  COMMAND naar_recovery_test $<TARGET_FILE:naar>
+    ${CMAKE_CURRENT_BINARY_DIR}/integration/recovery-$<CONFIG>)
+# Critério 1 da etapa 2: 32 trilhas tocando com carga do callback < 10%.
+add_test(NAME integration.bench_audio32
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+    -DMEDIA_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/bench-midia
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/bench-$<CONFIG>
+    -DCONFIG=$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/bench_test.cmake)
+set_tests_properties(integration.bench_audio32 PROPERTIES RUN_SERIAL TRUE)
