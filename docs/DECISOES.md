@@ -222,7 +222,7 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 ### D-030 · Quem consome os comandos da trilha
 
 - As filas do motor da trilha são SPSC: um produtor (interface) e um consumidor. Enquanto o áudio roda, só a thread de áudio consome. Parado o áudio, ou depois de `audioStopped()`, quem consome é a interface (para trocar ou soltar o plugin sem esperar um callback que não vem).
-- A revisão achou uma corrida: logo depois de `IAudioDevice::start()` a interface ainda podia consumir a fila junto com a thread de áudio. `TestTrackEngine::setStreaming(true)` passou a ser chamado antes de `start()` e `setStreaming(false)` depois de `stop()`; `audioFinished_` marca a thread que saiu sozinha (dispositivo perdido). O teste `plugins` troca o plugin com uma thread de áudio simulada rodando e depois de ela morrer.
+- A revisão achou uma corrida: logo depois de `IAudioDevice::start()` a interface ainda podia consumir a fila junto com a thread de áudio. `TestTrackEngine::setStreaming(true)` passou a ser chamado antes de `start()` e `setStreaming(false)` depois de `stop()`; `audioFinished_` marca a thread que saiu sozinha (dispositivo perdido). O teste `plugins` troca o plugin com uma thread de áudio simulada rodando e depois de ela morrer. Na etapa 2 a mesma regra passou para o `Engine` (D-045).
 
 ### D-031 · Lint da etapa 1
 
@@ -251,3 +251,91 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - Estados de plugin até 64 KB vão em base64 no JSON; acima disso, em `<Projeto>_dados/states/<id>.bin`, e o JSON guarda o nome e o tamanho. Um estado que falta recusa o projeto.
 - O campo `sandboxed` de cada slot já é gravado, mas só tem efeito a partir da etapa 4 (processo separado). Guardá-lo desde já evita migração do formato.
 - O leitor recusa ids repetidos, referências para ids inexistentes, roteamento em ciclo, `nextId` menor ou igual ao maior id, valores fora da faixa e formato mais novo que o programa.
+
+### D-035 · Motor de áudio: grafo compilado
+- A interface monta um `CompiledGraph` a partir do modelo: buffers alocados, plugins preparados, ordem em níveis topológicos e latência de cada entrada já calculada. Ele entra no motor por fila SPSC. O grafo anterior volta por outra fila, e só a interface o destrói.
+- Mudo, solo e roteamento são resolvidos na compilação. Fader, pan e nível de envio mudam sem recompilar (`Engine::setParam`), com rampa de um bloco.
+- PDC: cada entrada de um somador é atrasada até a latência do caminho mais lento. Os envios pré e pós-fader saem do ponto certo da cadeia e também são compensados.
+- NaN ou infinito na saída de um nó zera o bloco desse nó e conta um aviso (seção 5).
+- O motor roda na taxa do dispositivo. Mídia em outra taxa é convertida na leitura, pelo `swresample`.
+
+### D-036 · Acordar os workers sem lock
+- A thread de áudio publica o trabalho de um nível num estado atômico `(geração << 32) | próximo índice` e acorda os workers com `WakeByAddressAll`, que não bloqueia nem trava lock. Ela também pega índices e espera o fim girando.
+- O worker só pega um índice da geração cujos dados leu (CAS no estado inteiro). Os dados de um trabalho ficam em duas posições alternadas: uma geração só é reescrita duas gerações depois.
+- O resultado com workers é idêntico bit a bit ao resultado sem workers (teste "motor: workers dão o mesmo resultado bit a bit").
+
+### D-037 · Streaming de disco
+- Uma thread de disco pré-lê cada clip ativo num ring de 2 s, já na ordem de reprodução: um loop é uma volta no mapa "índice de reprodução → posição na timeline", e o começo do loop é escrito antes de o transporte chegar lá. Arquivos curtos ficam inteiros na RAM.
+- Cada reposicionamento abre uma época. A thread de disco espera o motor adotar a época antes de reencher os rings. Tocar depois de reposicionar espera a pré-carga (indicador "esperando disco" na barra de transporte).
+- Mudar o loop reposiciona na posição atual. Assim os rings são refeitos no mapa novo, sem tocar dados velhos.
+- Faltar dado no ring é falha de disco: o bloco sai em silêncio nesse clip e a falha é contada.
+
+### D-038 · Sessão e painéis
+- `ui::Session` guarda o projeto aberto: modelo, desfazer, instâncias dos plugins por slot, grafo, transporte, medidores, picos e salvamento automático. Ela não desenha nada.
+- Os painéis (`timeline`, `mixer`, `inspector`, `browser`, `transport_bar`) desenham a partir da sessão e do `EditorState` (seleção, zoom, cursor, faixa de automação em edição).
+- Uma edição de arraste (mover, aparar, fade, fader, pan, ganho) só vira comando de desfazer ao soltar. Durante o arraste, a timeline mostra fantasmas e os controles mandam `setParam` ao motor. Assim, um arraste é uma operação no desfazer e não recompila o grafo a cada quadro.
+- Caixas nativas (`MessageBox`, `IFileDialog`) rodam um laço de mensagens próprio. Chamadas dentro do quadro do ImGui, reentravam no desenho. Elas entram numa fila (`Studio::deferred_`), e a janela as executa fora do quadro (`WM_APP+3`).
+- O layout inicial é montado com o `DockBuilder`: transporte em cima, navegador à esquerda, inspetor e áudio à direita, mixer embaixo e timeline no centro. Depois, quem manda é o `interface.ini`.
+
+### D-039 · Salvamento automático e recuperação
+- A cada 2 min, se houve edição, o projeto é serializado na thread da interface e gravado numa thread própria, de forma atômica: ao lado do projeto (`<projeto>.naar.autosave`) ou, sem título, em `<dados>/autosave/sem-titulo-<pid>.naar.autosave`.
+- Cada processo grava `autosave/sessao-<pid>.json` com o caminho do autosave. Salvar ou fechar normalmente apaga os dois.
+- Na abertura, um registro cujo processo não existe mais é uma sessão que caiu. O programa oferece recuperar ou descartar. O projeto recuperado fica marcado como alterado, e o autosave antigo só sai depois do primeiro salvamento.
+- Teste do critério 5 (`integration.recovery`): `naar.exe --test-edits wav --test-ready pronto.json` faz uma edição por quadro (importar, cortar, mover, volume, barramento com envio, automação, fade, ganho), força o salvamento automático e grava o JSON esperado. O teste mata o processo com `TerminateProcess` e roda `--recover-report`. Os dois JSON precisam ser iguais byte a byte.
+
+### D-040 · Benchmark sem placa de som
+- `naar.exe --bench projeto.naar --seconds 30 --out resultado.json [--block 128] [--rate 48000] [--workers N]` roda sem janela. Abre o projeto numa `Session`, toca no dispositivo nulo e grava a carga do callback (p50, p99, máx.), blocos atrasados, falhas de disco, CPU do processo e RAM.
+- O dispositivo nulo é uma thread MMCSS "Pro Audio" com temporizador de alta resolução, no ritmo do relógio. Um bloco com mais de um período de atraso conta como atrasado.
+- Assim o benchmark da seção 12 roda igual em qualquer máquina, inclusive no CI, sem depender do driver de áudio.
+- O teste `integration.bench_audio32` (critério 1) gera uma versão de 1 min do `audio32.naar` em `build/` e toca 10 s. Em Release ele exige carga p99 < 10%, sem bloco atrasado nem falha de disco.
+
+### D-041 · Mídia de teste gerada por um programa C++
+- **Desvio** da seção 15, que fala em tons e ruído gerados por script: o gerador é o `naar-gen-media` (`tools/gen_media`), em C++. Ele grava WAV direto (16, 24 e 32f bits; 44,1, 48 e 96 kHz) e usa o `probeMedia` e o `serializeProject` do próprio NAAR. Os `.naar` gerados são, assim, sempre do formato atual.
+- `naar-gen-media conjunto <pasta>` gera os 18 arquivos da seção 15. `naar-gen-media bench <pasta>` gera o `vazio.naar` e o `audio32.naar`: 32 pistas estéreo de 48 kHz e 16 bits, com 5 min de tom e ruído determinístico (xorshift), pan alternado, −6 dB e fades de 10 ms.
+- Os dois `.naar` ficam no git, com a mídia em caminho relativo (`media/pistaNN.wav`). Com a pasta do projeto dada em caminho relativo, o `.naar` saía com caminhos absolutos: a comparação de unidade (`F:`) via uma pasta sem unidade. Agora a pasta relativa conta a partir da pasta atual, com teste.
+- A mídia (cerca de 1,8 GB) não fica no git: `tests/bench/media/` está no `.gitignore`. O `tools/bench.ps1 -GenExe` e o alvo `bench_media` a geram de novo, em 35 s.
+
+### D-042 · Limite de workers e giro curto
+- Medido com `--bench audio32.naar --workers N` (32 trilhas, bloco 128, Ryzen 9 5950X com 32 threads lógicas), 15 s cada:
+
+| Workers | Giros | Carga p50 | Carga p99 | CPU do processo (1 núcleo) |
+|---|---|---|---|---|
+| 0 | 4000 | 2,0% | 5,0% | 10,6% |
+| 4 | 4000 | 1,5% | 3,0% | 26,5% |
+| 8 | 4000 | 2,0% | 3,5% | 42,8% |
+| 30 | 4000 | 3,5% | 6,5% | 106,5% |
+| 8 | 400 | 1,5% | 4,0% | 15,6% |
+| 30 | 400 | 3,5% | 7,0% | 29,0% |
+
+- Acordar 30 threads para trilhas leves custa mais do que divide. O padrão passou a ser núcleos − 2, **no máximo 8**. O giro depois de cada trabalho caiu de 4000 para 400 pausas: a carga ficou igual e a CPU caiu à metade ou menos.
+- Com 32 trilhas, o resultado foi de 106% para 15% de um núcleo, e a carga p99 de 5,5% para 4,0% (30 s, ver MEDICOES).
+
+### D-043 · Atalhos em `atalhos.json`
+- Todos os atalhos da seção 10 ficam em `<dados>/atalhos.json`. O arquivo é criado com o padrão na primeira abertura. Cada ação tem uma lista de combinações em texto (`"Ctrl+Shift+S"`); uma lista vazia tira o atalho. O menu Exibir abre o arquivo e o relê.
+- Erro no arquivo não impede a abertura. JSON inválido deixa todos os padrões; uma ação ausente fica com o padrão; uma combinação não reconhecida é ignorada, com aviso no log.
+- As teclas de letra da seção 10 (S, M, L, G, R) e o teclado do computador da etapa 1 (D-024) usam as mesmas teclas. O teclado musical passou a ser ligado e desligado (Ctrl+K, ou o botão na barra de transporte). Ligado, as letras tocam notas; desligado, são atalhos.
+
+### D-044 · Exportação na etapa 7
+- Ctrl+E (seção 10) já está no `atalhos.json`, e o item "Exportar" aparece desabilitado no menu Arquivo. A exportação em si é da etapa 7. Os muxers WAV e FLAC do FFmpeg já estão na lista fechada (D-032).
+
+### D-045 · Fim da trilha de teste
+- O `TestTrackEngine` e o sintetizador interno da etapa 1 (D-024) saíram. A medição `--measure-audio` (D-025) agora monta uma trilha "Medição" na sessão, com o plugin pedido e o teclado apontado para ela, e toca pelo motor de verdade.
+- Os testes da trilha foram portados para o `Engine` no teste `plugins`:
+  - instrumento com notas do teclado e nenhuma alocação na thread de áudio;
+  - troca de grafo com a thread de áudio rodando e depois de ela morrer sozinha (D-030);
+  - NaN zerado (já coberto pelo motor).
+- O teste do sintetizador interno saiu junto com ele.
+- Os testes `integration.audio_*` exigem também que o `naar-params` tenha carregado na trilha. Eles disputam o mesmo dispositivo, por isso rodam um de cada vez (`RESOURCE_LOCK`).
+
+### D-046 · Lint da etapa 2
+- `clang-tidy` com avisos como erro em todo o `src` e `tests`. Achou código das etapas anteriores que ainda não tinha passado por ele (motor, modelo, testes do motor):
+  - multiplicações em `int` convertidas depois para `size_t` ou `int64`: as contas passaram a ser feitas no tipo largo;
+  - `push_back` em laço sem `reserve`;
+  - atribuição dentro de `if` no leitor do FFmpeg e no base64;
+  - `memcmp` de `float` num teste, trocado por `std::equal`.
+- O lambda de abrir projeto solto na janela capturava um `fs::path`. Agora captura o texto do caminho: o `bugprone-exception-escape` não conseguia provar que mover o fecho não lança.
+
+### D-047 · Modos automáticos não tomam o foco
+- No primeiro `bench.ps1` da etapa, uma tecla digitada na janela de `--measure-idle` (que tinha tomado o foco de quem usava o computador) ligou o áudio e editou o projeto. Ao fechar, a janela esperou a resposta de "Salvar?" para sempre.
+- `--measure-startup`, `--measure-idle`, `--measure-audio`, `--test-edits` e `--recover-report` ligam `StudioOptions::automatic`: a janela abre com `SW_SHOWNOACTIVATE` e fecha sem perguntar nada.
+- A abertura medida pelo `bench.ps1` agora é a de uma janela sem foco. Ela segue o mesmo caminho até o primeiro quadro: mediana de 480 ms, contra 676 ms na etapa 1 e 499 ms na etapa 0.

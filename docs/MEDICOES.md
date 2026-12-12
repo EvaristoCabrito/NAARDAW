@@ -122,3 +122,58 @@ Na mesma máquina e no mesmo momento, a etapa 1 abre igual à etapa 0 (dentro de
 | integration.crash_dump | 0,7 s |
 | plugins (host, editor, trilha, varredura, 200 plugins) | 33,9 s |
 | total | 51,0 s |
+
+## Etapa 2 — 2026-12-12
+
+Build Release, mesma máquina de referência. Os projetos de benchmark tocam no dispositivo nulo (D-040), sem depender do driver de áudio.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. `audio32.naar` toca com carga do callback < 10% em bloco 128 | `naar.exe --bench tests/bench/audio32.naar --seconds 30 --block 128` (32 pistas estéreo de 48 kHz e 5 min, do disco) pelo `tools/bench.ps1`. Teste `integration.bench_audio32`: versão de 1 min, 10 s, meta conferida em Release | bench de 30 s: carga p50 2,0%, p99 5,5%, máx. 9,4%; 0 blocos atrasados; 0 faltas de disco. Teste: p99 4,5% | ok |
+| 2. PDC com plugin de 1000 amostras: soma invertida < −100 dB | teste `plugins`, caso "PDC": a mesma mídia em duas trilhas, o `naar-latency` (1000 amostras) numa delas, render de cada trilha sozinha | diferença zero (o teste registra −400 dB, o valor usado para diferença nula); as duas saem atrasadas exatamente 1000 amostras | ok |
+| 3. Salvar, fechar e reabrir: projeto idêntico (JSON) e render bit a bit | teste `unit`, caso "salvar e abrir": 4 trilhas com fades das 4 curvas, envio para barramento, volume e automação de pan; serializa, lê e serializa de novo; render de 2 s dos dois | JSON igual byte a byte; projeto lido igual ao original; render igual bit a bit | ok |
+| 4. Desfazer 200 operações volta ao estado inicial exato | teste `unit`, caso "desfazer 200 operações": 200 edições aleatórias (gerador com semente fixa), 200 desfazer, 200 refazer | igual ao inicial pelo `operator==` e pelo JSON byte a byte; refazer volta ao estado editado | ok |
+| 5. Matar o processo durante a edição e reabrir recupera o salvamento automático | teste `integration.recovery` (D-039): edições automáticas, salvamento automático, `TerminateProcess`, reabertura com `--recover-report` | projeto recuperado igual ao editado byte a byte (2876 bytes de JSON) | ok |
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1 -GenExe ...` contra `docs/medicoes/etapa1.json` (bruto em `docs/medicoes/etapa2.json`):
+
+| Métrica | Etapa 1 (09/12) | Etapa 2 (12/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 160,3 ms | 50,7 ms | −68,4% | ok |
+| Primeiro quadro, mediana | 675,8 ms | 480,3 ms | −28,9% | ok |
+| RAM, working set | 46,4 MB | 44,7 MB | −3,7% | ok |
+| CPU parado (máquina) | 0,0049% | 0,0106% | +0,006 ponto | ok: abaixo do piso de ruído de 0,01 ponto; meta 0,1% |
+| RAM privada parado | 57,2 MB | 58,4 MB | +2,1% | ok |
+| `naar.exe` | 1 413 120 bytes | 1 936 896 bytes | +37,1% | explicado abaixo; meta 8 MB |
+| DLLs do FFmpeg | — | 2 496 000 bytes | — | meta 25 MB |
+| `vazio.naar`: carga p50 / p99 | — | 0,5% / 1,0% | — | |
+| `audio32.naar`: carga p50 / p99 / máx. | — | 2,0% / 5,5% / 9,4% | — | meta p99 < 10% |
+| `audio32.naar`: CPU do processo | — | 20,0% de um núcleo (0,62% da máquina) | — | |
+| `audio32.naar`: RAM privada | — | 46,4 MB | — | |
+| `audio32.naar`: abrir o projeto | — | 2,45 ms | — | |
+
+Em duas rodadas de 30 s fora do `bench.ps1`, o `audio32.naar` mediu p99 de 4,0% e 15% de um núcleo. O CPU parado oscila entre rodadas com eventos do sistema: outra rodada do mesmo binário deu 0,0049%.
+
+**Explicação do `naar.exe` (+37,1%).** Na etapa 1, o modelo e o motor existiam como bibliotecas, mas o `naar.exe` não os usava e o linker os descartava. Na etapa 2 eles entram no executável pela primeira vez: modelo e edições, leitura e gravação do `.naar`, motor com grafo, streaming de disco e leitor do FFmpeg (stubs de importação; o código do FFmpeg fica nas DLLs), sessão com salvamento automático e picos, os sete painéis e o modo bench. São +511 776 bytes de código novo pedido pela etapa. Não é o mesmo código ficando maior. O executável está em 24% da meta de 8 MB.
+
+**Workers (D-042).** O primeiro bench do `audio32.naar` mostrou 106% de um núcleo com 30 workers. Com no máximo 8 workers e giro curto, a mesma medição caiu para 15%, e a carga p99 de 5,5% para 4,0%.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit (inclui salvar e abrir, desfazer 200 operações, motor, atalhos) | 6,3 s |
+| integration.startup | 0,6 s |
+| integration.audio_shared (5 s de áudio) | 5,3 s |
+| integration.audio_exclusive (5 s de áudio) | 5,2 s |
+| integration.crash_dump | 0,4 s |
+| integration.recovery | 1,4 s |
+| integration.bench_audio32 (10 s tocando) | 10,1 s |
+| plugins (host, editor, varredura, PDC, motor com instrumento e troca de grafo) | 25,9 s |
+| total | 55,4 s |
+
+Os testes rodam também em Debug (8 de 8). O lint (`tools/lint.ps1`: clang-format e clang-tidy com avisos como erro) passa limpo (D-046).
