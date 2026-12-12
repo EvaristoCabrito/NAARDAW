@@ -37,8 +37,7 @@ void quietFfmpeg() {
 }
 
 std::filesystem::path pathFromUtf8(const std::string& s) {
-  return std::filesystem::path(
-      std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+  return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 }
 
 // Duração de um fluxo em amostras na própria taxa (0 se desconhecida).
@@ -81,7 +80,7 @@ std::uint64_t quickHash(const std::string& path, std::uint64_t size, std::uint64
   }
   mix(header, sizeof(header));
   std::ifstream in(pathFromUtf8(path), std::ios::binary);
-  std::vector<char> buf(64 * 1024);
+  std::vector<char> buf(std::size_t{64} * 1024);
   in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
   mix(reinterpret_cast<const std::uint8_t*>(buf.data()), static_cast<std::size_t>(in.gcount()));
   return h;
@@ -125,8 +124,8 @@ bool probeMedia(const std::string& path, model::Media* out, std::string* error) 
       s.kind = model::MediaStream::Kind::Video;
       s.index = static_cast<int>(i);
       if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
-        s.duration =
-            av_rescale_q(st->duration, st->time_base, AVRational{1, static_cast<int>(kFlicksPerSecond)});
+        s.duration = av_rescale_q(st->duration, st->time_base,
+                                  AVRational{1, static_cast<int>(kFlicksPerSecond)});
       }
       m.streams.push_back(s);
     }
@@ -166,7 +165,7 @@ struct AudioDecoder::Impl {
   std::size_t bufPos = 0;
   std::size_t bufLen = 0;
 
-  std::int64_t position = 0;   // próximo quadro entregue (taxa de saída)
+  std::int64_t position = 0;    // próximo quadro entregue (taxa de saída)
   std::int64_t dropSource = 0;  // amostras da fonte a descartar até o alvo
   bool needPts = false;         // depois de seek: o primeiro quadro decide o descarte
   std::int64_t seekTarget = 0;  // alvo na taxa da fonte
@@ -197,9 +196,9 @@ struct AudioDecoder::Impl {
     mono = in.nb_channels == 1;
     AVChannelLayout outLayout{};
     av_channel_layout_default(&outLayout, mono ? 1 : 2);
-    const int rc = swr_alloc_set_opts2(&swr, &outLayout, AV_SAMPLE_FMT_FLTP, outRate, &in,
-                                       static_cast<AVSampleFormat>(f->format), f->sample_rate, 0,
-                                       nullptr);
+    const int rc =
+        swr_alloc_set_opts2(&swr, &outLayout, AV_SAMPLE_FMT_FLTP, outRate, &in,
+                            static_cast<AVSampleFormat>(f->format), f->sample_rate, 0, nullptr);
     av_channel_layout_uninit(&in);
     av_channel_layout_uninit(&outLayout);
     return rc >= 0 && swr_init(swr) >= 0;
@@ -271,8 +270,7 @@ struct AudioDecoder::Impl {
         pts = f->pts;
       }
       if (pts != AV_NOPTS_VALUE) {
-        const std::int64_t at =
-            av_rescale_q(pts - startPts, timeBase, AVRational{1, srcRate});
+        const std::int64_t at = av_rescale_q(pts - startPts, timeBase, AVRational{1, srcRate});
         dropSource = std::max<std::int64_t>(0, seekTarget - at);
       }
     }
@@ -335,7 +333,8 @@ bool AudioDecoder::open(const std::string& path, int audioStream, int outputRate
     *error = std::format("não foi possível abrir: {}", averror(rc));
     return false;
   }
-  if ((rc = avformat_find_stream_info(d.fmt, nullptr)) < 0) {
+  rc = avformat_find_stream_info(d.fmt, nullptr);
+  if (rc < 0) {
     *error = std::format("não foi possível ler os fluxos: {}", averror(rc));
     d.close();
     return false;
@@ -366,7 +365,7 @@ bool AudioDecoder::open(const std::string& path, int audioStream, int outputRate
   const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
   d.codec = avcodec_alloc_context3(dec);
   if (d.codec == nullptr || avcodec_parameters_to_context(d.codec, st->codecpar) < 0 ||
-      (rc = avcodec_open2(d.codec, dec, nullptr)) < 0) {
+      avcodec_open2(d.codec, dec, nullptr) < 0) {
     *error = "não foi possível abrir o decodificador";
     d.close();
     return false;
@@ -377,7 +376,7 @@ bool AudioDecoder::open(const std::string& path, int audioStream, int outputRate
   d.startPts = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
   d.srcRate = st->codecpar->sample_rate;
   d.srcChannels = st->codecpar->ch_layout.nb_channels;
-  d.outRate = outputRate;
+  d.outRate = outputRate > 0 ? outputRate : d.srcRate;
   d.length = av_rescale(streamSamples(d.fmt, st, d.srcRate), d.outRate, d.srcRate);
   d.bufPos = d.bufLen = 0;
   d.position = 0;

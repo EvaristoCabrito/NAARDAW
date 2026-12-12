@@ -81,13 +81,16 @@ bool base64Decode(std::string_view text, std::vector<std::uint8_t>* out) {
       if (c == '=' && i + 4 == text.size() && k >= 2) {
         v[k] = 0;
         ++pad;
-      } else if (pad > 0 || (v[k] = b64Value(c)) < 0) {
-        return false;
+      } else {
+        v[k] = b64Value(c);
+        if (pad > 0 || v[k] < 0) {
+          return false;
+        }
       }
     }
-    const std::uint32_t n = (static_cast<std::uint32_t>(v[0]) << 18) |
-                            (static_cast<std::uint32_t>(v[1]) << 12) |
-                            (static_cast<std::uint32_t>(v[2]) << 6) | static_cast<std::uint32_t>(v[3]);
+    const std::uint32_t n =
+        (static_cast<std::uint32_t>(v[0]) << 18) | (static_cast<std::uint32_t>(v[1]) << 12) |
+        (static_cast<std::uint32_t>(v[2]) << 6) | static_cast<std::uint32_t>(v[3]);
     out->push_back(static_cast<std::uint8_t>(n >> 16));
     if (pad < 2) {
       out->push_back(static_cast<std::uint8_t>(n >> 8));
@@ -114,11 +117,17 @@ std::string utf8(const std::u8string& s) {
 // No arquivo, sempre com '/': o mesmo projeto gera o mesmo texto.
 std::string mediaPathForFile(const std::string& absolute, const fs::path& projectDir) {
   const fs::path p = pathFromUtf8(absolute).lexically_normal();
-  const std::string generic = utf8(p.generic_u8string());
-  if (projectDir.empty() || p.root_name() != projectDir.root_name()) {
+  std::string generic = utf8(p.generic_u8string());
+  if (projectDir.empty()) {
     return generic;
   }
-  const fs::path rel = p.lexically_relative(projectDir.lexically_normal());
+  // Pasta relativa (linha de comando): vale a partir da pasta atual.
+  std::error_code ec;
+  const fs::path dir = projectDir.is_absolute() ? projectDir : fs::absolute(projectDir, ec);
+  if (ec || p.root_name() != dir.root_name()) {
+    return generic;
+  }
+  const fs::path rel = p.lexically_relative(dir.lexically_normal());
   if (rel.empty()) {
     return generic;
   }
@@ -172,7 +181,8 @@ class Writer {
     return o;
   }
 
-  yyjson_mut_val* track(const Track& t, const fs::path& /*dir*/, std::vector<ExternalState>& states) {
+  yyjson_mut_val* track(const Track& t, const fs::path& /*dir*/,
+                        std::vector<ExternalState>& states) {
     yyjson_mut_doc* d = doc_;
     yyjson_mut_val* o = yyjson_mut_obj(d);
     yyjson_mut_obj_add_uint(d, o, "id", t.id);
@@ -315,8 +325,8 @@ SerializedProject serializeProject(const Project& project, const fs::path& proje
   yyjson_mut_obj_add_val(d, root, "master", w.track(project.master, projectDir, out.states));
 
   std::size_t len = 0;
-  char* text = yyjson_mut_write(d, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END,
-                                &len);
+  char* text =
+      yyjson_mut_write(d, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &len);
   if (text != nullptr) {
     out.json.assign(text, len);
     std::free(text);  // NOLINT(cppcoreguidelines-no-malloc): memória do yyjson
@@ -450,7 +460,8 @@ class Reader {
 };
 
 bool parseKind(const std::string& s, TrackKind* out) {
-  for (const TrackKind k : {TrackKind::Audio, TrackKind::Video, TrackKind::Bus, TrackKind::Master}) {
+  for (const TrackKind k :
+       {TrackKind::Audio, TrackKind::Video, TrackKind::Bus, TrackKind::Master}) {
     if (s == trackKindName(k)) {
       *out = k;
       return true;
@@ -644,6 +655,7 @@ bool validate(Reader& r, const Project& p) {
     }
   }
   std::vector<const Track*> all;
+  all.reserve(p.tracks.size() + 1);
   for (const Track& t : p.tracks) {
     all.push_back(&t);
   }
@@ -766,8 +778,8 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
     return false;
   }
   if (format > Project::kFormat) {
-    return r.fail(std::format("formato {} é mais novo que este programa ({})", format,
-                              Project::kFormat));
+    return r.fail(
+        std::format("formato {} é mais novo que este programa ({})", format, Project::kFormat));
   }
   if (format < 1) {
     return r.fail("formato inválido");
@@ -785,8 +797,8 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
       return r.fail("settings: frameRate inválido");
     }
     if (fr != nullptr) {
-      s.frameRate = Rational{yyjson_get_sint(yyjson_arr_get(fr, 0)),
-                             yyjson_get_sint(yyjson_arr_get(fr, 1))};
+      s.frameRate =
+          Rational{yyjson_get_sint(yyjson_arr_get(fr, 0)), yyjson_get_sint(yyjson_arr_get(fr, 1))};
     }
     s.width = static_cast<int>(r.integer(so, "width", "settings"));
     s.height = static_cast<int>(r.integer(so, "height", "settings"));
@@ -865,8 +877,8 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
           st.sampleRate = static_cast<int>(r.integer(sto, "sampleRate", mw));
           st.channels = static_cast<int>(r.integer(sto, "channels", mw));
           st.duration = r.integer(sto, "duration", mw);
-          if (r.ok() && (st.index < 0 || st.sampleRate < 0 || st.channels < 0 ||
-                         st.channels > 64 || st.duration < 0)) {
+          if (r.ok() && (st.index < 0 || st.sampleRate < 0 || st.channels < 0 || st.channels > 64 ||
+                         st.duration < 0)) {
             return r.fail("mídia: fluxo fora da faixa");
           }
           m.streams.push_back(st);

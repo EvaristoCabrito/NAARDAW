@@ -55,8 +55,8 @@ struct Connection {
   bool preFader = false;
   bool isSend = false;
   std::uint64_t sendId = 0;
-  float level = 1.0f;     // alvo (linear); mudado por comando
-  float current = 1.0f;   // suavizado
+  float level = 1.0f;    // alvo (linear); mudado por comando
+  float current = 1.0f;  // suavizado
   DelayLine delay;
 };
 
@@ -100,7 +100,7 @@ struct Node {
   float pan = 0.0f;
   float appliedL = 1.0f;
   float appliedR = 1.0f;
-  bool audible = true;  // mudo/solo resolvidos na compilação
+  bool audible = true;    // mudo/solo resolvidos na compilação
   bool needsPre = false;  // algum envio pré-fader lê daqui
   bool receivesKeyboard = false;
 
@@ -136,7 +136,7 @@ struct CompiledGraph {
   std::vector<float> storage;
   std::vector<plugins::ParamChange> paramStorage;
   std::vector<plugins::PluginEvent> eventStorage;
-  plugins::EventBuffer keyboardEvents;  // notas do teclado neste bloco
+  plugins::EventBuffer keyboardEvents;               // notas do teclado neste bloco
   std::vector<std::shared_ptr<ClipStream>> streams;  // posse dos rings
 
   model::TempoMap tempo;

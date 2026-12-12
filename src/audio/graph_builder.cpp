@@ -78,8 +78,8 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
   for (std::size_t pass = 0; pass < tracks.size(); ++pass) {
     bool changed = false;
     for (const Edge& e : edges) {
-      if (e.target != masterIndex &&
-          level[static_cast<std::size_t>(e.target)] < level[static_cast<std::size_t>(e.source)] + 1) {
+      if (e.target != masterIndex && level[static_cast<std::size_t>(e.target)] <
+                                         level[static_cast<std::size_t>(e.source)] + 1) {
         level[static_cast<std::size_t>(e.target)] = level[static_cast<std::size_t>(e.source)] + 1;
         changed = true;
       }
@@ -278,7 +278,8 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
     c.level = e.level;
     // Sem rampa no primeiro bloco: começa no ganho que a origem já tem.
     c.current = g->nodes[static_cast<std::size_t>(c.source)]->audible ? e.level : 0.0f;
-    Node& target = *g->nodes[static_cast<std::size_t>(position[static_cast<std::size_t>(e.target)])];
+    Node& target =
+        *g->nodes[static_cast<std::size_t>(position[static_cast<std::size_t>(e.target)])];
     target.inputs.push_back(std::move(c));
     if (e.preFader) {
       g->nodes[static_cast<std::size_t>(position[static_cast<std::size_t>(e.source)])]->needsPre =

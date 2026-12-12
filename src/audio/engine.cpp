@@ -81,7 +81,8 @@ struct LevelContext {
 
 void processLevelNode(void* context, int index) noexcept {
   auto* c = static_cast<LevelContext*>(context);
-  c->engine->processNode(*c->graph->nodes[static_cast<std::size_t>(c->begin + index)]);
+  c->engine->processNode(
+      *c->graph->nodes[static_cast<std::size_t>(c->begin) + static_cast<std::size_t>(index)]);
 }
 
 float peakOf(const float* x, std::uint32_t n) noexcept {
@@ -313,8 +314,7 @@ void Engine::audioStopped() {
   audioFinished_.store(true, std::memory_order_release);
 }
 
-void Engine::process(float* const* outputs, std::uint32_t channels,
-                     std::uint32_t frames) noexcept {
+void Engine::process(float* const* outputs, std::uint32_t channels, std::uint32_t frames) noexcept {
   const auto t0 = std::chrono::steady_clock::now();
   applyCommands();
   processBlock(outputs, channels, frames);
@@ -593,10 +593,10 @@ void Engine::applyFader(Node& node) noexcept {
   const auto n = static_cast<int>(blockFrames_);
   const std::int64_t pos = blockPos_;
   const bool automated =
-      rolling_ && ((node.volumeLane >= 0 &&
-                    !node.lanes[static_cast<std::size_t>(node.volumeLane)].points.empty()) ||
-                   (node.panLane >= 0 &&
-                    !node.lanes[static_cast<std::size_t>(node.panLane)].points.empty()));
+      rolling_ &&
+      ((node.volumeLane >= 0 &&
+        !node.lanes[static_cast<std::size_t>(node.volumeLane)].points.empty()) ||
+       (node.panLane >= 0 && !node.lanes[static_cast<std::size_t>(node.panLane)].points.empty()));
   const auto gainsAt = [&](std::int64_t t, float* gl, float* gr) {
     float vol = node.volume;
     float pan = node.pan;
@@ -733,8 +733,8 @@ void Engine::waitForDisk(CompiledGraph& g, std::uint32_t frames) {
     return;
   }
   // Pré-carga da época.
-  for (int i = 0; i < 20000 && epoch_ != 0 &&
-                  clock_.readyEpoch.load(std::memory_order_acquire) != epoch_;
+  for (int i = 0;
+       i < 20000 && epoch_ != 0 && clock_.readyEpoch.load(std::memory_order_acquire) != epoch_;
        ++i) {
     Sleep(1);
   }

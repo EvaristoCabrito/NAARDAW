@@ -1,6 +1,6 @@
 #pragma once
 
-// Workers de áudio (seção 3): núcleos − 2 threads em MMCSS "Pro Audio" que
+// Workers de áudio (seção 3): núcleos − 2 threads (no máximo 8; D-042) em MMCSS "Pro Audio" que
 // processam trilhas independentes em paralelo dentro do bloco.
 //
 // A thread de áudio publica um trabalho e acorda os workers com
@@ -24,7 +24,7 @@ class WorkerPool {
   WorkerPool(const WorkerPool&) = delete;
   WorkerPool& operator=(const WorkerPool&) = delete;
 
-  // Núcleos lógicos − 2, no mínimo 0 (tudo na thread de áudio).
+  // Núcleos lógicos − 2, entre 0 (tudo na thread de áudio) e 8.
   static int defaultThreads();
 
   void start(int threads);

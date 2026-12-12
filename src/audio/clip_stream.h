@@ -23,9 +23,7 @@ struct LoopRange {
   std::int64_t start = 0;  // amostras na timeline
   std::int64_t end = 0;
 
-  bool active(std::int64_t origin) const noexcept {
-    return enabled && end > start && origin < end;
-  }
+  bool active(std::int64_t origin) const noexcept { return enabled && end > start && origin < end; }
   friend bool operator==(const LoopRange&, const LoopRange&) = default;
 };
 
@@ -52,8 +50,8 @@ struct PlaybackMap {
 
 // Época e índice da thread de áudio, para a thread de disco acompanhar.
 struct EngineClock {
-  std::atomic<std::uint32_t> epoch{0};  // a que o motor está tocando
-  std::atomic<std::int64_t> k{0};       // próximo k que o motor vai pedir
+  std::atomic<std::uint32_t> epoch{0};       // a que o motor está tocando
+  std::atomic<std::int64_t> k{0};            // próximo k que o motor vai pedir
   std::atomic<std::uint32_t> readyEpoch{0};  // época já pré-carregada pelo disco
 };
 
@@ -71,8 +69,7 @@ class ClipStream {
 
   // --- Leitor (thread de áudio) ---------------------------------------------
   // Copia [k, k + n) para out. Quadros antes de baseK são silêncio sem falha.
-  ReadResult read(std::uint32_t epoch, std::int64_t k, int n, float* outL,
-                  float* outR) noexcept {
+  ReadResult read(std::uint32_t epoch, std::int64_t k, int n, float* outL, float* outR) noexcept {
     inUse_.store(true, std::memory_order_seq_cst);
     ReadResult result = ReadResult::Ok;
     if (epoch_.load(std::memory_order_seq_cst) != epoch || epoch == 0) {
@@ -97,9 +94,9 @@ class ClipStream {
           break;
         }
         const auto idx = static_cast<std::size_t>(at % capacity_);
-        const auto run = static_cast<int>(std::min<std::int64_t>(
-            {static_cast<std::int64_t>(n - i), written - at,
-             capacity_ - static_cast<std::int64_t>(idx)}));
+        const auto run =
+            static_cast<int>(std::min<std::int64_t>({static_cast<std::int64_t>(n - i), written - at,
+                                                     capacity_ - static_cast<std::int64_t>(idx)}));
         std::copy_n(left_ + idx, run, outL + i);
         std::copy_n(right_ + idx, run, outR + i);
         i += run;

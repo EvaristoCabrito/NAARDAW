@@ -63,7 +63,8 @@ class Blob {
   Blob() = default;
   explicit Blob(std::vector<std::uint8_t> bytes)
       : data_(bytes.empty() ? nullptr
-                            : std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))) {}
+                            : std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))) {
+  }
 
   std::span<const std::uint8_t> bytes() const noexcept {
     return data_ ? std::span<const std::uint8_t>(*data_) : std::span<const std::uint8_t>();
@@ -257,7 +258,9 @@ float gainToDb(float gain) noexcept;
 float volumeToNormalized(float db) noexcept;
 float normalizedToVolume(double normalized) noexcept;
 // Pan -1..1 <-> 0..1.
-inline double panToNormalized(float pan) noexcept { return (static_cast<double>(pan) + 1.0) / 2.0; }
+inline double panToNormalized(float pan) noexcept {
+  return (static_cast<double>(pan) + 1.0) / 2.0;
+}
 inline float normalizedToPan(double normalized) noexcept {
   return static_cast<float>(normalized * 2.0 - 1.0);
 }

@@ -4,6 +4,8 @@
 
 #include <avrt.h>
 
+#include <algorithm>
+
 #include "core/cpu_relax.h"
 #include "core/rt_check.h"
 
@@ -16,7 +18,11 @@ constexpr std::uint64_t pack(std::uint32_t gen, std::uint32_t next) noexcept {
 }
 
 // Giros antes de dormir: cobre a distância entre dois níveis do mesmo bloco.
-constexpr int kSpins = 4000;
+// 4000 giros custavam um núcleo inteiro com 30 workers e 32 trilhas (D-042).
+constexpr int kSpins = 400;
+
+// Acordar mais threads que isso custa mais do que divide (D-042).
+constexpr int kMaxDefaultThreads = 8;
 
 }  // namespace
 
@@ -26,7 +32,7 @@ WorkerPool::~WorkerPool() {
 
 int WorkerPool::defaultThreads() {
   const unsigned n = std::thread::hardware_concurrency();
-  return n > 2 ? static_cast<int>(n) - 2 : 0;
+  return n > 2 ? std::min(static_cast<int>(n) - 2, kMaxDefaultThreads) : 0;
 }
 
 void WorkerPool::start(int threads) {

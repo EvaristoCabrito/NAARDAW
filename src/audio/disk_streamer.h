@@ -17,9 +17,9 @@
 namespace naar::audio {
 
 struct StreamRequest {
-  std::uint64_t key = 0;  // id do clip
-  std::string path;       // UTF-8
-  int stream = 0;         // n-ésimo fluxo de áudio
+  std::uint64_t key = 0;   // id do clip
+  std::string path;        // UTF-8
+  int stream = 0;          // n-ésimo fluxo de áudio
   std::int64_t start = 0;  // timeline, amostras na taxa do motor
   std::int64_t end = 0;
   std::int64_t sourceOffset = 0;  // quadros na taxa do motor

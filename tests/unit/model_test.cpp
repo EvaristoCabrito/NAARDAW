@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <random>
 #include <string>
@@ -41,6 +42,7 @@ Project makeTestProject(UndoStack* undo = nullptr) {
   const Id media = edits::addMedia(tx, testMedia("C:\\proj\\audio\\a.wav", 120 * kSec));
   const Id media2 = edits::addMedia(tx, testMedia("D:\\outro\\b.flac", 30 * kSec));
   std::vector<Id> tracks;
+  tracks.reserve(3);
   for (int i = 0; i < 3; ++i) {
     tracks.push_back(edits::addTrack(tx, TrackKind::Audio, "Áudio " + std::to_string(i + 1), 99));
   }
@@ -242,10 +244,10 @@ struct Fuzzer {
       }
       case 18: {
         const Id t = pick(p.tracks).id;
-        const Id lane =
-            edits::ensureLane(tx, t, {range(0, 1) == 1 ? AutomationTargetKind::Pan
-                                                        : AutomationTargetKind::Volume,
-                                      kNoId, 0});
+        const Id lane = edits::ensureLane(
+            tx, t,
+            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume, kNoId,
+             0});
         std::vector<AutomationPoint> pts;
         Flicks at = 0;
         for (int i = range(0, 5); i > 0; --i) {
@@ -418,6 +420,16 @@ TEST_CASE("caminhos de mídia relativos à pasta do projeto") {
   const std::string json = serialize(p);
   CHECK(json.find("\"audio/a.wav\"") != std::string::npos);
   CHECK(json.find("D:/outro/b.flac") != std::string::npos);
+
+  // Pasta do projeto relativa (naar.exe projeto.naar): conta a partir da pasta atual.
+  Project q = makeEmptyProject();
+  {
+    Transaction tx(q, "mídia");
+    const std::u8string file = std::filesystem::absolute("projetos/audio/c.wav").u8string();
+    edits::addMedia(tx, testMedia(std::string(file.begin(), file.end()), kSec));
+  }
+  const std::string rel = serializeProject(q, "projetos").json;
+  CHECK(rel.find("\"audio/c.wav\"") != std::string::npos);
 }
 
 TEST_CASE("arquivos corrompidos são recusados") {
@@ -449,9 +461,15 @@ TEST_CASE("arquivos corrompidos são recusados") {
     s.json.clear();
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
-  SUBCASE("formato mais novo") { mutate("\"format\": 1", "\"format\": 2"); }
-  SUBCASE("tipo errado") { mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\""); }
-  SUBCASE("taxa absurda") { mutate("\"sampleRate\": 48000", "\"sampleRate\": -5"); }
+  SUBCASE("formato mais novo") {
+    mutate("\"format\": 1", "\"format\": 2");
+  }
+  SUBCASE("tipo errado") {
+    mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
+  }
+  SUBCASE("taxa absurda") {
+    mutate("\"sampleRate\": 48000", "\"sampleRate\": -5");
+  }
   SUBCASE("mídia inexistente") {
     const Id media = p.tracks[0].clips[0].media;
     mutate("\"media\": " + std::to_string(media), "\"media\": 999999");
@@ -461,9 +479,15 @@ TEST_CASE("arquivos corrompidos são recusados") {
     const Id b = p.tracks[1].id;
     mutate("\"id\": " + std::to_string(b) + ",", "\"id\": " + std::to_string(a) + ",");
   }
-  SUBCASE("nextId atrasado") { mutate("\"nextId\": ", "\"nextId\": 1, \"x\": "); }
-  SUBCASE("base64 inválido") { mutate("\"state\": \"", "\"state\": \"%%%"); }
-  SUBCASE("curva desconhecida") { mutate("\"smooth\"", "\"quadrada\""); }
+  SUBCASE("nextId atrasado") {
+    mutate("\"nextId\": ", "\"nextId\": 1, \"x\": ");
+  }
+  SUBCASE("base64 inválido") {
+    mutate("\"state\": \"", "\"state\": \"%%%");
+  }
+  SUBCASE("curva desconhecida") {
+    mutate("\"smooth\"", "\"quadrada\"");
+  }
 }
 
 TEST_CASE("roteamento recusa ciclos") {

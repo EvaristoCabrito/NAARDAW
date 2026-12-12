@@ -292,8 +292,7 @@ void DiskStreamer::run() {
         if (s.writeK() < readAt) {
           s.skipTo(readAt);
         }
-        const std::int64_t want =
-            std::min(readAt + s.capacity() - s.writeK(), kChunk);
+        const std::int64_t want = std::min(readAt + s.capacity() - s.writeK(), kChunk);
         if (want > 0) {
           produce(e, want);
           worked = true;

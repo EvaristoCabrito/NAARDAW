@@ -3,8 +3,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -28,7 +30,9 @@ using namespace naartest;
 namespace {
 
 constexpr int kRate = 48000;
-constexpr Flicks kSec = kFlicksPerSecond;
+// Para contas em size_t e em int64 sem multiplicar em int.
+constexpr std::size_t kRateSize = kRate;
+constexpr std::int64_t kRate64 = kRate;
 
 Flicks samples(std::int64_t n) {
   return samplesToFlicks(n, kRate);
@@ -52,8 +56,7 @@ struct Fixture {
     Transaction tx(project, "trilha");
     return edits::addTrack(tx, kind, "T", 99);
   }
-  Id addClip(Id track, Id media, std::int64_t start, std::int64_t length,
-             std::int64_t offset = 0) {
+  Id addClip(Id track, Id media, std::int64_t start, std::int64_t length, std::int64_t offset = 0) {
     Transaction tx(project, "clip");
     Clip c;
     c.media = media;
@@ -114,8 +117,8 @@ TEST_CASE("mídia: probe e leitura exata de WAV float, com seek") {
   float l[1000];
   float r[1000];
   CHECK(dec.read(l, r, 1000) == 1000);
-  CHECK(std::memcmp(l, src.left.data() + 12345, sizeof(l)) == 0);
-  CHECK(std::memcmp(r, src.right.data() + 12345, sizeof(r)) == 0);
+  CHECK(std::equal(std::begin(l), std::end(l), src.left.begin() + 12345));
+  CHECK(std::equal(std::begin(r), std::end(r), src.right.begin() + 12345));
 }
 
 TEST_CASE("mídia: PCM 24 bits, mono para estéreo e conversão de taxa") {
@@ -166,34 +169,34 @@ TEST_CASE("motor: clip curto (na RAM) toca no lugar exato") {
 
 TEST_CASE("motor: arquivo longo vem do disco pelo ring") {
   Fixture f;
-  const Stereo src = noise(15 * kRate, 3);  // acima do limite de 10 s da RAM
+  const Stereo src = noise(15 * kRateSize, 3);  // acima do limite de 10 s da RAM
   const Id media = f.addMedia("longo.wav", src);
   const Id t = f.addTrack();
-  f.addClip(t, media, kRate / 2, 12 * kRate, 2 * kRate);
-  const std::size_t frames = 13 * kRate;
+  f.addClip(t, media, kRate / 2, 12 * kRate64, 2 * kRate64);
+  const std::size_t frames = 13 * kRateSize;
   const Stereo out = render(f.project, frames);
-  CHECK(bitEqual(out, placed(src, frames, kRate / 2, 12 * kRate, 2 * kRate)));
+  CHECK(bitEqual(out, placed(src, frames, kRate / 2, 12 * kRateSize, 2 * kRateSize)));
 }
 
 TEST_CASE("motor: começar do meio e tocar em loop") {
   Fixture f;
-  const Stereo src = noise(15 * kRate, 4);
+  const Stereo src = noise(15 * kRateSize, 4);
   const Id media = f.addMedia("longo.wav", src);
   const Id t = f.addTrack();
-  f.addClip(t, media, 0, 15 * kRate);
+  f.addClip(t, media, 0, 15 * kRate64);
 
   RenderOptions opt;
-  opt.origin = 3 * kRate;
-  opt.loop = {true, 4 * kRate, 5 * kRate};
-  const std::size_t frames = 4 * kRate;
+  opt.origin = 3 * kRate64;
+  opt.loop = {true, 4 * kRate64, 5 * kRate64};
+  const std::size_t frames = 4 * kRateSize;
   const Stereo out = render(f.project, frames, opt);
   Stereo expect;
   expect.left.resize(frames);
   expect.right.resize(frames);
   for (std::size_t k = 0; k < frames; ++k) {
-    std::size_t pos = 3 * kRate + k;
+    std::size_t pos = 3 * kRateSize + k;
     if (pos >= 5 * static_cast<std::size_t>(kRate)) {
-      pos = 4 * kRate + (pos - 5 * kRate) % kRate;
+      pos = 4 * kRateSize + (pos - 5 * kRateSize) % kRate;
     }
     expect.left[k] = src.left[pos];
     expect.right[k] = src.right[pos];
@@ -331,7 +334,7 @@ TEST_CASE("motor: workers dão o mesmo resultado bit a bit") {
     const Id m = f.addMedia(("t" + std::to_string(i) + ".wav").c_str(),
                             noise(kRate, 10 + static_cast<std::uint32_t>(i)));
     const Id t = f.addTrack();
-    f.addClip(t, m, i * 1000, kRate - i * 1000);
+    f.addClip(t, m, std::int64_t{i} * 1000, kRate - std::int64_t{i} * 1000);
     Transaction tx(f.project, "rota");
     if (i % 2 == 0) {
       edits::setOutput(tx, t, bus);
@@ -352,9 +355,10 @@ TEST_CASE("salvar e abrir: o JSON e o render saem idênticos") {
   const Id bus = f.addTrack(TrackKind::Bus);
   for (int i = 0; i < 4; ++i) {
     const Id m = f.addMedia(("t" + std::to_string(i) + ".wav").c_str(),
-                            noise(2 * kRate, 20 + static_cast<std::uint32_t>(i)));
+                            noise(2 * kRateSize, 20 + static_cast<std::uint32_t>(i)));
     const Id t = f.addTrack();
-    const Id c = f.addClip(t, m, i * 7000, 2 * kRate - i * 7000, i * 100);
+    const Id c = f.addClip(t, m, std::int64_t{i} * 7000, 2 * kRate64 - std::int64_t{i} * 7000,
+                           std::int64_t{i} * 100);
     Transaction tx(f.project, "ajustes");
     edits::setFade(tx, c, true, {samples(2000 + i * 500), static_cast<CurveShape>(i)});
     edits::addSend(tx, t, bus);
@@ -371,19 +375,19 @@ TEST_CASE("salvar e abrir: o JSON e o render saem idênticos") {
   CHECK(serializeProject(loaded, f.dir.path()).json == saved.json);
   CHECK(loaded == f.project);
 
-  const Stereo a = render(f.project, 2 * kRate);
-  const Stereo b = render(loaded, 2 * kRate);
+  const Stereo a = render(f.project, 2 * kRateSize);
+  const Stereo b = render(loaded, 2 * kRateSize);
   CHECK(peak(a) > 0.1f);
   CHECK(bitEqual(a, b));
 }
 
 TEST_CASE("motor: o callback não aloca nem trava (verificador de tempo real)") {
   Fixture f;
-  const Id m = f.addMedia("longo.wav", noise(12 * kRate, 30));
+  const Id m = f.addMedia("longo.wav", noise(12 * kRateSize, 30));
   const Id bus = f.addTrack(TrackKind::Bus);
   for (int i = 0; i < 4; ++i) {
     const Id t = f.addTrack();
-    f.addClip(t, m, 0, 12 * kRate);
+    f.addClip(t, m, 0, 12 * kRate64);
     Transaction tx(f.project, "rota");
     edits::addSend(tx, t, bus);
     const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Volume, kNoId, 0});

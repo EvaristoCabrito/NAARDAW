@@ -29,7 +29,7 @@ class AudioDecoder {
   AudioDecoder(const AudioDecoder&) = delete;
   AudioDecoder& operator=(const AudioDecoder&) = delete;
 
-  // audioStream: n-ésimo fluxo de áudio do arquivo.
+  // audioStream: n-ésimo fluxo de áudio do arquivo. outputRate 0: a do arquivo.
   bool open(const std::string& path, int audioStream, int outputRate, std::string* error);
   void close();
   bool isOpen() const noexcept;

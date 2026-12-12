@@ -97,6 +97,7 @@ void deleteTracks(Transaction& tx, std::span<const Id> tracks) {
     tx.removeTrack(id);
   }
   std::vector<Id> others;
+  others.reserve(p.tracks.size() + 1);
   for (const Track& t : p.tracks) {
     others.push_back(t.id);
   }
@@ -285,7 +286,8 @@ void moveClips(Transaction& tx, std::span<const Id> selection, Flicks delta, int
     src->clips.erase(src->clips.begin() + static_cast<std::ptrdiff_t>(index));
     c.start += delta;
     const int ord = audioOrdinal(audio, track);
-    const Id dst = ord < 0 ? track : audio[static_cast<std::size_t>(ord + trackDelta)];
+    const int dstIndex = ord + trackDelta;
+    const Id dst = ord < 0 ? track : audio[static_cast<std::size_t>(dstIndex)];
     moved.emplace_back(dst, c);
   }
   for (auto& [track, clip] : moved) {
@@ -525,13 +527,15 @@ std::vector<Id> pasteClips(Transaction& tx, const Clipboard& cb, Id firstTrack, 
   at = std::max<Flicks>(0, at);
   if (ripple) {
     std::vector<int> touched;
+    touched.reserve(cb.items.size());
     for (const auto& item : cb.items) {
       touched.push_back(item.trackOffset);
     }
     std::sort(touched.begin(), touched.end());
     touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
     for (const int off : touched) {
-      shiftFrom(*tx.track(audio[static_cast<std::size_t>(base + off)]), at, cb.length, kNoId);
+      const int index = base + off;
+      shiftFrom(*tx.track(audio[static_cast<std::size_t>(index)]), at, cb.length, kNoId);
     }
   }
   std::map<Id, Id> groups;
@@ -545,7 +549,8 @@ std::vector<Id> pasteClips(Transaction& tx, const Clipboard& cb, Id firstTrack, 
       }
       c.linkGroup = it->second;
     }
-    created.push_back(addClip(tx, audio[static_cast<std::size_t>(base + item.trackOffset)], c));
+    const int index = base + item.trackOffset;
+    created.push_back(addClip(tx, audio[static_cast<std::size_t>(index)], c));
   }
   return created;
 }
@@ -650,8 +655,9 @@ void setLanePoints(Transaction& tx, Id track, Id lane, std::vector<AutomationPoi
     pt.value = std::clamp(pt.value, 0.0, 1.0);
     pt.time = std::max<Flicks>(0, pt.time);
   }
-  std::stable_sort(points.begin(), points.end(),
-                   [](const AutomationPoint& a, const AutomationPoint& b) { return a.time < b.time; });
+  std::stable_sort(
+      points.begin(), points.end(),
+      [](const AutomationPoint& a, const AutomationPoint& b) { return a.time < b.time; });
   for (AutomationLane& l : t->automation) {
     if (l.id == lane) {
       l.points = std::move(points);

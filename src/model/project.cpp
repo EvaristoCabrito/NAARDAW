@@ -171,7 +171,8 @@ Track* Project::findTrack(Id id) noexcept {
 }
 
 const Track* Project::findTrack(Id id) const noexcept {
-  return const_cast<Project*>(this)->findTrack(id);  // NOLINT(cppcoreguidelines-pro-type-const-cast)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return const_cast<Project*>(this)->findTrack(id);
 }
 
 int Project::trackIndex(Id id) const noexcept {
@@ -193,7 +194,8 @@ Media* Project::findMedia(Id id) noexcept {
 }
 
 const Media* Project::findMedia(Id id) const noexcept {
-  return const_cast<Project*>(this)->findMedia(id);  // NOLINT(cppcoreguidelines-pro-type-const-cast)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return const_cast<Project*>(this)->findMedia(id);
 }
 
 bool Project::findClip(Id clipId, Id* trackId, std::size_t* index) const noexcept {

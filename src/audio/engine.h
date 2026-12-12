@@ -60,13 +60,13 @@ class Engine final : public platform::IAudioCallback {
   // takeRetired(). A interface só destrói um grafo devolvido.
   void setGraph(std::unique_ptr<CompiledGraph> graph);
   std::unique_ptr<CompiledGraph> takeRetired();
+  // Geração do último grafo entregue (o próximo setGraph() usa esta + 1).
+  std::uint64_t requestedGeneration() const noexcept { return requestedGeneration_; }
   std::uint64_t appliedGeneration() const noexcept {
     return appliedGeneration_.load(std::memory_order_acquire);
   }
-  // Grafo em uso (para ler medidores). Válido até ser devolvido.
-  const CompiledGraph* currentGraph() const noexcept {
-    return current_.load(std::memory_order_acquire);
-  }
+  // Grafo em uso (a interface lê e zera os medidores). Válido até ser devolvido.
+  CompiledGraph* currentGraph() const noexcept { return current_.load(std::memory_order_acquire); }
 
   // Transporte. play() depois de locate(): o motor espera o disco ficar pronto.
   void locate(std::uint32_t epoch, std::int64_t origin, LoopRange loop);
@@ -90,6 +90,7 @@ class Engine final : public platform::IAudioCallback {
   bool waiting() const noexcept { return waiting_.load(std::memory_order_relaxed); }
   std::uint64_t diskUnderruns() const noexcept { return diskUnderruns_.load(); }
   std::uint64_t nonFiniteBlocks() const noexcept { return nonFinite_.load(); }
+  int workerThreads() const noexcept { return workers_.threads(); }
   bool audioRunning() const noexcept { return running_.load(); }
 
   // Carga do callback (tempo de processamento / duração do bloco), em
@@ -133,7 +134,8 @@ class Engine final : public platform::IAudioCallback {
   void collectKeyboard(CompiledGraph& g) noexcept;
   void emitAutomation(Node& node) noexcept;
   void fillTransport(const CompiledGraph& g) noexcept;
-  void renderMetronome(float* const* outputs, std::uint32_t channels, std::uint32_t frames) noexcept;
+  void renderMetronome(float* const* outputs, std::uint32_t channels,
+                       std::uint32_t frames) noexcept;
   void recordLoad(double seconds, std::uint32_t frames) noexcept;
   void waitForDisk(CompiledGraph& g, std::uint32_t frames);
 

@@ -37,8 +37,9 @@ Stereo sine(std::size_t frames, double freq, double rate, float amplitude) {
   Stereo s;
   s.left.resize(frames);
   for (std::size_t i = 0; i < frames; ++i) {
-    s.left[i] = amplitude * static_cast<float>(std::sin(2.0 * std::numbers::pi * freq *
-                                                        static_cast<double>(i) / rate));
+    s.left[i] =
+        amplitude *
+        static_cast<float>(std::sin(2.0 * std::numbers::pi * freq * static_cast<double>(i) / rate));
   }
   s.right = s.left;
   return s;
