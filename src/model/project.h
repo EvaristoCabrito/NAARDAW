@@ -1,0 +1,274 @@
+#pragma once
+
+// Modelo do projeto (seção 4). Pertence à thread da interface. Os motores
+// recebem cópias compiladas e nunca leem o modelo diretamente (seção 3).
+//
+// Todo tempo é Flicks (int64). Valores com operator== padrão: a comparação de
+// dois projetos é exata (critérios de salvar/abrir e de desfazer da etapa 2).
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "core/time.h"
+
+namespace naar::model {
+
+using Id = std::uint64_t;
+inline constexpr Id kNoId = 0;
+
+// Forma de uma curva de 0 a 1 (fades e segmentos de automação).
+enum class CurveShape : std::uint8_t {
+  Linear,
+  Smooth,  // S (cosseno): começa e termina devagar
+  Fast,    // sobe rápido e assenta: 1 - (1 - x)^2
+  Slow,    // começa devagar: x^2
+};
+
+// x em [0, 1] -> [0, 1].
+double curveValue(CurveShape shape, double x) noexcept;
+const char* curveName(CurveShape shape) noexcept;
+bool parseCurve(const char* name, CurveShape* out) noexcept;
+
+struct Fade {
+  Flicks length = 0;
+  CurveShape curve = CurveShape::Linear;
+
+  friend bool operator==(const Fade&, const Fade&) = default;
+};
+
+struct Clip {
+  Id id = kNoId;
+  Id media = kNoId;
+  int stream = 0;  // índice entre os fluxos de áudio do arquivo
+  Flicks start = 0;
+  Flicks length = 0;
+  Flicks sourceOffset = 0;
+  float gainDb = 0.0f;
+  Fade fadeIn;
+  Fade fadeOut;
+  Id linkGroup = kNoId;  // clips do mesmo grupo se movem e se cortam juntos
+
+  Flicks end() const noexcept { return start + length; }
+  friend bool operator==(const Clip&, const Clip&) = default;
+};
+
+// Bytes imutáveis compartilhados: copiar um projeto (desfazer, salvamento
+// automático) não copia os estados dos plugins. Igualdade pelo conteúdo.
+class Blob {
+ public:
+  Blob() = default;
+  explicit Blob(std::vector<std::uint8_t> bytes)
+      : data_(bytes.empty() ? nullptr
+                            : std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))) {}
+
+  std::span<const std::uint8_t> bytes() const noexcept {
+    return data_ ? std::span<const std::uint8_t>(*data_) : std::span<const std::uint8_t>();
+  }
+  std::size_t size() const noexcept { return data_ ? data_->size() : 0; }
+  bool empty() const noexcept { return size() == 0; }
+
+  friend bool operator==(const Blob& a, const Blob& b) noexcept {
+    if (a.data_ == b.data_) {
+      return true;
+    }
+    const auto x = a.bytes();
+    const auto y = b.bytes();
+    return std::equal(x.begin(), x.end(), y.begin(), y.end());
+  }
+
+ private:
+  std::shared_ptr<const std::vector<std::uint8_t>> data_;
+};
+
+struct PluginSlot {
+  Id id = kNoId;
+  std::string format = "vst3";
+  std::string pluginId;  // VST3: class ID em hexadecimal
+  std::string name;
+  std::string vendor;
+  std::string path;  // módulo (UTF-8), para carregar sem varrer de novo
+  Blob state;
+  bool bypass = false;
+  // Isolado em naar-plughost.exe. Só tem efeito a partir da etapa 4 (D-034).
+  bool sandboxed = false;
+
+  friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
+};
+
+enum class AutomationTargetKind : std::uint8_t { Volume, Pan, PluginParam };
+
+struct AutomationTarget {
+  AutomationTargetKind kind = AutomationTargetKind::Volume;
+  Id slot = kNoId;          // PluginParam: o slot da cadeia de inserts
+  std::uint32_t param = 0;  // PluginParam: id do parâmetro
+
+  friend bool operator==(const AutomationTarget&, const AutomationTarget&) = default;
+};
+
+// Etapa 2: só leitura. Escrita, toque e trava entram na etapa 5.
+enum class AutomationMode : std::uint8_t { Off, Read };
+
+struct AutomationPoint {
+  Flicks time = 0;
+  double value = 0.0;                     // normalizado 0..1
+  CurveShape curve = CurveShape::Linear;  // forma até o próximo ponto
+
+  friend bool operator==(const AutomationPoint&, const AutomationPoint&) = default;
+};
+
+struct AutomationLane {
+  Id id = kNoId;
+  AutomationTarget target;
+  AutomationMode mode = AutomationMode::Read;
+  bool visible = true;
+  std::vector<AutomationPoint> points;  // ordenados por tempo
+
+  friend bool operator==(const AutomationLane&, const AutomationLane&) = default;
+};
+
+struct Send {
+  Id id = kNoId;
+  Id target = kNoId;  // trilha do tipo Bus
+  float levelDb = 0.0f;
+  bool preFader = false;
+
+  friend bool operator==(const Send&, const Send&) = default;
+};
+
+enum class TrackKind : std::uint8_t { Audio, Video, Bus, Master };
+const char* trackKindName(TrackKind kind) noexcept;
+
+struct Track {
+  Id id = kNoId;
+  TrackKind kind = TrackKind::Audio;
+  std::string name;
+  std::vector<Clip> clips;  // ordenados por início
+  std::vector<PluginSlot> inserts;
+  float volumeDb = 0.0f;
+  float pan = 0.0f;  // -1 (esquerda) .. 1 (direita)
+  bool mute = false;
+  bool solo = false;
+  Id output = kNoId;  // kNoId = master
+  std::vector<Send> sends;
+  std::vector<AutomationLane> automation;
+
+  friend bool operator==(const Track&, const Track&) = default;
+};
+
+struct MediaStream {
+  enum class Kind : std::uint8_t { Audio, Video };
+  Kind kind = Kind::Audio;
+  int index = 0;  // índice do fluxo no arquivo
+  int sampleRate = 0;
+  int channels = 0;
+  Flicks duration = 0;
+
+  friend bool operator==(const MediaStream&, const MediaStream&) = default;
+};
+
+struct Media {
+  Id id = kNoId;
+  std::string path;  // absoluto em memória; relativo ao projeto no arquivo
+  std::uint64_t fileSize = 0;
+  std::uint64_t fileTime = 0;   // 100 ns desde 1601
+  std::uint64_t quickHash = 0;  // tamanho + data + 64 KB iniciais
+  std::vector<MediaStream> streams;
+  Flicks duration = 0;
+  std::string proxyPath;
+
+  // n-ésimo fluxo de áudio, ou nullptr.
+  const MediaStream* audioStream(int n) const noexcept;
+  friend bool operator==(const Media&, const Media&) = default;
+};
+
+// Mapa de andamento: segmentos de andamento e compasso constantes.
+struct TempoPoint {
+  Flicks time = 0;
+  double bpm = 120.0;
+  int numerator = 4;
+  int denominator = 4;
+
+  friend bool operator==(const TempoPoint&, const TempoPoint&) = default;
+};
+
+struct TempoMap {
+  std::vector<TempoPoint> points{TempoPoint{}};  // sempre há um ponto em 0
+
+  const TempoPoint& at(Flicks time) const noexcept;
+  // Semínimas (quartos) desde o início. Para a interface e o ProcessContext.
+  double quartersAt(Flicks time) const noexcept;
+  Flicks timeAtQuarters(double quarters) const noexcept;
+  // Início (em semínimas) do compasso que contém `time`, e o número do compasso (0..).
+  double barStartQuarters(Flicks time, std::int64_t* barIndex = nullptr) const noexcept;
+  Flicks barStart(std::int64_t bar) const noexcept;
+
+  friend bool operator==(const TempoMap&, const TempoMap&) = default;
+};
+
+struct ProjectSettings {
+  int sampleRate = 48000;
+  Rational frameRate{30, 1};
+  int width = 1920;
+  int height = 1080;
+  TempoMap tempo;
+
+  friend bool operator==(const ProjectSettings&, const ProjectSettings&) = default;
+};
+
+struct Project {
+  static constexpr int kFormat = 1;
+
+  ProjectSettings settings;
+  std::vector<Media> media;
+  std::vector<Track> tracks;  // ordem da tela
+  Track master;
+  Id nextId = 1;
+
+  Id newId() noexcept { return nextId++; }
+
+  Track* findTrack(Id id) noexcept;
+  const Track* findTrack(Id id) const noexcept;
+  // Índice em `tracks`, ou -1 (também para o master).
+  int trackIndex(Id id) const noexcept;
+  Media* findMedia(Id id) noexcept;
+  const Media* findMedia(Id id) const noexcept;
+  // Trilha e posição de um clip.
+  bool findClip(Id clipId, Id* trackId, std::size_t* index) const noexcept;
+  const Clip* clip(Id clipId) const noexcept;
+  Flicks endTime() const noexcept;
+
+  friend bool operator==(const Project&, const Project&) = default;
+};
+
+// Projeto vazio: master, nenhuma trilha.
+Project makeEmptyProject();
+
+// --- Lei do fader -----------------------------------------------------------
+inline constexpr float kMinVolumeDb = -96.0f;  // abaixo disso: silêncio
+inline constexpr float kMaxVolumeDb = 6.0f;
+
+float dbToGain(float db) noexcept;  // <= kMinVolumeDb -> 0
+float gainToDb(float gain) noexcept;
+// Normalizado 0..1 (automação e fader) <-> dB. 0 = silêncio, 1 = +6 dB.
+float volumeToNormalized(float db) noexcept;
+float normalizedToVolume(double normalized) noexcept;
+// Pan -1..1 <-> 0..1.
+inline double panToNormalized(float pan) noexcept { return (static_cast<double>(pan) + 1.0) / 2.0; }
+inline float normalizedToPan(double normalized) noexcept {
+  return static_cast<float>(normalized * 2.0 - 1.0);
+}
+// Pan de potência constante (-3 dB no centro).
+void panGains(float pan, float* left, float* right) noexcept;
+
+// Ganho de um fade em `t` dentro dele (0 = começo do fade).
+double fadeInGain(const Fade& fade, Flicks t) noexcept;
+double fadeOutGain(const Fade& fade, Flicks remaining) noexcept;
+
+// Valor de uma faixa de automação em `time` (pontos ordenados).
+double automationValue(const AutomationLane& lane, Flicks time) noexcept;
+
+}  // namespace naar::model

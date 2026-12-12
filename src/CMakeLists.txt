@@ -19,6 +19,16 @@ add_library(naar_rtcheck OBJECT core/rt_check_new.cpp)
 target_link_libraries(naar_rtcheck PRIVATE naar_core)
 naar_target_defaults(naar_rtcheck)
 
+# --- model: projeto, comandos com desfazer, arquivo .naar -------------------
+add_library(naar_model STATIC
+  model/project.h model/project.cpp
+  model/undo.h model/undo.cpp
+  model/edits.h model/edits.cpp
+  model/project_file.h model/project_file.cpp)
+target_link_libraries(naar_model PUBLIC naar_core PRIVATE yyjson::yyjson)
+naar_target_defaults(naar_model)
+naar_no_rtti(naar_model)
+
 # --- platform/win -----------------------------------------------------------
 add_library(naar_platform STATIC
   platform/win/paths.h platform/win/paths.cpp
@@ -69,7 +79,7 @@ naar_target_defaults(naar-scan)
 add_library(naar_audio STATIC
   audio/simple_synth.h
   audio/test_track_engine.h audio/test_track_engine.cpp)
-target_link_libraries(naar_audio PUBLIC naar_core naar_plugins naar_platform)
+target_link_libraries(naar_audio PUBLIC naar_core naar_model naar_plugins naar_platform)
 naar_target_defaults(naar_audio)
 
 # --- ui ---------------------------------------------------------------------

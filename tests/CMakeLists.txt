@@ -8,7 +8,8 @@ add_executable(naar_unit_tests
   unit/core_test.cpp
   unit/platform_test.cpp
   unit/audio_test.cpp
-  unit/plugins_test.cpp)
+  unit/plugins_test.cpp
+  unit/model_test.cpp)
 target_link_libraries(naar_unit_tests PRIVATE naar_rtcheck naar_core naar_platform naar_plugins
   naar_scanner naar_audio naar_studio vst3::pluginterfaces doctest::doctest)
 naar_target_defaults(naar_unit_tests)

@@ -229,3 +229,25 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - `clang-tidy` com `--warnings-as-errors` nos arquivos novos, testes incluídos. As mensagens das filas da trilha saíram de dentro da classe (`detail::TrackCommand`, `detail::TrackNote`): dentro da classe incompleta o `static_assert` da fila não as via como construíveis por padrão sem exceção.
 - Os destrutores de `Vst3Instance` e `Studio` não deixam exceção escapar. Na quarentena de um plugin que falhou, se nem a lista couber na memória, as referências vazam de propósito: nada do plugin é chamado depois da falha.
 - Os casts de ponteiro em `GWLP_USERDATA` do editor do plugin de teste levam `NOLINT(performance-no-int-to-ptr)`: é a API do Win32.
+
+## Etapa 2
+
+### D-032 · FFmpeg com lista fechada
+
+- FFmpeg 9.1 do vcpkg, **LGPL**, ligado como DLL (`avcodec`, `avformat`, `avutil`, `swresample`; 2,5 MB no total). O triplet `x64-windows-static-md` liga tudo estático, exceto o FFmpeg (`cmake/triplets`), para cumprir a LGPL.
+- Porta sobreposta em `cmake/vcpkg-ports/ffmpeg`: cópia da porta do baseline com uma linha a mais, que inclui `naar-components.cmake`. Ele passa `--disable-everything` e liga só o que a seção 6 pede para áudio: decodificadores PCM, FLAC, MP3, AAC, Opus e Vorbis; demuxers WAV, W64, AIFF, FLAC, MP3, AAC, MOV/MP4, Ogg e Matroska; codificadores PCM e FLAC; muxers WAV e FLAC (exportação, etapa 7). Vídeo entra na etapa 3, na mesma lista.
+- O FFmpeg não compila em caminho com espaço (`F:\NAAR DAW`). Os presets mandam o vcpkg instalar e compilar em `%LOCALAPPDATA%\NAAR\vcpkg` (`VCPKG_INSTALLED_DIR` e `--x-buildtrees-root`/`--x-packages-root`). A primeira compilação leva uns 12 min; depois vem do cache binário do vcpkg.
+- Cabeçalhos do FFmpeg entram como `SYSTEM` (`/external:I`): eles têm conversões implícitas que o `/W4 /WX` do NAAR recusa.
+
+### D-033 · Desfazer por estados inteiros
+
+- Cada edição roda dentro de uma `Transaction`, que guarda a trilha (ou configurações, mídia, ordem das trilhas, próximo id) na primeira vez que a edição a toca e o estado novo no fim. O comando troca estados inteiros: desfazer volta ao estado exato, sem depender de cada operação saber se inverter.
+- Custo: a cópia de uma trilha por edição. Estados de plugin são `Blob` imutáveis e compartilhados, então copiar uma trilha não copia os estados.
+- Ids nunca são reaproveitados: `nextId` também volta com o desfazer.
+
+### D-034 · Arquivo .naar
+
+- Caminhos de mídia relativos à pasta do projeto quando estão no mesmo disco; sempre com `/` no arquivo, com `\` na memória.
+- Estados de plugin até 64 KB vão em base64 no JSON; acima disso, em `<Projeto>_dados/states/<id>.bin`, e o JSON guarda o nome e o tamanho. Um estado que falta recusa o projeto.
+- O campo `sandboxed` de cada slot já é gravado, mas só tem efeito a partir da etapa 4 (processo separado). Guardá-lo desde já evita migração do formato.
+- O leitor recusa ids repetidos, referências para ids inexistentes, roteamento em ciclo, `nextId` menor ou igual ao maior id, valores fora da faixa e formato mais novo que o programa.
