@@ -135,7 +135,7 @@ struct Fuzzer {
       std::sort(some.begin(), some.end());
       some.erase(std::unique(some.begin(), some.end()), some.end());
     }
-    switch (range(0, 21)) {
+    switch (range(0, 22)) {
       case 0:
         edits::addTrack(tx, range(0, 3) == 0 ? TrackKind::Bus : TrackKind::Audio, "Nova",
                         static_cast<std::size_t>(range(0, 10)));
@@ -267,6 +267,23 @@ struct Fuzzer {
           edits::addSend(tx, pick(p.tracks).id, pick(buses));
         }
         break;
+      case 21: {
+        const Track& t = pick(p.tracks);
+        if (t.inserts.empty()) {
+          break;
+        }
+        const PluginSlot& s = pick(t.inserts);
+        if (!s.midi.empty() && range(0, 2) == 0) {
+          edits::removeMidiControl(
+              tx, t.id, s.id,
+              static_cast<std::size_t>(range(0, static_cast<int>(s.midi.size()) - 1)));
+        } else {
+          edits::addMidiControl(
+              tx, t.id, s.id,
+              {range(-1, 15), range(0, 127), static_cast<std::uint32_t>(range(0, 999))});
+        }
+        break;
+      }
       default: {
         Track* t = tx.track(pick(p.tracks).id);
         t->volumeDb = static_cast<float>(range(-40, 6));
@@ -462,7 +479,7 @@ TEST_CASE("arquivos corrompidos são recusados") {
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
   SUBCASE("formato mais novo") {
-    mutate("\"format\": 1", "\"format\": 2");
+    mutate("\"format\": 2", "\"format\": 3");
   }
   SUBCASE("tipo errado") {
     mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
@@ -592,4 +609,90 @@ TEST_CASE("lei do fader e pan") {
   CHECK(r == doctest::Approx(1.0f));
   panGains(-1.0f, &l, &r);
   CHECK(r == doctest::Approx(0.0f));
+}
+
+TEST_CASE("controladores MIDI: mesmo CC e canal troca de parâmetro; outro canal soma; desfaz") {
+  Project p = makeTestProject();
+  Track* track = nullptr;
+  for (Track& t : p.tracks) {
+    if (!t.inserts.empty()) {
+      track = &t;
+    }
+  }
+  REQUIRE(track != nullptr);
+  const Id tid = track->id;
+  const Id sid = track->inserts.front().id;
+  const auto slot = [&]() -> const PluginSlot& { return p.findTrack(tid)->inserts.front(); };
+  UndoStack undo;
+  const auto apply = [&](auto&& fn) {
+    Transaction tx(p, "midi");
+    fn(tx);
+    if (auto cmd = tx.finish()) {
+      undo.push(std::move(cmd));
+    }
+  };
+  apply([&](Transaction& tx) { edits::addMidiControl(tx, tid, sid, {-1, 74, 10}); });
+  apply([&](Transaction& tx) { edits::addMidiControl(tx, tid, sid, {-1, 74, 11}); });
+  REQUIRE(slot().midi.size() == 1);
+  CHECK(slot().midi[0].param == 11);
+  apply([&](Transaction& tx) { edits::addMidiControl(tx, tid, sid, {3, 74, 12}); });
+  CHECK(slot().midi.size() == 2);
+  // Fora da faixa: não entra.
+  apply([&](Transaction& tx) { edits::addMidiControl(tx, tid, sid, {16, 1, 1}); });
+  apply([&](Transaction& tx) { edits::addMidiControl(tx, tid, sid, {0, 128, 1}); });
+  CHECK(slot().midi.size() == 2);
+  apply([&](Transaction& tx) { edits::removeMidiControl(tx, tid, sid, 0); });
+  REQUIRE(slot().midi.size() == 1);
+  CHECK(slot().midi[0].channel == 3);
+  while (undo.canUndo()) {
+    undo.undo(p);
+  }
+  CHECK(slot().midi.empty());
+}
+
+// Apaga as entradas "midi": [...] dos slots, com a vírgula que vem depois.
+void eraseMidi(std::string& j) {
+  for (std::size_t at = j.find("\"midi\": ["); at != std::string::npos;
+       at = j.find("\"midi\": [")) {
+    const std::size_t end = j.find(',', j.find(']', at));
+    j.erase(at, end - at + 1);
+  }
+}
+
+TEST_CASE("formato 1 abre como 2: slots sem controladores MIDI") {
+  Project p = makeTestProject();
+  for (Track& t : p.tracks) {
+    for (PluginSlot& s : t.inserts) {
+      s.midi = {{-1, 1, 5}, {9, 64, 7}};
+    }
+  }
+  const SerializedProject s2 = serializeProject(p, "C:/proj");
+  REQUIRE(s2.json.find("\"format\": 2") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s2, &loaded, &error), error);
+  CHECK(loaded == p);
+
+  // O mesmo arquivo como o formato 1 o gravava: sem "format":2 e sem "midi".
+  SerializedProject s1 = s2;
+  std::string& j = s1.json;
+  j.replace(j.find("\"format\": 2"), 11, "\"format\": 1");
+  eraseMidi(j);
+  REQUIRE(j.find("\"midi\"") == std::string::npos);
+  Project old;
+  REQUIRE_MESSAGE(parseWithStates(s1, &old, &error), error);
+  for (Track& t : p.tracks) {
+    for (PluginSlot& slot : t.inserts) {
+      slot.midi.clear();
+    }
+  }
+  CHECK(old == p);
+
+  // Formato 2 sem "midi" é arquivo inválido; controlador fora da faixa também.
+  SerializedProject bad = s2;
+  eraseMidi(bad.json);
+  CHECK_FALSE(parseWithStates(bad, &old, &error));
+  bad = s2;
+  bad.json.replace(bad.json.find("\"controller\": 64"), 16, "\"controller\": 200");
+  CHECK_FALSE(parseWithStates(bad, &old, &error));
 }

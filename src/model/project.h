@@ -85,6 +85,18 @@ class Blob {
   std::shared_ptr<const std::vector<std::uint8_t>> data_;
 };
 
+// Controlador MIDI externo ligado a um parâmetro do plugin (etapa 3). O CC
+// chega com o tempo exato e vira mudança de parâmetro no mesmo bloco; não
+// chega ao plugin como MIDI.
+struct MidiControl {
+  static constexpr int kAnyChannel = -1;
+  int channel = kAnyChannel;  // -1 = qualquer canal; 0..15
+  int controller = 0;         // número do CC, 0..127
+  std::uint32_t param = 0;    // id do parâmetro no plugin
+
+  friend bool operator==(const MidiControl&, const MidiControl&) = default;
+};
+
 struct PluginSlot {
   Id id = kNoId;
   std::string format = "vst3";
@@ -96,6 +108,7 @@ struct PluginSlot {
   bool bypass = false;
   // Isolado em naar-plughost.exe. Só tem efeito a partir da etapa 4 (D-034).
   bool sandboxed = false;
+  std::vector<MidiControl> midi;  // controladores MIDI mapeados
 
   friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };
@@ -221,7 +234,8 @@ struct ProjectSettings {
 };
 
 struct Project {
-  static constexpr int kFormat = 1;
+  // 2: controladores MIDI nos slots de plugin ("midi"; etapa 3, D-052).
+  static constexpr int kFormat = 2;
 
   ProjectSettings settings;
   std::vector<Media> media;

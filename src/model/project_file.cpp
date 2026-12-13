@@ -220,6 +220,13 @@ class Writer {
       yyjson_mut_obj_add_strncpy(d, so, "path", s.path.data(), s.path.size());
       yyjson_mut_obj_add_bool(d, so, "bypass", s.bypass);
       yyjson_mut_obj_add_bool(d, so, "sandboxed", s.sandboxed);
+      yyjson_mut_val* midi = yyjson_mut_obj_add_arr(d, so, "midi");
+      for (const MidiControl& m : s.midi) {
+        yyjson_mut_val* mo = yyjson_mut_arr_add_obj(d, midi);
+        yyjson_mut_obj_add_int(d, mo, "channel", m.channel);
+        yyjson_mut_obj_add_int(d, mo, "controller", m.controller);
+        yyjson_mut_obj_add_uint(d, mo, "param", m.param);
+      }
       if (s.state.size() > kInlineStateLimit) {
         const std::string rel = std::format("states/{}.bin", s.id);
         yyjson_mut_obj_add_strncpy(d, so, "stateFile", rel.data(), rel.size());
@@ -341,6 +348,9 @@ namespace {
 class Reader {
  public:
   explicit Reader(std::string* error) : error_(error) {}
+
+  // Formato do arquivo sendo lido (as migrações consultam).
+  std::int64_t format = Project::kFormat;
 
   bool fail(const std::string& message) {
     if (ok_ && error_ != nullptr) {
@@ -533,6 +543,29 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
       s.path = r.string(so, "path", sw);
       s.bypass = r.boolean(so, "bypass", sw);
       s.sandboxed = r.boolean(so, "sandboxed", sw);
+      // Formato 1 -> 2: slots sem controladores MIDI.
+      if (r.format >= 2) {
+        if (yyjson_val* midi = r.array(so, "midi", sw)) {
+          std::size_t mi = 0;
+          std::size_t mn = 0;
+          yyjson_val* mo = nullptr;
+          yyjson_arr_foreach(midi, mi, mn, mo) {
+            if (!yyjson_is_obj(mo)) {
+              return r.fail("controlador MIDI: não é objeto");
+            }
+            MidiControl m;
+            m.channel = static_cast<int>(r.integer(mo, "channel", "controlador MIDI"));
+            m.controller = static_cast<int>(r.integer(mo, "controller", "controlador MIDI"));
+            const std::uint64_t param = r.id(mo, "param", "controlador MIDI");
+            if (r.ok() && (m.channel < -1 || m.channel > 15 || m.controller < 0 ||
+                           m.controller > 127 || param > UINT32_MAX)) {
+              return r.fail("controlador MIDI: valores fora da faixa");
+            }
+            m.param = static_cast<std::uint32_t>(param);
+            s.midi.push_back(m);
+          }
+        }
+      }
       std::vector<std::uint8_t> bytes;
       if (yyjson_obj_get(so, "stateFile") != nullptr) {
         const std::string rel = r.string(so, "stateFile", sw);
@@ -784,8 +817,9 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   if (format < 1) {
     return r.fail("formato inválido");
   }
-  // Migrações: format N -> N+1 entram aqui quando o formato mudar (seção 4).
-  // O formato 1 é o primeiro; não há migração ainda.
+  // Migrações (seção 4): cada leitura que mudou consulta r.format.
+  // 1 -> 2: slots de plugin ganham "midi" (vazio nos arquivos do formato 1).
+  r.format = format;
 
   Project p;
   if (yyjson_val* so = r.object(root, "settings", "projeto")) {

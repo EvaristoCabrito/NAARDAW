@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -315,7 +316,13 @@ TEST_CASE("log: várias threads e códigos numéricos chegam ao arquivo") {
   }
   CHECK(text == kThreads * kPerThread);
   CHECK(codes == 100);
-  CHECK(lines.front().find("Z INFO  [t") != std::string::npos);
+  // Linhas de outros testes (registradas antes do start) podem vir antes:
+  // confere o formato na primeira desta.
+  const auto mine = std::find_if(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.find("mensagem ") != std::string::npos;
+  });
+  REQUIRE(mine != lines.end());
+  CHECK(mine->find("Z INFO  [t") != std::string::npos);
   std::filesystem::remove_all(dir);
 }
 

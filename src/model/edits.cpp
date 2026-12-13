@@ -625,6 +625,34 @@ void setPluginBypass(Transaction& tx, Id track, Id slot, bool bypass) {
   }
 }
 
+void addMidiControl(Transaction& tx, Id track, Id slot, MidiControl control) {
+  if (control.controller < 0 || control.controller > 127 || control.channel < -1 ||
+      control.channel > 15) {
+    return;
+  }
+  if (Track* t = tx.track(track)) {
+    for (PluginSlot& s : t->inserts) {
+      if (s.id != slot) {
+        continue;
+      }
+      std::erase_if(s.midi, [&](const MidiControl& m) {
+        return m.controller == control.controller && m.channel == control.channel;
+      });
+      s.midi.push_back(control);
+    }
+  }
+}
+
+void removeMidiControl(Transaction& tx, Id track, Id slot, std::size_t index) {
+  if (Track* t = tx.track(track)) {
+    for (PluginSlot& s : t->inserts) {
+      if (s.id == slot && index < s.midi.size()) {
+        s.midi.erase(s.midi.begin() + static_cast<std::ptrdiff_t>(index));
+      }
+    }
+  }
+}
+
 // --- Automação ----------------------------------------------------------------
 
 Id ensureLane(Transaction& tx, Id track, const AutomationTarget& target) {
