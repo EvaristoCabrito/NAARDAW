@@ -60,7 +60,15 @@ struct ParamInfo {
 
 // Eventos de nota/MIDI com deslocamento em amostras dentro do bloco.
 struct PluginEvent {
-  enum class Type : std::uint8_t { NoteOn, NoteOff, ControlChange, PitchBend };
+  // ChannelPressure: aftertouch do canal (value). PolyPressure: da nota data1.
+  enum class Type : std::uint8_t {
+    NoteOn,
+    NoteOff,
+    ControlChange,
+    PitchBend,
+    ChannelPressure,
+    PolyPressure
+  };
   Type type = Type::NoteOn;
   std::uint8_t channel = 0;
   std::uint8_t data1 = 0;  // nota ou número do CC

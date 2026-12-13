@@ -58,6 +58,10 @@ class IPluginInstance {
   virtual double paramValue(std::uint32_t id) const = 0;
   virtual std::string paramText(std::uint32_t id, double value) const = 0;
   virtual void setParam(std::uint32_t id, double value) = 0;
+  // Último parâmetro mexido pelo editor do plugin (VST3 performEdit) ou por
+  // setParam(), para "aprender" um controlador MIDI: (contagem << 32) | id;
+  // 0 = nenhum ainda. Qualquer thread.
+  virtual std::uint64_t lastEdit() const = 0;
 
   // Aplica na interface o que veio do processador (parâmetros de saída) e
   // atende pedidos pendentes do plugin. Chamar periodicamente na thread da

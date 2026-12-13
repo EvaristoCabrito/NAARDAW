@@ -219,6 +219,7 @@ class Vst3Instance final : public IPluginInstance {
   double paramValue(std::uint32_t id) const override;
   std::string paramText(std::uint32_t id, double value) const override;
   void setParam(std::uint32_t id, double value) override;
+  std::uint64_t lastEdit() const override { return lastEdit_.load(std::memory_order_relaxed); }
   bool idle() override;
 
   std::vector<std::uint8_t> saveState() override;
@@ -319,6 +320,7 @@ class Vst3Instance final : public IPluginInstance {
   SpinLock toAudioLock_;  // performEdit pode vir de mais de uma thread
   SpscQueue<ParamChange, 4096> fromAudio_;
   std::atomic<int32> restartFlags_{0};
+  std::atomic<std::uint64_t> lastEdit_{0};
 
   IPtr<IPlugView> view_;
   bool hasEditor_ = false;
@@ -719,9 +721,30 @@ void Vst3Instance::convertEvents(const EventBuffer& events) noexcept {
         }
         break;
       }
+      case PluginEvent::Type::PolyPressure: {
+        if (eventInBuses_ == 0) {
+          break;
+        }
+        Event e{};
+        e.busIndex = 0;
+        e.sampleOffset = ev.sampleOffset;
+        e.flags = Event::kIsLive;
+        e.type = Event::kPolyPressureEvent;
+        e.polyPressure.channel = ev.channel;
+        e.polyPressure.pitch = ev.data1;
+        e.polyPressure.pressure = ev.value;
+        e.polyPressure.noteId = ev.noteId;
+        if (inEvents_->addEvent(e) != kResultOk) {
+          log::code(log::kCodeQueueFull, ev.data1, 1);
+        }
+        break;
+      }
       case PluginEvent::Type::ControlChange:
-      case PluginEvent::Type::PitchBend: {
-        const int cc = ev.type == PluginEvent::Type::PitchBend ? kPitchBend : ev.data1;
+      case PluginEvent::Type::PitchBend:
+      case PluginEvent::Type::ChannelPressure: {
+        const int cc = ev.type == PluginEvent::Type::PitchBend         ? kPitchBend
+                       : ev.type == PluginEvent::Type::ChannelPressure ? kAfterTouch
+                                                                       : ev.data1;
         if (ev.channel >= kMidiChannels || cc >= kMidiControllers) {
           break;
         }
@@ -730,6 +753,7 @@ void Vst3Instance::convertEvents(const EventBuffer& events) noexcept {
                                     .load(std::memory_order_relaxed);
         if (id >= 0) {
           inChanges_.add(static_cast<ParamID>(id), ev.sampleOffset, ev.value);
+          fromAudio_.tryPush({static_cast<ParamID>(id), ev.sampleOffset, ev.value});
         }
         break;
       }
@@ -761,9 +785,15 @@ void Vst3Instance::process(ProcessBlock& block) noexcept {
     }
   }
   if (block.inParams != nullptr) {
-    for (std::uint32_t i = 0; i < block.inParams->count; ++i) {
-      const ParamChange& c = block.inParams->data[i];
+    const ParamChangeBuffer& in = *block.inParams;
+    for (std::uint32_t i = 0; i < in.count; ++i) {
+      const ParamChange& c = in.data[i];
       inChanges_.add(c.id, c.sampleOffset, c.value);
+      // Automação e controladores MIDI também movem o editor: o último valor
+      // de cada sequência do mesmo parâmetro vai para o controller em idle().
+      if (i + 1 == in.count || in.data[i + 1].id != c.id) {
+        fromAudio_.tryPush(c);
+      }
     }
   }
   if (block.inEvents != nullptr) {
@@ -932,6 +962,8 @@ std::string Vst3Instance::paramText(std::uint32_t id, double value) const {
 }
 
 void Vst3Instance::pushEdit(ParamID id, ParamValue value) noexcept {
+  const std::uint64_t serial = (lastEdit_.load(std::memory_order_relaxed) >> 32) + 1;
+  lastEdit_.store(serial << 32 | id, std::memory_order_relaxed);
   toAudioLock_.lock();
   const bool ok = toAudio_.tryPush({id, 0, value});
   toAudioLock_.unlock();

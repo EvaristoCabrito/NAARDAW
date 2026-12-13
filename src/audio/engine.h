@@ -12,12 +12,24 @@
 #include "audio/clip_stream.h"
 #include "audio/graph.h"
 #include "audio/worker_pool.h"
+#include "core/mpsc_queue.h"
 #include "core/spsc_queue.h"
 #include "platform/audio_device.h"
 
 namespace naar::audio {
 
 enum class ParamKind : std::uint8_t { Volume, Pan, SendLevel };
+
+// Mensagem MIDI de um dispositivo externo, com o instante em que chegou.
+struct MidiInput {
+  std::int64_t time = 0;  // std::chrono::steady_clock, em nanossegundos
+  std::uint8_t status = 0;
+  std::uint8_t data1 = 0;
+  std::uint8_t data2 = 0;
+};
+
+// Instante atual no relógio de MidiInput::time.
+std::int64_t midiClockNow() noexcept;
 
 namespace detail {
 struct EngineCommand {
@@ -83,6 +95,18 @@ class Engine final : public platform::IAudioCallback {
   void noteOff(int note);
   void allNotesOff();
 
+  // MIDI externo (qualquer thread, sem alocar nem travar). Toca o
+  // instrumento da trilha marcada com latência de exatamente um callback: a
+  // mensagem que chegou d antes do início do callback entra a (bloco - d)
+  // amostras dele (D-051). CCs mapeados (model::MidiControl) viram mudança de
+  // parâmetro no mesmo ponto e não chegam ao plugin como MIDI.
+  bool pushMidi(const MidiInput& message) noexcept { return midiIn_.tryPush(message); }
+  // Último controlador recebido, para "aprender": 0 = nenhum; senão
+  // (contagem << 16) | (canal << 8) | número do CC.
+  std::uint32_t lastController() const noexcept {
+    return lastController_.load(std::memory_order_relaxed);
+  }
+
   // --- Telemetria -----------------------------------------------------------
   std::int64_t position() const noexcept { return position_.load(std::memory_order_relaxed); }
   bool playing() const noexcept { return playing_.load(std::memory_order_relaxed); }
@@ -114,6 +138,9 @@ class Engine final : public platform::IAudioCallback {
   void process(float* const* outputs, std::uint32_t channels,
                std::uint32_t frames) noexcept override;
   void audioStopped() override;
+  // process() com o instante do início do callback (midiClockNow()) dado.
+  void processAt(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
+                 std::int64_t now) noexcept;
 
   // Processa um nó (worker ou thread de áudio).
   void processNode(Node& node) noexcept;
@@ -125,13 +152,16 @@ class Engine final : public platform::IAudioCallback {
   bool uiOwnsCommands() const;
   void applyCommands() noexcept;
   void applyParam(const Command& c) noexcept;
-  void processBlock(float* const* outputs, std::uint32_t channels, std::uint32_t frames) noexcept;
+  // live: eventos ao vivo deste callback (now = seu início); false no render offline.
+  void processBlock(float* const* outputs, std::uint32_t channels, std::uint32_t frames, bool live,
+                    std::int64_t now) noexcept;
   void runGraph(CompiledGraph& g, std::uint32_t frames) noexcept;
   void readClips(Node& node) noexcept;
   void runInserts(Node& node) noexcept;
   void mixInputs(Node& node) noexcept;
   void applyFader(Node& node) noexcept;
-  void collectKeyboard(CompiledGraph& g) noexcept;
+  void collectLive(CompiledGraph* g, std::uint32_t frames, std::int64_t now) noexcept;
+  void sliceLive(CompiledGraph& g, std::uint32_t from, std::uint32_t len) noexcept;
   void emitAutomation(Node& node) noexcept;
   void fillTransport(const CompiledGraph& g) noexcept;
   void renderMetronome(float* const* outputs, std::uint32_t channels,
@@ -147,6 +177,9 @@ class Engine final : public platform::IAudioCallback {
   SpscQueue<Command, 256> commands_;
   SpscQueue<CompiledGraph*, 16> retired_;
   SpscQueue<Note, 256> notes_;
+  MpscQueue<MidiInput, 2048> midiIn_;
+  std::atomic<std::uint32_t> lastController_{0};
+  std::uint32_t controllerCount_ = 0;  // thread de áudio
 
   // Estado da thread de áudio.
   std::atomic<CompiledGraph*> current_{nullptr};

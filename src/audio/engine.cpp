@@ -69,6 +69,12 @@ double CompiledLane::valueAt(std::int64_t t) const noexcept {
   return a.value + (b.value - a.value) * model::curveValue(a.curve, x);
 }
 
+std::int64_t midiClockNow() noexcept {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 // --- Motor ------------------------------------------------------------------------
 
 namespace {
@@ -315,9 +321,14 @@ void Engine::audioStopped() {
 }
 
 void Engine::process(float* const* outputs, std::uint32_t channels, std::uint32_t frames) noexcept {
+  processAt(outputs, channels, frames, midiClockNow());
+}
+
+void Engine::processAt(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
+                       std::int64_t now) noexcept {
   const auto t0 = std::chrono::steady_clock::now();
   applyCommands();
-  processBlock(outputs, channels, frames);
+  processBlock(outputs, channels, frames, true, now);
   const std::chrono::duration<double> dt = std::chrono::steady_clock::now() - t0;
   recordLoad(dt.count(), frames);
 }
@@ -368,21 +379,138 @@ void Engine::resetLoadStats() {
   loadMax_.store(0.0f);
 }
 
-void Engine::collectKeyboard(CompiledGraph& g) noexcept {
-  g.keyboardEvents.clear();
+// Junta os eventos ao vivo do callback: as notas do teclado do computador no
+// início dele e o MIDI externo no ponto que dá latência de exatamente um
+// callback (D-051). Sem grafo, só esvazia as filas.
+void Engine::collectLive(CompiledGraph* g, std::uint32_t frames, std::int64_t now) noexcept {
+  using T = plugins::PluginEvent::Type;
+  if (g != nullptr) {
+    g->liveEvents.clear();
+    g->liveParamCount = 0;
+  }
+  const auto add = [&](const plugins::PluginEvent& e) {
+    if (g != nullptr && !g->liveEvents.push(e)) {
+      log::code(log::kCodeQueueFull, e.data1, 3);
+    }
+  };
   Note msg;
   while (notes_.tryPop(msg)) {
-    using T = plugins::PluginEvent::Type;
     if (msg.allOff) {
       for (int note = 0; note < 128; ++note) {
-        g.keyboardEvents.push({T::NoteOff, 0, static_cast<std::uint8_t>(note), 0, 0.0f, -1});
+        add({T::NoteOff, 0, static_cast<std::uint8_t>(note), 0, 0.0f, -1});
       }
       continue;
     }
-    if (!g.keyboardEvents.push(
-            {msg.on ? T::NoteOn : T::NoteOff, 0, msg.note, 0, msg.velocity, -1})) {
-      log::code(log::kCodeQueueFull, msg.note, 3);
+    add({msg.on ? T::NoteOn : T::NoteOff, 0, msg.note, 0, msg.velocity, -1});
+  }
+
+  const double samplesPerNs = sampleRate_ * 1e-9;
+  const auto last = static_cast<std::int64_t>(std::max<std::uint32_t>(frames, 1)) - 1;
+  MidiInput m;
+  while (midiIn_.tryPop(m)) {
+    // O callback anterior cobriu `frames` amostras até `now`: a mensagem que
+    // chegou d antes de now entra em frames - d. Atrasos maiores (callback
+    // atrasado, fila cheia) entram no início do bloco.
+    const auto age = std::llround(static_cast<double>(now - m.time) * samplesPerNs);
+    const auto offset = static_cast<std::int32_t>(
+        std::clamp<std::int64_t>(static_cast<std::int64_t>(frames) - age, 0, last));
+    const auto channel = static_cast<std::uint8_t>(m.status & 0x0F);
+    const float v1 = static_cast<float>(m.data1 & 0x7F) / 127.0f;
+    const float v2 = static_cast<float>(m.data2 & 0x7F) / 127.0f;
+    switch (m.status & 0xF0) {
+      case 0x90:
+        if (m.data2 != 0) {
+          add({T::NoteOn, channel, m.data1, offset, v2, -1});
+          break;
+        }
+        [[fallthrough]];  // nota com velocidade 0 = soltar
+      case 0x80:
+        add({T::NoteOff, channel, m.data1, offset, v2, -1});
+        break;
+      case 0xB0: {
+        controllerCount_ = (controllerCount_ + 1) & 0xFFFF;
+        lastController_.store(std::max<std::uint32_t>(controllerCount_, 1) << 16 |
+                                  static_cast<std::uint32_t>(channel) << 8 | (m.data1 & 0x7F),
+                              std::memory_order_relaxed);
+        bool mapped = false;
+        if (g != nullptr) {
+          for (const CompiledMidiControl& c : g->midiControls) {
+            if (c.controller != m.data1 || (c.channel >= 0 && c.channel != channel)) {
+              continue;
+            }
+            mapped = true;
+            if (g->liveParamCount < g->liveParams.size()) {
+              g->liveParams[g->liveParamCount++] = {c.node, c.insert, c.param, offset, v2};
+            } else {
+              log::code(log::kCodeQueueFull, c.param, 5);
+            }
+          }
+        }
+        if (!mapped) {
+          add({T::ControlChange, channel, m.data1, offset, v2, -1});
+        }
+        break;
+      }
+      case 0xE0: {
+        const int bend = (m.data1 & 0x7F) | ((m.data2 & 0x7F) << 7);
+        add({T::PitchBend, channel, 0, offset, static_cast<float>(bend) / 16383.0f, -1});
+        break;
+      }
+      case 0xD0:
+        add({T::ChannelPressure, channel, 0, offset, v1, -1});
+        break;
+      case 0xA0:
+        add({T::PolyPressure, channel, m.data1, offset, v2, -1});
+        break;
+      default:
+        break;  // program change, sysex e tempo real ficam de fora
     }
+  }
+  if (g == nullptr) {
+    return;
+  }
+  // Ordem por deslocamento, estável (chegam quase em ordem; sem alocar).
+  plugins::PluginEvent* e = g->liveEvents.data;
+  for (std::uint32_t i = 1; i < g->liveEvents.count; ++i) {
+    const plugins::PluginEvent x = e[i];
+    std::uint32_t j = i;
+    while (j > 0 && e[j - 1].sampleOffset > x.sampleOffset) {
+      e[j] = e[j - 1];
+      --j;
+    }
+    e[j] = x;
+  }
+}
+
+// Os eventos e parâmetros ao vivo que caem em [from, from + len) do callback,
+// com deslocamento desde o início do bloco.
+void Engine::sliceLive(CompiledGraph& g, std::uint32_t from, std::uint32_t len) noexcept {
+  g.blockEvents.clear();
+  const auto lo = static_cast<std::int32_t>(from);
+  const auto hi = static_cast<std::int32_t>(from + len);
+  for (std::uint32_t i = 0; i < g.liveEvents.count; ++i) {
+    plugins::PluginEvent e = g.liveEvents.data[i];
+    if (e.sampleOffset >= lo && e.sampleOffset < hi) {
+      e.sampleOffset -= lo;
+      g.blockEvents.push(e);
+    }
+  }
+  for (std::uint32_t i = 0; i < g.liveParamCount; ++i) {
+    const LiveParam& p = g.liveParams[i];
+    if (p.offset < lo || p.offset >= hi || p.node < 0 ||
+        static_cast<std::size_t>(p.node) >= g.nodes.size()) {
+      continue;
+    }
+    Node& node = *g.nodes[static_cast<std::size_t>(p.node)];
+    if (p.insert < 0 || static_cast<std::size_t>(p.insert) >= node.inserts.size()) {
+      continue;
+    }
+    if (!node.inserts[static_cast<std::size_t>(p.insert)].params.push(
+            {p.param, p.offset - lo, p.value})) {
+      log::code(log::kCodeQueueFull, p.param, 6);
+    }
+    node.silentSamples = 0;  // o plugin acorda para receber o parâmetro
+    node.suspended = false;
   }
 }
 
@@ -405,8 +533,8 @@ void Engine::fillTransport(const CompiledGraph& g) noexcept {
   }
 }
 
-void Engine::processBlock(float* const* outputs, std::uint32_t channels,
-                          std::uint32_t frames) noexcept {
+void Engine::processBlock(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
+                          bool live, std::int64_t now) noexcept {
   CompiledGraph* g = current_.load(std::memory_order_relaxed);
   if (wantPlay_ && !rolling_ && epoch_ != 0 &&
       clock_.readyEpoch.load(std::memory_order_acquire) == epoch_) {
@@ -414,8 +542,11 @@ void Engine::processBlock(float* const* outputs, std::uint32_t channels,
   }
   playing_.store(wantPlay_, std::memory_order_relaxed);
   waiting_.store(wantPlay_ && !rolling_, std::memory_order_relaxed);
-  if (g != nullptr) {
-    collectKeyboard(*g);
+  if (live) {
+    collectLive(g, frames, now);
+  } else if (g != nullptr) {
+    g->liveEvents.clear();
+    g->liveParamCount = 0;
   }
   std::uint32_t done = 0;
   while (done < frames) {
@@ -432,6 +563,7 @@ void Engine::processBlock(float* const* outputs, std::uint32_t channels,
       std::fill_n(sub[c], len, 0.0f);
     }
     if (g != nullptr && !g->nodes.empty()) {
+      sliceLive(*g, done, len);
       fillTransport(*g);
       runGraph(*g, len);
       Node& m = g->master();
@@ -443,7 +575,6 @@ void Engine::processBlock(float* const* outputs, std::uint32_t channels,
           sub[0][i] = 0.5f * (m.post[0][i] + m.post[1][i]);
         }
       }
-      g->keyboardEvents.clear();  // as notas valem só para o primeiro pedaço
     }
     if (rolling_ && metronome_.load(std::memory_order_relaxed)) {
       renderMetronome(sub, ch, len);
@@ -568,7 +699,7 @@ void Engine::runInserts(Node& node) noexcept {
     b.outputs = node.scratch;
     b.numOutputChannels = 2;
     b.numFrames = n;
-    b.inEvents = node.receivesKeyboard && ins.instrument ? &g->keyboardEvents : nullptr;
+    b.inEvents = node.receivesKeyboard && ins.instrument ? &g->blockEvents : nullptr;
     b.inParams = &ins.params;
     b.transport = &transport_;
     ins.plugin->process(b);
@@ -655,7 +786,7 @@ void Engine::processNode(Node& node) noexcept {
   }
   CompiledGraph* g = current_.load(std::memory_order_relaxed);
   const bool inputActive = peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f ||
-                           (node.receivesKeyboard && g->keyboardEvents.count > 0);
+                           (node.receivesKeyboard && g->blockEvents.count > 0);
   if (inputActive) {
     node.silentSamples = 0;
     node.suspended = false;
@@ -773,7 +904,7 @@ void Engine::renderOffline(float* const* outputs, std::uint32_t channels, std::u
     for (std::uint32_t c = 0; c < std::min<std::uint32_t>(channels, 8); ++c) {
       sub[c] = outputs[c] + done;
     }
-    processBlock(sub, channels, n);
+    processBlock(sub, channels, n, false, 0);
     done += n;
   }
   offline_ = false;

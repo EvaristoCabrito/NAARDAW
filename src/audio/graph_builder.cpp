@@ -12,7 +12,8 @@ namespace naar::audio {
 namespace {
 
 constexpr std::uint32_t kParamsPerInsert = 512;
-constexpr std::uint32_t kKeyboardEvents = 512;
+constexpr std::uint32_t kLiveEvents = 512;  // por callback (e por bloco)
+constexpr std::size_t kLiveParams = 256;
 
 struct Edge {
   int source = -1;
@@ -145,9 +146,12 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
     insertCount += t->inserts.size();
   }
   g->paramStorage.assign(insertCount * kParamsPerInsert, plugins::ParamChange{});
-  g->eventStorage.assign(kKeyboardEvents, plugins::PluginEvent{});
-  g->keyboardEvents.data = g->eventStorage.data();
-  g->keyboardEvents.capacity = kKeyboardEvents;
+  g->eventStorage.assign(std::size_t{2} * kLiveEvents, plugins::PluginEvent{});
+  g->liveEvents.data = g->eventStorage.data();
+  g->liveEvents.capacity = kLiveEvents;
+  g->blockEvents.data = g->eventStorage.data() + kLiveEvents;
+  g->blockEvents.capacity = kLiveEvents;
+  g->liveParams.assign(kLiveParams, LiveParam{});
 
   std::vector<StreamRequest> requests;
   std::vector<std::pair<int, std::size_t>> requestOwner;  // (nó, clip)
@@ -202,6 +206,10 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
       paramOffset += kParamsPerInsert;
       node->chainLatency += inst->latencySamples();
       node->maxTail = std::max(node->maxTail, ins.tail);
+      for (const model::MidiControl& m : s.midi) {
+        g->midiControls.push_back({m.channel, m.controller, static_cast<int>(pos),
+                                   static_cast<int>(node->inserts.size()), m.param});
+      }
       node->inserts.push_back(ins);
     }
 

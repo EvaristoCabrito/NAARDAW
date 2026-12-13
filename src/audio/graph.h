@@ -68,6 +68,24 @@ struct InsertSlot {
   plugins::ParamChangeBuffer params;  // automação deste bloco
 };
 
+// Controlador MIDI externo -> parâmetro de um insert (etapa 3).
+struct CompiledMidiControl {
+  int channel = -1;  // -1 = qualquer canal
+  int controller = 0;
+  int node = -1;    // índice em CompiledGraph::nodes
+  int insert = -1;  // índice em Node::inserts
+  std::uint32_t param = 0;
+};
+
+// Mudança de parâmetro vinda de um controlador no callback em curso.
+struct LiveParam {
+  int node = -1;
+  int insert = -1;
+  std::uint32_t param = 0;
+  std::int32_t offset = 0;  // desde o início do callback
+  double value = 0.0;
+};
+
 struct CompiledLane {
   model::AutomationTargetKind kind = model::AutomationTargetKind::Volume;
   int insert = -1;  // PluginParam: índice em inserts
@@ -136,7 +154,15 @@ struct CompiledGraph {
   std::vector<float> storage;
   std::vector<plugins::ParamChange> paramStorage;
   std::vector<plugins::PluginEvent> eventStorage;
-  plugins::EventBuffer keyboardEvents;               // notas do teclado neste bloco
+  // Eventos ao vivo (teclado do computador e MIDI externo) do callback em
+  // curso, por deslocamento desde o início dele; e os que caem no bloco
+  // processado agora (deslocamento desde o início do bloco). Só a trilha
+  // marcada (receivesKeyboard) recebe.
+  plugins::EventBuffer liveEvents;
+  plugins::EventBuffer blockEvents;
+  std::vector<CompiledMidiControl> midiControls;
+  std::vector<LiveParam> liveParams;  // capacidade fixa; liveParamCount em uso
+  std::uint32_t liveParamCount = 0;
   std::vector<std::shared_ptr<ClipStream>> streams;  // posse dos rings
 
   model::TempoMap tempo;

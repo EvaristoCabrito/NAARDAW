@@ -1,5 +1,5 @@
-// Motor da etapa 2 com plugins VST3 de verdade: compensação de latência,
-// saída inválida e automação de parâmetro.
+// Motor com plugins VST3 de verdade: compensação de latência, saída inválida,
+// teclado do computador, troca de grafo e MIDI externo (etapa 3).
 
 #include <doctest/doctest.h>
 
@@ -248,4 +248,139 @@ TEST_CASE("motor: troca de grafo com a thread de áudio rodando e depois de ela 
   }
   CHECK(retired == 2);
   engine.setStreaming(false);
+}
+
+namespace {
+
+constexpr double kNsPerSample = 1e9 / kRate;
+
+// Faz o papel do dispositivo com um relógio simulado: o callback k começa em
+// k * período. A mensagem MIDI chega `ageSamples` antes do callback que a recebe.
+struct MidiRig {
+  PluginFixture f;
+  Id track = kNoId;
+  audio::Engine engine;
+  std::int64_t base = audio::midiClockNow();
+  std::int64_t callback = 0;
+  std::uint32_t frames = kBlock;
+  std::vector<float> left;
+  std::vector<float> right;
+
+  explicit MidiRig(std::uint32_t callbackFrames = kBlock) : frames(callbackFrames) {
+    track = instrumentTrack(f);
+    engine.prepare(kRate, kBlock, 0);
+    engine.setGraph(instrumentGraph(f, track));
+    engine.setStreaming(true);
+    engine.audioStarting({});
+    left.assign(frames, 0.0f);
+    right.assign(frames, 0.0f);
+  }
+  ~MidiRig() {
+    engine.audioStopped();
+    engine.setStreaming(false);
+  }
+  MidiRig(const MidiRig&) = delete;
+  MidiRig& operator=(const MidiRig&) = delete;
+
+  std::int64_t startOf(std::int64_t k) const {
+    return base + std::llround(static_cast<double>(k * frames) * kNsPerSample);
+  }
+  void send(std::uint8_t status, std::uint8_t d1, std::uint8_t d2, int ageSamples) {
+    const std::int64_t at = startOf(callback) - std::llround(ageSamples * kNsPerSample);
+    REQUIRE(engine.pushMidi({at, status, d1, d2}));
+  }
+  // Um callback; devolve a primeira amostra diferente de zero (-1 = silêncio).
+  int run() {
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    float* ptrs[2] = {left.data(), right.data()};
+    {
+      const rt::ScopedRealtimeThread realtime;
+      engine.processAt(ptrs, 2, frames, startOf(callback));
+    }
+    ++callback;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+      if (left[i] != 0.0f) {
+        return static_cast<int>(i);
+      }
+    }
+    return -1;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("MIDI externo: a nota toca o instrumento com latência de exatamente um bloco") {
+  MidiRig rig;
+  const std::uint64_t before = realtimeViolations();
+  REQUIRE(rig.run() == -1);
+  // Chegadas em pontos diferentes do bloco anterior: a latência não varia.
+  for (const int age : {1, 17, 64, 100, 127, 128}) {
+    CAPTURE(age);
+    rig.send(0x90, 60, 100, age);
+    const int onset = rig.run();
+    REQUIRE(onset >= 0);
+    // Chegou `age` amostras antes deste callback e começou em `onset`.
+    CHECK(onset + age == static_cast<int>(kBlock));
+    rig.send(0x80, 60, 0, 1);
+    rig.run();
+    CHECK(rig.run() == -1);  // soltou
+  }
+  // Velocidade zero também solta.
+  rig.send(0x90, 62, 90, 50);
+  CHECK(rig.run() == static_cast<int>(kBlock) - 50);
+  rig.send(0x90, 62, 0, 1);
+  rig.run();
+  CHECK(rig.run() == -1);
+  CHECK(realtimeViolations() == before);
+}
+
+TEST_CASE("MIDI externo: callback maior que o bloco do motor divide os eventos no ponto certo") {
+  MidiRig rig(kBlock * 2);  // o motor processa em dois pedaços de kBlock
+  rig.run();
+  rig.send(0x90, 60, 100, 56);
+  CHECK(rig.run() == static_cast<int>(2 * kBlock) - 56);  // no segundo pedaço
+}
+
+TEST_CASE("MIDI externo: CC mapeado vira parâmetro no ponto certo, não chega como MIDI") {
+  MidiRig rig;
+  {
+    Transaction tx(rig.f.project, "midi");
+    const PluginSlot& slot = rig.f.project.findTrack(rig.track)->inserts.front();
+    edits::addMidiControl(tx, rig.track, slot.id, {MidiControl::kAnyChannel, 7, 0});  // Ganho
+    edits::addMidiControl(tx, rig.track, slot.id, {2, 10, 1});  // Tom, só no canal 3
+  }
+  rig.engine.setGraph(instrumentGraph(rig.f, rig.track));
+  rig.send(0x90, 60, 100, 1);
+  rig.run();
+  REQUIRE(rig.run() >= 0);  // tocando com o ganho inicial
+
+  plugins::IPluginInstance& p = *rig.f.instances.begin()->second;
+  rig.send(0xB5, 7, 0, 40);  // canal 6, CC 7 = 0
+  rig.run();
+  const audio::CompiledGraph* g = rig.engine.currentGraph();
+  REQUIRE(g != nullptr);
+  REQUIRE(g->liveParamCount == 1);
+  CHECK(g->liveParams[0].param == 0);
+  CHECK(g->liveParams[0].offset == static_cast<std::int32_t>(kBlock) - 40);
+  CHECK(g->liveParams[0].value == 0.0);
+  CHECK(g->liveEvents.count == 0);  // o CC não foi para o plugin como MIDI
+  CHECK(rig.run() == -1);           // ganho 0: silêncio
+  // O controller (editor) acompanha o valor.
+  p.idle();
+  CHECK(p.paramValue(0) == doctest::Approx(0.0));
+  const std::uint32_t last = rig.engine.lastController();
+  CHECK((last & 0xFFFF) == (5u << 8 | 7u));
+  CHECK((last >> 16) > 0);
+
+  // Canal errado: não é o mapeamento do canal 3; passa como MIDI.
+  rig.send(0xB0, 10, 64, 10);
+  rig.run();
+  CHECK(rig.engine.currentGraph()->liveParamCount == 0);
+  CHECK(rig.engine.currentGraph()->liveEvents.count == 1);
+  rig.send(0xB2, 10, 127, 10);
+  rig.send(0xB2, 7, 127, 5);  // dois controladores no mesmo callback
+  rig.run();
+  CHECK(rig.engine.currentGraph()->liveParamCount == 2);
+  CHECK(rig.run() >= 0);  // ganho de volta a 1
 }

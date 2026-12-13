@@ -187,19 +187,29 @@ class Processor final : public AudioEffect {
       writePos_ = (writePos_ + static_cast<std::size_t>(frames)) % delay_[0].size();
     }
     if constexpr (kKind == kParams) {
-      // Seno na última nota tocada, com o nível do parâmetro 1.
-      if (noteOn_) {
-        const double step = 2.0 * 3.14159265358979323846 * frequency_ / sampleRate_;
-        const auto level = static_cast<float>(values_[1] * 0.3 * values_[0]);
-        for (int i = 0; i < frames; ++i) {
-          const auto s = static_cast<float>(std::sin(phase_)) * level;
-          phase_ += step;
-          for (int32 c = 0; c < out.numChannels; ++c) {
-            out.channelBuffers32[c][i] += s;
-          }
+      // Seno na última nota tocada, com o nível do parâmetro 1. As notas
+      // começam e param na amostra exata do evento; a nota começa no pico
+      // (cosseno), para a primeira amostra já ser diferente de zero.
+      const auto level = static_cast<float>(values_[1] * 0.3 * values_[0]);
+      std::size_t next = 0;
+      for (int i = 0; i < frames; ++i) {
+        while (next < pendingCount_ && pending_[next].offset <= i) {
+          applyNote(pending_[next]);
+          ++next;
         }
-        phase_ = std::fmod(phase_, 2.0 * 3.14159265358979323846);
+        if (!noteOn_) {
+          continue;
+        }
+        const auto s = static_cast<float>(std::cos(phase_)) * level;
+        phase_ += 2.0 * 3.14159265358979323846 * frequency_ / sampleRate_;
+        for (int32 c = 0; c < out.numChannels; ++c) {
+          out.channelBuffers32[c][i] += s;
+        }
       }
+      for (; next < pendingCount_; ++next) {
+        applyNote(pending_[next]);
+      }
+      phase_ = std::fmod(phase_, 2.0 * 3.14159265358979323846);
     }
     out.silenceFlags = 0;
     return kResultOk;
@@ -265,26 +275,56 @@ class Processor final : public AudioEffect {
     }
   }
 
+  struct PendingNote {
+    int32 offset = 0;
+    bool on = false;
+    int16 pitch = 0;
+  };
+
+  // Notas deste bloco, por deslocamento (aplicadas no laço de amostras).
   void readEvents(ProcessData& data) {
+    pendingCount_ = 0;
     if (data.inputEvents == nullptr) {
       return;
     }
     const int32 count = data.inputEvents->getEventCount();
-    for (int32 i = 0; i < count; ++i) {
+    for (int32 i = 0; i < count && pendingCount_ < pending_.size(); ++i) {
       Event e{};
       if (data.inputEvents->getEvent(i, e) != kResultOk) {
         continue;
       }
-      if (e.type == Event::kNoteOnEvent && e.noteOn.velocity > 0.0f) {
-        noteOn_ = true;
-        note_ = e.noteOn.pitch;
-        frequency_ = 440.0 * std::pow(2.0, (e.noteOn.pitch - 69) / 12.0);
-      } else if ((e.type == Event::kNoteOffEvent && e.noteOff.pitch == note_) ||
-                 (e.type == Event::kNoteOnEvent && e.noteOn.velocity <= 0.0f)) {
-        noteOn_ = false;
+      PendingNote n;
+      n.offset = e.sampleOffset;
+      if (e.type == Event::kNoteOnEvent) {
+        n.on = e.noteOn.velocity > 0.0f;
+        n.pitch = e.noteOn.pitch;
+      } else if (e.type == Event::kNoteOffEvent) {
+        n.pitch = e.noteOff.pitch;
+      } else {
+        continue;
       }
+      std::size_t j = pendingCount_++;
+      while (j > 0 && pending_[j - 1].offset > n.offset) {
+        pending_[j] = pending_[j - 1];
+        --j;
+      }
+      pending_[j] = n;
     }
   }
+
+  void applyNote(const PendingNote& n) {
+    if (n.on) {
+      noteOn_ = true;
+      note_ = n.pitch;
+      frequency_ = 440.0 * std::pow(2.0, (n.pitch - 69) / 12.0);
+      phase_ = 0.0;
+    } else if (n.pitch == note_) {
+      noteOn_ = false;
+    }
+  }
+
+  std::array<PendingNote, 256> pending_{};
+  std::size_t pendingCount_ = 0;
 
   std::array<double, kParamCount> values_{};
   double sampleRate_ = 48000.0;
