@@ -219,6 +219,7 @@ void InspectorView::trackPanel(Session& s, EditorState& e,
   ImGui::Text("Pico E %s · D %s", formatDb(model::gainToDb(m.left)).c_str(),
               formatDb(model::gainToDb(m.right)).c_str());
   insertsPanel(s, t, plugins);
+  midiPanel(s, t);
   if (!master) {
     sendsPanel(s, t);
   }
@@ -475,4 +476,164 @@ void InspectorView::automationPanel(Session& s, EditorState& e, const model::Tra
   }
 }
 
+namespace {
+
+std::string paramName(const plugins::IPluginInstance& p, std::uint32_t id) {
+  for (std::uint32_t i = 0; i < p.paramCount(); ++i) {
+    const plugins::ParamInfo info = p.paramInfo(i);
+    if (info.id == id) {
+      return info.name;
+    }
+  }
+  return std::format("parâmetro {}", id);
+}
+
+std::string channelText(int channel) {
+  return channel < 0 ? std::string("qualquer canal") : std::format("canal {}", channel + 1);
+}
+
+}  // namespace
+
+void InspectorView::midiPanel(Session& s, const model::Track& t) {
+  if (t.inserts.empty()) {
+    return;
+  }
+  const Id id = t.id;
+  ImGui::SeparatorText("Controladores MIDI");
+  bool any = false;
+  for (const model::PluginSlot& slot : t.inserts) {
+    const plugins::IPluginInstance* p = s.instance(slot.id);
+    for (std::size_t i = 0; i < slot.midi.size(); ++i) {
+      const model::MidiControl& m = slot.midi[i];
+      any = true;
+      ImGui::PushID(static_cast<int>(slot.id));
+      ImGui::PushID(static_cast<int>(i));
+      const std::string param =
+          p != nullptr ? paramName(*p, m.param) : std::format("parâmetro {}", m.param);
+      ImGui::Text("CC %d, %s -> %s: %s", m.controller, channelText(m.channel).c_str(),
+                  slot.name.c_str(), param.c_str());
+      ImGui::SameLine();
+      if (ImGui::SmallButton("x")) {
+        const Id sid = slot.id;
+        s.edit("Apagar controlador MIDI",
+               [&](model::Transaction& tx) { edits::removeMidiControl(tx, id, sid, i); });
+        ImGui::PopID();
+        ImGui::PopID();
+        return;  // a lista mudou
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+    }
+  }
+  if (!any) {
+    ImGui::TextDisabled("Nenhum controlador ligado a parâmetros.");
+  }
+  if (ImGui::Button("Aprender...")) {
+    learn_ = {};
+    learn_.controllerMark = s.engine().lastController();
+    editMarks_.clear();
+    for (const model::PluginSlot& slot : t.inserts) {
+      const plugins::IPluginInstance* p = s.instance(slot.id);
+      editMarks_.emplace_back(slot.id, p != nullptr ? p->lastEdit() : 0);
+    }
+    learnSearch_.fill('\0');
+    if (onLearnStart) {
+      onLearnStart();
+    }
+    ImGui::OpenPopup("aprender");
+  }
+  learnPopup(s, t);
+}
+
+void InspectorView::learnPopup(Session& s, const model::Track& t) {
+  learning_ = ImGui::IsPopupOpen("aprender");
+  if (!ImGui::BeginPopup("aprender")) {
+    return;
+  }
+  // 1. Parâmetro: o último mexido no editor de um plugin desta trilha, ou da lista.
+  for (auto& [sid, mark] : editMarks_) {
+    const plugins::IPluginInstance* p = s.instance(sid);
+    const std::uint64_t now = p != nullptr ? p->lastEdit() : 0;
+    if (now != mark) {
+      mark = now;
+      learn_.slot = sid;
+      learn_.param = static_cast<std::uint32_t>(now & 0xFFFFFFFFu);
+      learn_.hasParam = true;
+    }
+  }
+  ImGui::SeparatorText("1. Parâmetro");
+  const model::PluginSlot* chosen = nullptr;
+  for (const model::PluginSlot& slot : t.inserts) {
+    if (slot.id == learn_.slot) {
+      chosen = &slot;
+    }
+  }
+  const plugins::IPluginInstance* chosenInst = chosen != nullptr ? s.instance(chosen->id) : nullptr;
+  if (learn_.hasParam && chosen != nullptr && chosenInst != nullptr) {
+    ImGui::Text("%s: %s", chosen->name.c_str(), paramName(*chosenInst, learn_.param).c_str());
+  } else {
+    ImGui::TextDisabled("Mexa num controle no editor do plugin, ou escolha na lista.");
+  }
+  ImGui::InputTextWithHint("##busca", "Buscar parâmetro", learnSearch_.data(), learnSearch_.size());
+  const std::string q = lower(learnSearch_.data());
+  ImGui::BeginChild("lista", ImVec2(340.0f * ImGui::GetFontSize() / 16.0f,
+                                    180.0f * ImGui::GetFontSize() / 16.0f));
+  for (const model::PluginSlot& slot : t.inserts) {
+    const plugins::IPluginInstance* p = s.instance(slot.id);
+    if (p == nullptr) {
+      continue;
+    }
+    ImGui::SeparatorText(slot.name.c_str());
+    for (std::uint32_t i = 0; i < p->paramCount(); ++i) {
+      const plugins::ParamInfo info = p->paramInfo(i);
+      if (info.readOnly || (!q.empty() && lower(info.name).find(q) == std::string::npos)) {
+        continue;
+      }
+      ImGui::PushID(static_cast<int>(slot.id));
+      ImGui::PushID(static_cast<int>(info.id));
+      const bool selected = learn_.hasParam && learn_.slot == slot.id && learn_.param == info.id;
+      if (ImGui::Selectable(info.name.c_str(), selected)) {
+        learn_.slot = slot.id;
+        learn_.param = info.id;
+        learn_.hasParam = true;
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+    }
+  }
+  ImGui::EndChild();
+
+  // 2. Controlador: o primeiro CC que chegar depois de abrir (e os seguintes).
+  ImGui::SeparatorText("2. Controlador");
+  const std::uint32_t last = s.engine().lastController();
+  if (last != 0 && last != learn_.controllerMark) {
+    learn_.controllerMark = last;
+    learn_.channel = static_cast<int>((last >> 8) & 0xFF);
+    learn_.controller = static_cast<int>(last & 0xFF);
+  }
+  if (learn_.controller >= 0) {
+    ImGui::Text("CC %d no canal %d", learn_.controller, learn_.channel + 1);
+    ImGui::Checkbox("Vale em qualquer canal", &learn_.anyChannel);
+  } else {
+    ImGui::TextDisabled("Mexa num botão, fader ou pedal do controlador MIDI.");
+  }
+
+  ImGui::Separator();
+  ImGui::BeginDisabled(!learn_.hasParam || learn_.controller < 0 || chosen == nullptr);
+  if (ImGui::Button("Ligar")) {
+    const Id tid = t.id;
+    const Id sid = learn_.slot;
+    const model::MidiControl m{learn_.anyChannel ? model::MidiControl::kAnyChannel : learn_.channel,
+                               learn_.controller, learn_.param};
+    s.edit("Ligar controlador MIDI",
+           [&](model::Transaction& tx) { edits::addMidiControl(tx, tid, sid, m); });
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Cancelar")) {
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+}
 }  // namespace naar::ui

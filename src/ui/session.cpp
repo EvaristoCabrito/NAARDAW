@@ -361,8 +361,17 @@ bool Session::relinkMedia(Id media, const fs::path& file, std::string* error) {
 // --- Áudio -----------------------------------------------------------------------
 
 void Session::prepareAudio(double sampleRate, std::uint32_t maxBlock, int workers) {
-  engine_.prepare(sampleRate, maxBlock,
-                  workers < 0 ? audio::WorkerPool::defaultThreads() : workers);
+  // O motor e os plugins são preparados para pelo menos kPrepareBlock: trocar
+  // o bloco do dispositivo dentro disso (ou reabrir o mesmo dispositivo depois
+  // de uma desconexão) não prepara os plugins de novo (D-056).
+  const std::uint32_t capacity = std::max(maxBlock, kPrepareBlock);
+  const int threads = workers < 0 ? audio::WorkerPool::defaultThreads() : workers;
+  if (prepared_ && engine_.sampleRate() == sampleRate && engine_.maxBlock() == capacity &&
+      engine_.workerThreads() == threads) {
+    return;
+  }
+  maxBlock = capacity;
+  engine_.prepare(sampleRate, maxBlock, threads);
   if (!disk_.running() || disk_.sampleRate() != static_cast<int>(sampleRate)) {
     disk_.start(static_cast<int>(sampleRate));
   }

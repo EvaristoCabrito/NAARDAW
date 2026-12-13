@@ -32,6 +32,8 @@ std::string serializeSettings(const Settings& s) {
   yyjson_mut_doc_set_root(doc, root);
   yyjson_mut_obj_add_int(doc, root, "format", Settings::kFormatVersion);
   yyjson_mut_val* audio = yyjson_mut_obj_add_obj(doc, root, "audio");
+  yyjson_mut_obj_add_str(doc, audio, "api",
+                         s.audio.api == platform::AudioApi::KernelStreaming ? "ks" : "wasapi");
   const std::string device = platform::toUtf8(s.audio.deviceId);
   yyjson_mut_obj_add_strcpy(doc, audio, "device", device.c_str());
   yyjson_mut_obj_add_str(doc, audio, "mode",
@@ -41,6 +43,11 @@ std::string serializeSettings(const Settings& s) {
   yyjson_mut_val* folders = yyjson_mut_obj_add_arr(doc, root, "vst3Folders");
   for (const std::string& f : s.extraVst3Folders) {
     yyjson_mut_arr_add_strcpy(doc, folders, f.c_str());
+  }
+  yyjson_mut_val* midi = yyjson_mut_obj_add_obj(doc, root, "midi");
+  yyjson_mut_val* disabled = yyjson_mut_obj_add_arr(doc, midi, "disabledInputs");
+  for (const std::string& id : s.disabledMidiInputs) {
+    yyjson_mut_arr_add_strcpy(doc, disabled, id.c_str());
   }
   std::size_t len = 0;
   char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
@@ -65,6 +72,10 @@ bool parseSettings(std::string_view json, Settings& out) {
     return false;
   }
   if (yyjson_val* audio = yyjson_obj_get(root, "audio"); yyjson_is_obj(audio)) {
+    if (const char* api = yyjson_get_str(yyjson_obj_get(audio, "api"))) {
+      out.audio.api = std::string_view(api) == "ks" ? platform::AudioApi::KernelStreaming
+                                                    : platform::AudioApi::Wasapi;
+    }
     if (const char* device = yyjson_get_str(yyjson_obj_get(audio, "device"))) {
       out.audio.deviceId = widen(device);
     }
@@ -89,6 +100,14 @@ bool parseSettings(std::string_view json, Settings& out) {
   yyjson_arr_foreach(yyjson_obj_get(root, "vst3Folders"), i, n, f) {
     if (const char* s = yyjson_get_str(f)) {
       out.extraVst3Folders.emplace_back(s);
+    }
+  }
+  out.disabledMidiInputs.clear();
+  if (yyjson_val* midi = yyjson_obj_get(root, "midi"); yyjson_is_obj(midi)) {
+    yyjson_arr_foreach(yyjson_obj_get(midi, "disabledInputs"), i, n, f) {
+      if (const char* s = yyjson_get_str(f)) {
+        out.disabledMidiInputs.emplace_back(s);
+      }
     }
   }
   yyjson_doc_free(doc);

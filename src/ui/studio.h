@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -16,9 +17,11 @@
 #include <vector>
 
 #include "platform/audio_device.h"
+#include "platform/midi_input.h"
 #include "plugins/plugin_instance.h"
 #include "scanner/scanner.h"
 #include "ui/browser.h"
+#include "ui/audio_controller.h"
 #include "ui/editor_state.h"
 #include "ui/inspector.h"
 #include "ui/mixer.h"
@@ -43,6 +46,8 @@ struct AudioMeasureOptions {
   // inteira processa).
   bool audible = false;
   std::filesystem::path out;
+  bool overrideApi = false;
+  platform::AudioApi api = platform::AudioApi::Wasapi;
 };
 
 struct StudioOptions {
@@ -67,6 +72,7 @@ struct StudioOptions {
 struct AudioPerf {
   bool running = false;
   std::string device;
+  std::string api;
   std::string mode;
   std::string sampleFormat;
   std::uint32_t sampleRate = 0;
@@ -79,6 +85,7 @@ struct AudioPerf {
   std::uint64_t underruns = 0;
   std::uint64_t overloads = 0;
   std::uint64_t nonFinite = 0;
+  int reconnects = 0;
 };
 
 class Studio {
@@ -109,6 +116,9 @@ class Studio {
   // Título da janela ("Projeto* — NAAR").
   std::wstring windowTitle() const;
 
+  // WM_DEVICECHANGE: um dispositivo (MIDI, USB) entrou ou saiu.
+  void devicesChanged();
+
   // Arquivos soltos do Explorer; point em coordenadas da área cliente.
   void dropFiles(const std::vector<std::filesystem::path>& files, POINT point);
   // Antes de fechar: pergunta sobre alterações não salvas. false = cancelar.
@@ -116,6 +126,8 @@ class Studio {
 
  private:
   static void deviceNotify(void* context);
+  static void watcherNotify(void* context);
+  static void midiReceived(void* context, std::int64_t timeNs, std::uint32_t message) noexcept;
 
   // Áudio.
   bool openAudio();
@@ -123,6 +135,11 @@ class Studio {
   bool ensureAudio();
   bool pollDevice();
   void ensureOle();
+  platform::IAudioDevice* device() const { return audio_ != nullptr ? audio_->device() : nullptr; }
+  bool audioRunning() const;
+  // Entradas MIDI: abre as ligadas que existirem (com o áudio ligado).
+  void openMidi();
+  void drawMidi();
   // Projeto.
   bool confirmDiscard();
   void newProject();
@@ -158,10 +175,14 @@ class Studio {
   Shortcuts shortcuts_;
   StudioOptions options_;
 
-  std::unique_ptr<platform::IAudioDevice> device_;
+  std::unique_ptr<AudioController> audio_;
+  std::unique_ptr<platform::DeviceWatcher> watcher_;
+  std::atomic<bool> devicesChanged_{false};
   bool audioWanted_ = false;
-  std::string deviceError_;
   std::vector<platform::AudioDeviceInfo> devices_;
+  platform::MidiInputs midi_;
+  std::vector<platform::MidiInputInfo> midiList_;  // lida ao abrir e a cada WM_DEVICECHANGE
+  std::vector<std::string> midiErrors_;
 
   std::unique_ptr<scanner::Scanner> scanner_;
   std::unique_ptr<Session> session_;

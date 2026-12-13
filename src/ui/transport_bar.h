@@ -12,6 +12,7 @@ struct TransportStatus {
   float audioLoadPercent = 0.0f;  // carga do callback (último bloco medido)
   bool audioRunning = false;
   std::string audioError;
+  bool audioWaiting = false;  // o dispositivo caiu; esperando voltar
   bool* musicalKeyboard = nullptr;
   int octave = 4;
 };

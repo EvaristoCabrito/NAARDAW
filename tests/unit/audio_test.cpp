@@ -107,6 +107,8 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   s.audio.sampleRate = 96000;
   s.audio.blockSize = 128;
   s.extraVst3Folders = {"D:\\VST3 ç", "E:\\Plugins"};
+  s.audio.api = platform::AudioApi::KernelStreaming;
+  s.disabledMidiInputs = {"Teclado ç", "Teclado ç (2)"};
   const std::string json = ui::serializeSettings(s);
 
   ui::Settings back;
@@ -116,6 +118,8 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   CHECK(back.audio.sampleRate == 96000);
   CHECK(back.audio.blockSize == 128);
   CHECK(back.extraVst3Folders == s.extraVst3Folders);
+  CHECK(back.audio.api == platform::AudioApi::KernelStreaming);
+  CHECK(back.disabledMidiInputs == s.disabledMidiInputs);
 
   ui::Settings withBom;
   REQUIRE(ui::parseSettings("\xEF\xBB\xBF" + json, withBom));
@@ -127,4 +131,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   // Bloco fora da faixa fica no padrão.
   REQUIRE(ui::parseSettings(R"({"format":1,"audio":{"blockSize":3}})", bad));
   CHECK(bad.audio.blockSize == 256);
+  // Arquivo da etapa 2 (sem "api" nem "midi"): WASAPI, todas as entradas ligadas.
+  CHECK(bad.audio.api == platform::AudioApi::Wasapi);
+  CHECK(bad.disabledMidiInputs.empty());
 }

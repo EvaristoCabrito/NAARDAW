@@ -50,19 +50,6 @@ constexpr KeyMap kNoteKeys[] = {
     {ImGuiKey_Semicolon, ';'},
 };
 
-const char* eventName(platform::DeviceEvent e) {
-  switch (e) {
-    case platform::DeviceEvent::DeviceLost:
-      return "dispositivo desconectado";
-    case platform::DeviceEvent::DefaultDeviceChanged:
-      return "dispositivo padrão mudou";
-    case platform::DeviceEvent::FormatChanged:
-      return "formato mudou";
-    default:
-      return "nenhum";
-  }
-}
-
 const std::vector<platform::FileFilter>& projectFilters() {
   static const std::vector<platform::FileFilter> f = {{L"Projetos NAAR", L"*.naar"}};
   return f;
@@ -104,6 +91,26 @@ void Studio::deviceNotify(void* context) {
   }
 }
 
+void Studio::watcherNotify(void* context) {
+  auto* self = static_cast<Studio*>(context);
+  self->devicesChanged_.store(true);
+  if (self->wake_) {
+    self->wake_();
+  }
+}
+
+// Thread do driver MIDI: só a fila sem lock do motor.
+void Studio::midiReceived(void* context, std::int64_t timeNs, std::uint32_t message) noexcept {
+  auto* engine = static_cast<audio::Engine*>(context);
+  engine->pushMidi({timeNs, static_cast<std::uint8_t>(message & 0xFF),
+                    static_cast<std::uint8_t>((message >> 8) & 0x7F),
+                    static_cast<std::uint8_t>((message >> 16) & 0x7F)});
+}
+
+void Studio::devicesChanged() {
+  devicesChanged_.store(true);
+}
+
 void Studio::start(const StudioOptions& options) {
   options_ = options;
   loadSettings(dataDir_ / L"settings.json", settings_);
@@ -125,6 +132,24 @@ void Studio::start(const StudioOptions& options) {
 
   session_ = std::make_unique<Session>(
       dataDir_, window_, wake_, [this] { return ensureAudio(); }, [this] { ensureOle(); });
+  {
+    AudioController::Host host;
+    host.callback = &session_->engine();
+    host.prepare = [this](const platform::AudioStreamFormat& f) {
+      session_->prepareAudio(f.sampleRate, f.maxBlock);
+    };
+    host.setStreaming = [this](bool on) { session_->engine().setStreaming(on); };
+    host.playing = [this] { return session_->playing(); };
+    host.stopTransport = [this] { session_->stop(); };
+    host.startTransport = [this] { session_->play(); };
+    audio_ = std::make_unique<AudioController>(
+        [this](platform::AudioApi api) {
+          return api == platform::AudioApi::KernelStreaming
+                     ? platform::createKernelStreamingDevice(&Studio::deviceNotify, this)
+                     : platform::createWasapiDevice(&Studio::deviceNotify, this);
+        },
+        std::move(host));
+  }
   if (options_.autosaveSeconds > 0) {
     session_->setAutosaveInterval(std::chrono::seconds(options_.autosaveSeconds));
   }
@@ -153,6 +178,7 @@ void Studio::start(const StudioOptions& options) {
   inspector_.onInsertPlugin = [this](const PluginDescription& d, Id track) {
     insertPlugin(d, track);
   };
+  inspector_.onLearnStart = [this] { ensureAudio(); };
   {
     wchar_t* music = nullptr;
     fs::path folder;
@@ -192,11 +218,12 @@ void Studio::shutdown() {
   }
   releaseNotes();
   stopAudio();
+  watcher_.reset();
+  audio_.reset();
   if (session_ != nullptr) {
     session_->shutdown();  // o dispositivo já parou
     session_.reset();
   }
-  device_.reset();
   scanner_.reset();
   if (oleInitialized_) {
     OleUninitialize();
@@ -216,65 +243,79 @@ void Studio::ensureOle() {
 
 bool Studio::openAudio() {
   ensureOle();  // o WASAPI usa COM na thread da interface
-  if (device_ == nullptr) {
-    device_ = platform::createWasapiDevice(&Studio::deviceNotify, this);
+  if (watcher_ == nullptr) {
+    // Vigia permanente: um dispositivo que volta reabre o áudio que caiu.
+    watcher_ = platform::createDeviceWatcher(&Studio::watcherNotify, this);
   }
-  device_->stop();
-  session_->engine().setStreaming(false);
-  device_->close();
-  deviceError_.clear();
-  std::string error;
-  if (!device_->open(settings_.audio, &error)) {
-    deviceError_ = error;
-    log::error("Áudio: {}", error);
-    return false;
+  const bool ok = audio_->open(settings_.audio);
+  if (ok) {
+    openMidi();
   }
-  const platform::AudioStreamFormat fmt = device_->format();
-  session_->prepareAudio(fmt.sampleRate, fmt.maxBlock);
-  session_->engine().setStreaming(true);
-  if (!device_->start(&session_->engine(), &error)) {
-    session_->engine().setStreaming(false);
-    deviceError_ = error;
-    return false;
-  }
-  return true;
+  return ok;
 }
 
 void Studio::stopAudio() {
-  if (device_ != nullptr) {
-    device_->stop();
-    if (session_ != nullptr) {
-      session_->engine().setStreaming(false);
-    }
-    device_->close();
+  midi_.close();
+  if (audio_ != nullptr) {
+    audio_->close();
   }
+}
+
+bool Studio::audioRunning() const {
+  return audio_ != nullptr && audio_->running();
 }
 
 bool Studio::ensureAudio() {
   audioWanted_ = true;
-  if (device_ == nullptr || !device_->isRunning()) {
-    return openAudio();
+  switch (audio_->state()) {
+    case AudioController::State::Running:
+      return true;
+    case AudioController::State::Lost:
+      return false;  // esperando o dispositivo voltar
+    default:
+      return openAudio();
   }
-  return true;
 }
 
 bool Studio::pollDevice() {
-  if (device_ == nullptr) {
+  if (audio_ == nullptr) {
     return false;
   }
-  const platform::DeviceEvent event = device_->takeEvent();
-  if (event == platform::DeviceEvent::None) {
-    return false;
+  bool changed = false;
+  if (devicesChanged_.exchange(false)) {
+    audio_->devicesChanged();
+    devices_.clear();  // a lista do painel é lida de novo ao abrir
+    if (audio_->running()) {
+      // Uma entrada MIDI ligada pode ter chegado ou saído.
+      std::vector<platform::MidiInputInfo> now = platform::listMidiInputs();
+      const bool same = now.size() == midiList_.size() &&
+                        std::equal(now.begin(), now.end(), midiList_.begin(),
+                                   [](const auto& x, const auto& y) { return x.id == y.id; });
+      if (!same) {
+        openMidi();
+      }
+    }
+    changed = true;
   }
-  log::warn("Áudio: {}; reabrindo o dispositivo", eventName(event));
-  const bool wasPlaying = session_->playing();
-  session_->stop();
-  if (audioWanted_ && openAudio() && wasPlaying) {
-    session_->play();
+  const AudioController::State before = audio_->state();
+  changed |= audio_->poll();
+  if (before != AudioController::State::Running && audio_->running()) {
+    openMidi();
   }
-  return true;
+  return changed;
 }
 
+void Studio::openMidi() {
+  midiList_ = platform::listMidiInputs();
+  std::vector<std::string> ids;
+  for (const platform::MidiInputInfo& in : midiList_) {
+    if (std::find(settings_.disabledMidiInputs.begin(), settings_.disabledMidiInputs.end(),
+                  in.id) == settings_.disabledMidiInputs.end()) {
+      ids.push_back(in.id);
+    }
+  }
+  midiErrors_ = midi_.open(ids, &Studio::midiReceived, &session_->engine());
+}
 // --- Projeto ----------------------------------------------------------------------
 
 bool Studio::confirmDiscard() {
@@ -492,7 +533,15 @@ unsigned Studio::timerIntervalMs() const {
   if (measuring_ || testStep_ >= 0) {
     want(33);
   }
-  if (device_ != nullptr && device_->isRunning() && session_ != nullptr) {
+  if (audio_ != nullptr && audio_->state() == AudioController::State::Lost) {
+    want(500);  // novas tentativas de reabrir
+  } else if (audioRunning()) {
+    want(1000);  // vigia do dispositivo (AudioController::poll)
+  }
+  if (inspector_.learning()) {
+    want(100);  // o CC aprendido aparece na janela
+  }
+  if (audioRunning() && session_ != nullptr) {
     // Medidores caindo ou notas tocando: quadros até o silêncio.
     bool sound = false;
     for (const int n : heldByKey_) {
@@ -516,8 +565,11 @@ bool Studio::idle() {
     changed |= session_->tick();
   }
   changed |= pollDevice();
-  if (device_ != nullptr && device_->isRunning()) {
+  if (audioRunning()) {
     changed = true;  // medidores
+  }
+  if (inspector_.learning()) {
+    changed = true;
   }
   if (browser_.refreshPlugins(scanner_.get())) {
     changed = true;
@@ -534,19 +586,22 @@ bool Studio::idle() {
 
 AudioPerf Studio::audioPerf() const {
   AudioPerf p;
-  if (device_ == nullptr || !device_->isOpen()) {
+  platform::IAudioDevice* dev = device();
+  if (dev == nullptr || !dev->isOpen()) {
     return p;
   }
-  const platform::AudioStreamFormat fmt = device_->format();
-  platform::AudioDeviceStats& s = device_->stats();
-  p.running = device_->isRunning();
+  const platform::AudioStreamFormat fmt = dev->format();
+  platform::AudioDeviceStats& s = dev->stats();
+  p.running = dev->isRunning();
+  p.api = platform::audioApiName(audio_->config().api);
+  p.reconnects = audio_->reconnects();
   p.device = fmt.deviceName;
   p.mode = platform::shareModeName(fmt.mode);
   p.sampleFormat = fmt.sampleFormat;
   p.sampleRate = fmt.sampleRate;
   p.periodFrames = fmt.periodFrames;
   p.bufferFrames = fmt.bufferFrames;
-  p.latencyMs = device_->latency().outputMs;
+  p.latencyMs = dev->latency().outputMs;
   p.loadPercent = s.loadPercent.load();
   p.maxLoadPercent = s.maxLoadPercent.load();
   p.callbacks = s.callbacks.load();
@@ -608,9 +663,12 @@ void Studio::draw(unsigned dockspace) {
   drawMenu();
 
   TransportStatus status;
-  status.audioRunning = device_ != nullptr && device_->isRunning();
-  status.audioLoadPercent = status.audioRunning ? device_->stats().loadPercent.load() : 0.0f;
-  status.audioError = deviceError_;
+  status.audioRunning = audioRunning();
+  status.audioLoadPercent = status.audioRunning ? device()->stats().loadPercent.load() : 0.0f;
+  status.audioWaiting = audio_->state() == AudioController::State::Lost;
+  if (audio_->state() == AudioController::State::Failed) {
+    status.audioError = audio_->error();
+  }
   status.musicalKeyboard = &musicalKeyboard_;
   status.octave = octave_;
   transport_.draw(*session_, editor_, status);
@@ -759,7 +817,7 @@ void Studio::drawAudio() {
     ImGui::End();
     return;
   }
-  const bool running = device_ != nullptr && device_->isRunning();
+  const bool running = audioRunning();
   bool wanted = audioWanted_;
   if (ImGui::Checkbox("Áudio ligado", &wanted)) {
     audioWanted_ = wanted;
@@ -799,11 +857,23 @@ void Studio::drawAudio() {
     ensureOle();
     devices_ = platform::listOutputDevices();
   }
-  int mode = edited_.audio.mode == platform::ShareMode::Exclusive ? 1 : 0;
-  ImGui::RadioButton("Compartilhado", &mode, 0);
+  // Caminho até o driver: WASAPI compartilhado, WASAPI exclusivo ou o pino
+  // WaveRT direto (Kernel Streaming, sempre exclusivo).
+  int path = edited_.audio.api == platform::AudioApi::KernelStreaming ? 2
+             : edited_.audio.mode == platform::ShareMode::Exclusive   ? 1
+                                                                      : 0;
+  ImGui::RadioButton("Compartilhado", &path, 0);
   ImGui::SameLine();
-  ImGui::RadioButton("Exclusivo", &mode, 1);
-  edited_.audio.mode = mode == 1 ? platform::ShareMode::Exclusive : platform::ShareMode::Shared;
+  ImGui::RadioButton("Exclusivo", &path, 1);
+  ImGui::SameLine();
+  ImGui::RadioButton("Kernel Streaming", &path, 2);
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(
+        "Fala direto com o driver (WaveRT), sem o WASAPI no meio.\n"
+        "Menor latência possível; nem todo driver aceita.");
+  }
+  edited_.audio.api = path == 2 ? platform::AudioApi::KernelStreaming : platform::AudioApi::Wasapi;
+  edited_.audio.mode = path == 1 ? platform::ShareMode::Exclusive : platform::ShareMode::Shared;
   const std::string rateLabel = edited_.audio.sampleRate == 0
                                     ? std::string("Do dispositivo")
                                     : std::format("{} Hz", edited_.audio.sampleRate);
@@ -836,12 +906,16 @@ void Studio::drawAudio() {
       }
     }
   }
-  if (!deviceError_.empty()) {
-    ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", deviceError_.c_str());
+  if (audio_->state() == AudioController::State::Lost) {
+    ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1),
+                       "O dispositivo caiu. Esperando ele voltar (%s).", audio_->error().c_str());
+  } else if (!audio_->error().empty()) {
+    ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", audio_->error().c_str());
   }
   if (running) {
     const AudioPerf p = audioPerf();
-    ImGui::Text("%s · %s · %s", p.device.c_str(), p.mode.c_str(), p.sampleFormat.c_str());
+    ImGui::Text("%s · %s %s · %s", p.device.c_str(), p.api.c_str(), p.mode.c_str(),
+                p.sampleFormat.c_str());
     ImGui::Text("%u Hz · período %u · buffer %u · latência %.2f ms", p.sampleRate, p.periodFrames,
                 p.bufferFrames, p.latencyMs);
     ImGui::Text("Carga %.1f%% (máx %.1f%%) · falhas %llu · sobrecargas %llu", p.loadPercent,
@@ -854,10 +928,51 @@ void Studio::drawAudio() {
                          "Aviso: %llu blocos com NaN ou infinito foram zerados",
                          static_cast<unsigned long long>(p.nonFinite));
     }
+    if (p.reconnects > 0) {
+      ImGui::TextDisabled("Reconectado %d vez(es) nesta sessão", p.reconnects);
+    }
   } else {
     ImGui::TextDisabled("Parado. Liga sozinho ao tocar ou ao carregar um plugin.");
   }
+  drawMidi();
   ImGui::End();
+}
+
+void Studio::drawMidi() {
+  ImGui::SeparatorText("Entradas MIDI");
+  if (midiList_.empty()) {
+    ImGui::TextDisabled(audioRunning() ? "Nenhuma entrada MIDI conectada."
+                                       : "Abrem com o áudio ligado.");
+    return;
+  }
+  const std::vector<platform::MidiInputs::PortState> open = midi_.ports();
+  for (const platform::MidiInputInfo& in : midiList_) {
+    auto& off = settings_.disabledMidiInputs;
+    const auto it = std::find(off.begin(), off.end(), in.id);
+    bool on = it == off.end();
+    if (ImGui::Checkbox(in.id.c_str(), &on)) {
+      if (on) {
+        off.erase(it);
+      } else {
+        off.push_back(in.id);
+      }
+      edited_.disabledMidiInputs = off;
+      saveSettings(dataDir_ / L"settings.json", settings_);
+      if (audioRunning()) {
+        openMidi();
+      }
+    }
+    for (const platform::MidiInputs::PortState& p : open) {
+      if (p.id == in.id) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%llu mensagens", static_cast<unsigned long long>(p.messages));
+      }
+    }
+  }
+  for (const std::string& e : midiErrors_) {
+    ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", e.c_str());
+  }
+  ImGui::TextDisabled("As notas vão para a trilha do teclado (a do último instrumento).");
 }
 
 void Studio::drawModals() {
@@ -1108,6 +1223,9 @@ void Studio::startMeasurement() {
   if (m.overrideMode) {
     settings_.audio.mode = m.mode;
   }
+  if (m.overrideApi) {
+    settings_.audio.api = m.api;
+  }
   if (m.blockSize != 0) {
     settings_.audio.blockSize = m.blockSize;
   }
@@ -1138,8 +1256,8 @@ void Studio::startMeasurement() {
     }
   }
   session_->tick();  // grafo com o plugin
-  if (device_ != nullptr) {
-    device_->stats().reset();
+  if (platform::IAudioDevice* dev = device()) {
+    dev->stats().reset();
   }
   measuring_ = true;
   measureEnd_ = std::chrono::steady_clock::now() + std::chrono::seconds(m.seconds);
@@ -1192,7 +1310,10 @@ void Studio::finishMeasurement(bool completed) {
                           completed ? m.seconds : std::max(0.0, elapsed));
   yyjson_mut_obj_add_bool(doc, root, "audio_audible", m.audible);
   yyjson_mut_obj_add_bool(doc, root, "audio_running", p.running);
-  yyjson_mut_obj_add_strcpy(doc, root, "audio_error", deviceError_.c_str());
+  yyjson_mut_obj_add_strcpy(doc, root, "audio_error",
+                            audio_ != nullptr ? audio_->error().c_str() : "");
+  yyjson_mut_obj_add_strcpy(doc, root, "audio_api", p.api.c_str());
+  yyjson_mut_obj_add_int(doc, root, "audio_reconnects", p.reconnects);
   yyjson_mut_obj_add_strcpy(doc, root, "audio_device", p.device.c_str());
   yyjson_mut_obj_add_strcpy(doc, root, "audio_mode", p.mode.c_str());
   yyjson_mut_obj_add_strcpy(doc, root, "audio_sample_format", p.sampleFormat.c_str());

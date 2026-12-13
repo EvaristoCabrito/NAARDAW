@@ -52,6 +52,11 @@ Options parseArguments() {
       o.window.studio.measure.overrideMode = true;
       o.window.studio.measure.mode = mode == L"exclusive" ? naar::platform::ShareMode::Exclusive
                                                           : naar::platform::ShareMode::Shared;
+    } else if (arg == L"--audio-api" && hasValue) {
+      const std::wstring api = argv[++i];
+      o.window.studio.measure.overrideApi = true;
+      o.window.studio.measure.api = api == L"ks" ? naar::platform::AudioApi::KernelStreaming
+                                                 : naar::platform::AudioApi::Wasapi;
     } else if (arg == L"--audio-block" && hasValue) {
       o.window.studio.measure.blockSize =
           static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));

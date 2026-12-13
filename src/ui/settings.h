@@ -16,6 +16,9 @@ struct Settings {
   platform::AudioDeviceConfig audio;
   // Pastas extras de VST3, além de %CommonProgramFiles%\VST3.
   std::vector<std::string> extraVst3Folders;
+  // Entradas MIDI desligadas (ids de platform::listMidiInputs()). As outras
+  // abrem com o áudio, inclusive as que forem ligadas depois.
+  std::vector<std::string> disabledMidiInputs;
 };
 
 std::string serializeSettings(const Settings& settings);

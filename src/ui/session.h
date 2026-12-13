@@ -77,6 +77,8 @@ class Session {
   audio::Engine& engine() { return engine_; }
   // Com o dispositivo parado: novo formato.
   // workers < 0: o padrão do WorkerPool.
+  // Menor bloco para o qual o motor e os plugins são preparados (D-056).
+  static constexpr std::uint32_t kPrepareBlock = 1024;
   void prepareAudio(double sampleRate, std::uint32_t maxBlock, int workers = -1);
   bool audioPrepared() const { return prepared_; }
   double sampleRate() const { return engine_.sampleRate(); }

@@ -120,7 +120,12 @@ void TransportBar::draw(Session& s, EditorState& e, const TransportStatus& st) {
 
   // Estado do áudio.
   ImGui::SameLine(0.0f, 24.0f * k);
-  if (!st.audioError.empty()) {
+  if (st.audioWaiting) {
+    ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "Áudio: aguardando o dispositivo");
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("O dispositivo de áudio caiu. Ao reconectar, o som volta sozinho.");
+    }
+  } else if (!st.audioError.empty()) {
     ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Áudio: %s", st.audioError.c_str());
   } else if (st.audioRunning) {
     const float load = st.audioLoadPercent;

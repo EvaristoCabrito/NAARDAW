@@ -22,6 +22,10 @@ class InspectorView {
   // Pede para inserir o plugin na trilha (no fim da cadeia).
   std::function<void(const plugins::PluginDescription&, model::Id track)> onInsertPlugin;
   std::function<void(int pluginIndex, model::Id track)> onPluginDrop;
+  // "Aprender controlador" abriu: o áudio e as entradas MIDI precisam estar ligados.
+  std::function<void()> onLearnStart;
+  // A janela de aprender está aberta (a interface redesenha para mostrar o CC).
+  bool learning() const { return learning_; }
 
  private:
   void clipPanel(Session& s, EditorState& e);
@@ -31,11 +35,29 @@ class InspectorView {
                     const std::vector<plugins::PluginDescription>& plugins);
   void sendsPanel(Session& s, const model::Track& t);
   void automationPanel(Session& s, EditorState& e, const model::Track& t);
+  void midiPanel(Session& s, const model::Track& t);
+  void learnPopup(Session& s, const model::Track& t);
 
   std::array<char, 128> name_{};
   model::Id nameTrack_ = model::kNoId;
   std::array<char, 64> pluginSearch_{};
   std::array<char, 64> paramSearch_{};
+
+  // "Aprender controlador": parâmetro escolhido (ou o último mexido no
+  // editor) e o primeiro CC que chegar depois de abrir.
+  struct Learn {
+    model::Id slot = model::kNoId;
+    std::uint32_t param = 0;
+    bool hasParam = false;
+    std::uint32_t controllerMark = 0;  // Engine::lastController() ao abrir
+    int channel = -1;
+    int controller = -1;
+    bool anyChannel = true;
+  };
+  Learn learn_;
+  std::vector<std::pair<model::Id, std::uint64_t>> editMarks_;  // lastEdit() por slot
+  std::array<char, 64> learnSearch_{};
+  bool learning_ = false;
 };
 
 }  // namespace naar::ui

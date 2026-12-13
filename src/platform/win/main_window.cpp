@@ -238,6 +238,14 @@ class MainWindow {
       case kMsgDeviceReady:
         onDeviceReady(wp != 0);
         return 0;
+      case WM_DEVICECHANGE:
+        // DBT_DEVNODES_CHANGED vai a toda janela de nível superior: um teclado
+        // MIDI ou uma interface USB entrou ou saiu.
+        if (studio_ != nullptr) {
+          studio_->devicesChanged();
+          requestFrames(1);
+        }
+        return TRUE;
       case WM_TIMER:
         if (wp == kPerfTimer) {
           samplePerf();
