@@ -339,3 +339,17 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - No primeiro `bench.ps1` da etapa, uma tecla digitada na janela de `--measure-idle` (que tinha tomado o foco de quem usava o computador) ligou o áudio e editou o projeto. Ao fechar, a janela esperou a resposta de "Salvar?" para sempre.
 - `--measure-startup`, `--measure-idle`, `--measure-audio`, `--test-edits` e `--recover-report` ligam `StudioOptions::automatic`: a janela abre com `SW_SHOWNOACTIVATE` e fecha sem perguntar nada.
 - A abertura medida pelo `bench.ps1` agora é a de uma janela sem foco. Ela segue o mesmo caminho até o primeiro quadro: mediana de 480 ms, contra 676 ms na etapa 1 e 499 ms na etapa 0.
+
+### D-048 · Aquecer o plugin antes do grafo
+- Com o Surge XT, toda medição de `--measure-audio` tinha exatamente uma sobrecarga: um bloco de cerca de 2× o período (206%, 212%, 201%, 201% em quatro rodadas), sempre no começo. O plugin monta tabelas no primeiro `process()`.
+- Depois de cada `prepare()`, e depois de carregar um estado salvo, a sessão processa dois blocos de silêncio na thread da interface, com o plugin ainda fora do grafo ou com o áudio parado. O trabalho de começo acontece ali.
+- Resultado com o Surge XT, 3 rodadas de 20 s em exclusivo com bloco 128: 0 sobrecargas, carga máxima de 58% a 63%. Os plugins do repositório não mudam: o teste `plugins` passa igual.
+
+### D-049 · Plugins de terceiros sem a tela
+- O teste "terceiros" (`tests/plugins/third_party_test.cpp`) só roda com `NAAR_THIRD_PARTY_VST3` definida, com os pacotes separados por `;`. Sem ela, ele registra a mensagem e passa: o CI não baixa plugins de terceiros (D-029).
+- Para cada classe de áudio:
+  - abre e fecha o editor três vezes em janela própria (fora da tela, para não tomar a tela de quem usa o computador);
+  - processa 2 s, com notas nos instrumentos e ruído nos efeitos, e exige saída finita, som nos instrumentos e plugin vivo;
+  - muda o primeiro parâmetro contínuo, salva o estado, restaura em outra instância e exige o valor de volta.
+- Parâmetro discreto que se declara contínuo volta no degrau mais próximo. O "Osc1 Octave" do Odin 2 foi posto em 0,2 e voltou como 0,25. Por isso o teste exige que o valor restaurado esteja mais perto do mudado que do original, a até 0,1 dele.
+- Ouvir o som mudar pelo editor e conferir o tamanho na tela continuam no roteiro manual. O roteiro foi atualizado para a interface da etapa 2: insert na trilha, teclado musical, editor pelo Inspetor ou pelo Mixer, estado pelo salvar e abrir.

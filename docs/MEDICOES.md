@@ -177,3 +177,28 @@ Em duas rodadas de 30 s fora do `bench.ps1`, o `audio32.naar` mediu p99 de 4,0% 
 | total | 55,4 s |
 
 Os testes rodam também em Debug (8 de 8). O lint (`tools/lint.ps1`: clang-format e clang-tidy com avisos como erro) passa limpo (D-046).
+
+### Critério 1 da etapa 1: plugins de terceiros
+
+Instalados pelo `tools/install_test_plugins.ps1 -Install`: Surge XT (instrumento e efeitos), Airwindows Consolidated e Odin 2. Vital, TDR Nova, Valhalla Supermassive e MFreeFXBundle não têm link direto e continuam pendentes (instalação à mão, D-028).
+
+Teste "terceiros" (D-049), Release, 118 verificações sem falha, 17 s:
+
+| Plugin | Editor (3 vezes) | 2 s de áudio | Parâmetros | Estado em outra instância |
+|---|---|---|---|---|
+| Surge XT | abre e fecha | pico 0,44, sem NaN | 2855 | "M1" 0 → 0,8, volta 0,8 (51 916 bytes) |
+| Surge XT Effects | abre e fecha | pico 0,17, sem NaN | 14 | "Input Channel" 0,5 → 0,2, volta 0,2 (1169 bytes) |
+| Airwindows Consolidated | abre e fecha | pico 0,07, sem NaN | 14 | "Replace" 0,5 → 0,2, volta 0,2 (376 bytes) |
+| Odin 2 | abre e fecha | pico 0,45, sem NaN | 2339 | "Osc1 Octave" 0,5 → 0,2, volta no degrau 0,25 (48 742 bytes) |
+
+`naar.exe --measure-audio 10 --audio-mode exclusive --audio-block 128 --audio-plugin <pacote>`, pelo motor da etapa 2:
+
+| Plugin | Chamadas | Falhas | Sobrecargas | Carga máx. |
+|---|---|---|---|---|
+| Surge XT, antes do aquecimento | 3757 | 0 | 1 | 206,2% |
+| Surge XT, com aquecimento (D-048; 3 rodadas de 20 s) | 7506 a 7515 | 0 | 0 | 57,6% a 63,1% |
+| Surge XT Effects | 3755 | 0 | 0 | 4,9% |
+| Airwindows Consolidated | 3751 | 0 | 0 | 17,3% |
+| Odin 2 | 3753 | 0 | 0 | 25,6% |
+
+Situação do critério: carregar, abrir o editor e levar o estado para outra instância estão conferidos nos quatro plugins instalados. Ainda pendentes (manual): ouvir o som mudar pelo editor, conferir o tamanho na tela e os quatro plugins sem link direto.

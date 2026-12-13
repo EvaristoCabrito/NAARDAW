@@ -49,26 +49,38 @@ Antes: `./tools/install_test_plugins.ps1 -Install` (D-028). Ele instala Surge XT
 - [ ] Fechar e abrir o programa: a lista aparece na hora, sem "Varrendo" (a segunda abertura não varre).
 - [ ] Se algum plugin aparecer em "Lista de bloqueio e falhas", anotar o motivo. "Tentar de novo" varre só ele.
 
+### Parte automática (sem ninguém na frente da tela)
+
+Com os pacotes na variável de ambiente, o teste "terceiros" abre e fecha o editor de cada classe três vezes (fora da tela) e processa 2 s: notas nos instrumentos, ruído nos efeitos. Ele confere que não sai NaN, que o plugin não cai e que um parâmetro mudado chega a outra instância pelo estado salvo (D-049):
+
+```powershell
+$env:NAAR_THIRD_PARTY_VST3 = "$env:LOCALAPPDATA\NAAR\VST3-teste\Surge XT.vst3;$env:LOCALAPPDATA\NAAR\VST3-teste\Surge XT Effects.vst3;$env:LOCALAPPDATA\NAAR\VST3-teste\Airwindows Consolidated.vst3;C:\Program Files\Common Files\VST3\Odin2.vst3"
+build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="terceiros*"
+```
+
+`naar.exe --measure-audio 20 --audio-mode exclusive --audio-block 128 --audio-plugin <pacote.vst3>` toca o plugin numa trilha por 20 s, com arpejo e varredura de parâmetro. O resultado grava falhas, sobrecargas e carga máxima.
+
+O que só uma pessoa confere (ouvir o som mudar pelo editor, o tamanho na tela) está abaixo.
+
 ### Para cada plugin: Surge XT, Airwindows Consolidated, Odin 2, Vital, TDR Nova, Valhalla Supermassive e um do MFreeFXBundle
 
-1. Dois cliques no plugin: ele aparece na "Trilha de teste" e o áudio liga sozinho.
-2. Tocar notas com A S D F G H J K (instrumentos) ou ouvir o efeito sobre o sintetizador interno (efeitos).
-3. "Abrir editor".
+1. Navegador > Plugins, dois cliques no plugin. Ele entra como insert da trilha selecionada (ou de uma trilha nova), e o áudio liga sozinho.
+2. Instrumentos: ligar "Teclado musical" na barra de transporte (Ctrl+K) e tocar com A S D F G H J K. Efeitos: arrastar um arquivo de áudio para a trilha (por exemplo um da mídia de teste: `naar-gen-media conjunto <pasta>`) e tocar (Espaço).
+3. Abrir o editor: dois cliques no insert no Inspetor, ou clique no botão do insert no Mixer.
 
 - [ ] O editor abre numa janela própria, que fica à frente da janela principal e minimiza junto com ela.
 - [ ] Mexer num controle do editor muda o som na hora.
 - [ ] Editores redimensionáveis (Surge XT, Vital, TDR Nova): arrastar a borda redimensiona sem tremer e respeita o tamanho mínimo; o botão de zoom do próprio plugin muda o tamanho da janela.
 - [ ] Monitor com escala de 150% ou mais: o editor aparece no tamanho certo, sem texto borrado nem cortado.
-- [ ] "Salvar estado", mudar vários controles, "Restaurar estado": o som e o editor voltam ao que estava.
-- [ ] "Recarregar com o estado": o plugin é destruído e criado de novo com o mesmo som.
-- [ ] TDR Nova em fase linear: a linha "Latência" da trilha muda de 0 para o valor do modo, e o log registra "preparado de novo".
-- [ ] Valhalla Supermassive: "Cauda" mostra um valor grande ou "infinita".
+- [ ] Mudar vários controles, Ctrl+S, fechar o NAAR e abrir o projeto: o som e o editor voltam ao que estavam.
+- [ ] Desligar o insert (menu do botão no Mixer > Desligar): o som volta ao original. Ligar: volta o efeito.
+- [ ] TDR Nova em fase linear: a latência do insert no Inspetor muda de 0 para o valor do modo, e o log registra "preparado de novo".
 - [ ] Fechar o editor pelo X e abrir de novo funciona várias vezes seguidas.
 
 ### Teclado do computador
 
-- [ ] As 17 teclas tocam notas; segurar várias faz acordes; soltar para a nota.
-- [ ] Z/X mudam a oitava e C/V a velocidade (o texto da trilha acompanha).
+- [ ] Com "Teclado musical" ligado, as 17 teclas tocam notas; segurar várias faz acordes; soltar para a nota. Desligado, as letras voltam a ser atalhos (S corta, M muda...).
+- [ ] Z/X mudam a oitava e C/V a velocidade (a oitava aparece na barra de transporte).
 - [ ] Segurar uma nota e trocar de janela (Alt+Tab): a nota para.
 - [ ] Digitando na busca de plugins, as letras não tocam notas.
 
