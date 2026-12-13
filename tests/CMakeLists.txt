@@ -17,7 +17,8 @@ add_executable(naar_unit_tests
   unit/plugins_test.cpp
   unit/model_test.cpp
   unit/engine_test.cpp
-  unit/shortcuts_test.cpp)
+  unit/shortcuts_test.cpp
+  unit/audio_controller_test.cpp)
 target_link_libraries(naar_unit_tests PRIVATE naar_rtcheck naar_core naar_platform naar_plugins
   naar_scanner naar_audio naar_studio naar_test_support vst3::pluginterfaces doctest::doctest)
 naar_target_defaults(naar_unit_tests)
@@ -44,6 +45,20 @@ foreach(mode shared exclusive)
   set_tests_properties(integration.audio_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "NAAR_SKIP"
     RESOURCE_LOCK audio_device)
 endforeach()
+
+# Kernel Streaming WaveRT a 64 amostras (etapa 3, D-054).
+add_test(NAME integration.audio_ks
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/audio-ks-$<CONFIG>
+    -DPLUGIN=${NAAR_TEST_VST3_DIR}/$<CONFIG>/naar-params.vst3
+    -DMODE=exclusive
+    -DAPI=ks
+    -DBLOCK=64
+    -DSECONDS=5
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/audio_test.cmake)
+set_tests_properties(integration.audio_ks PROPERTIES SKIP_REGULAR_EXPRESSION "NAAR_SKIP"
+  RESOURCE_LOCK audio_device)
 
 add_test(NAME integration.crash_dump
   COMMAND ${CMAKE_COMMAND}

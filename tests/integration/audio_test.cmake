@@ -1,6 +1,8 @@
 # Abre o naar.exe com --measure-audio: a trilha de teste toca o naar-params
 # (arpejo e varredura de parâmetro) por SECONDS segundos no modo MODE e grava
-# os números. Sem dispositivo de áudio (ex.: máquina de CI) o teste é pulado.
+# os números. API=ks usa o Kernel Streaming (etapa 3). Sem dispositivo de
+# áudio utilizável (máquina de CI, ou o pino ocupado por outro programa no
+# Kernel Streaming) o teste é pulado com o motivo.
 # Em Debug, uma violação do verificador da thread de áudio derruba o processo
 # (código 0xE0AA0003) e o teste falha com o relatório da pilha.
 
@@ -12,6 +14,9 @@ set(args --measure-audio ${SECONDS} --audio-mode ${MODE} --audio-plugin "${PLUGI
   --out "${out}" --data-dir "${WORK_DIR}/dados")
 if(BLOCK)
   list(APPEND args --audio-block ${BLOCK})
+endif()
+if(API)
+  list(APPEND args --audio-api ${API})
 endif()
 math(EXPR limit "${SECONDS} + 30")
 execute_process(COMMAND "${NAAR_EXE}" ${args} RESULT_VARIABLE rc TIMEOUT ${limit})
@@ -43,7 +48,8 @@ string(JSON period GET "${json}" audio_period_frames)
 string(JSON format GET "${json}" audio_sample_format)
 string(JSON crashed GET "${json}" plugin_crashed)
 string(JSON pluginName GET "${json}" plugin)
-message(STATUS "${MODE}, período ${period}, ${format}: ${callbacks} chamadas, "
+string(JSON api GET "${json}" audio_api)
+message(STATUS "${api} ${MODE}, período ${period}, ${format}: ${callbacks} chamadas, "
                "${underruns} falhas, ${overloads} sobrecargas, carga máx ${maxLoad}%")
 if(callbacks LESS 100)
   message(FATAL_ERROR "o callback de áudio quase não rodou (${callbacks})")

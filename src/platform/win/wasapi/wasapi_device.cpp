@@ -3,13 +3,10 @@
 // entra no MMCSS "Pro Audio".
 
 #include <windows.h>
-#include <initguid.h>  // define PKEY_Device_FriendlyName nesta unidade
 
 #include <audioclient.h>
 #include <audiopolicy.h>
 #include <avrt.h>
-#include <propkeydef.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 
@@ -24,6 +21,7 @@
 #include "core/log_codes.h"
 #include "core/rt_check.h"
 #include "platform/audio_device.h"
+#include "platform/win/endpoint.h"
 #include "platform/win/paths.h"
 #include "platform/win/wasapi/sample_convert.h"
 
@@ -33,36 +31,13 @@ const char* shareModeName(ShareMode mode) noexcept {
   return mode == ShareMode::Exclusive ? "exclusivo" : "compartilhado";
 }
 
+const char* audioApiName(AudioApi api) noexcept {
+  return api == AudioApi::KernelStreaming ? "Kernel Streaming" : "WASAPI";
+}
+
 namespace {
 
 using wasapi::SampleFormat;
-
-// Ponteiro COM mínimo (sem ATL/WRL).
-template <typename T>
-class ComPtr {
- public:
-  ComPtr() = default;
-  ComPtr(const ComPtr&) = delete;
-  ComPtr& operator=(const ComPtr&) = delete;
-  ~ComPtr() { reset(); }
-  T* get() const { return p_; }
-  T* operator->() const { return p_; }
-  T** put() {
-    reset();
-    return &p_;
-  }
-  void** putVoid() { return reinterpret_cast<void**>(put()); }
-  void reset() {
-    if (p_ != nullptr) {
-      p_->Release();
-      p_ = nullptr;
-    }
-  }
-  explicit operator bool() const { return p_ != nullptr; }
-
- private:
-  T* p_ = nullptr;
-};
 
 std::string hrText(HRESULT hr) {
   switch (hr) {
@@ -80,65 +55,6 @@ std::string hrText(HRESULT hr) {
       return "dispositivo não encontrado";
     default:
       return std::format("HRESULT 0x{:08X}", static_cast<std::uint32_t>(hr));
-  }
-}
-
-std::string friendlyName(IMMDevice* device) {
-  ComPtr<IPropertyStore> props;
-  if (FAILED(device->OpenPropertyStore(STGM_READ, props.put()))) {
-    return {};
-  }
-  PROPVARIANT value;
-  PropVariantInit(&value);
-  std::string name;
-  if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR) {
-    name = toUtf8(value.pwszVal);
-  }
-  PropVariantClear(&value);
-  return name;
-}
-
-std::wstring deviceId(IMMDevice* device) {
-  LPWSTR id = nullptr;
-  std::wstring result;
-  if (SUCCEEDED(device->GetId(&id))) {
-    result = id;
-    CoTaskMemFree(id);
-  }
-  return result;
-}
-
-bool createEnumerator(ComPtr<IMMDeviceEnumerator>& out) {
-  return SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                    __uuidof(IMMDeviceEnumerator), out.putVoid()));
-}
-
-WAVEFORMATEXTENSIBLE makeFormat(SampleFormat f, std::uint32_t rate, std::uint32_t channels,
-                                DWORD channelMask) {
-  WAVEFORMATEXTENSIBLE wf{};
-  wf.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-  wf.Format.nChannels = static_cast<WORD>(channels);
-  wf.Format.nSamplesPerSec = rate;
-  wf.Format.wBitsPerSample = static_cast<WORD>(wasapi::bytesPerSample(f) * 8);
-  wf.Format.nBlockAlign = static_cast<WORD>(channels * wasapi::bytesPerSample(f));
-  wf.Format.nAvgBytesPerSec = rate * wf.Format.nBlockAlign;
-  wf.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-  wf.Samples.wValidBitsPerSample =
-      static_cast<WORD>(f == SampleFormat::Int24In32 ? 24 : wf.Format.wBitsPerSample);
-  wf.dwChannelMask = channelMask;
-  wf.SubFormat =
-      f == SampleFormat::Float32 ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
-  return wf;
-}
-
-DWORD defaultChannelMask(std::uint32_t channels) {
-  switch (channels) {
-    case 1:
-      return SPEAKER_FRONT_CENTER;
-    case 2:
-      return SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-    default:
-      return 0;
   }
 }
 
@@ -354,15 +270,13 @@ bool WasapiDevice::open(const AudioDeviceConfig& config, std::string* error) {
     *error = "Não foi possível criar o enumerador de dispositivos (COM iniciado?)";
     return false;
   }
-  HRESULT hr = config.deviceId.empty()
-                   ? enumerator_->GetDefaultAudioEndpoint(eRender, eConsole, device_.put())
-                   : enumerator_->GetDevice(config.deviceId.c_str(), device_.put());
+  HRESULT hr = findEndpoint(enumerator_.get(), config.deviceId, device_.put());
   if (FAILED(hr)) {
     *error = "Dispositivo: " + hrText(hr);
     close();
     return false;
   }
-  currentId_ = deviceId(device_.get());
+  currentId_ = endpointId(device_.get());
   format_ = {};
   format_.deviceName = friendlyName(device_.get());
   format_.mode = config.mode;
@@ -784,7 +698,7 @@ std::vector<AudioDeviceInfo> listOutputDevices() {
   {
     ComPtr<IMMDevice> def;
     if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, def.put()))) {
-      defaultId = deviceId(def.get());
+      defaultId = endpointId(def.get());
     }
   }
   ComPtr<IMMDeviceCollection> devices;
@@ -799,7 +713,7 @@ std::vector<AudioDeviceInfo> listOutputDevices() {
       continue;
     }
     AudioDeviceInfo info;
-    info.id = deviceId(device.get());
+    info.id = endpointId(device.get());
     info.name = friendlyName(device.get());
     info.isDefault = info.id == defaultId;
     result.push_back(std::move(info));
@@ -809,6 +723,95 @@ std::vector<AudioDeviceInfo> listOutputDevices() {
 
 std::unique_ptr<IAudioDevice> createWasapiDevice(DeviceEventNotify notify, void* context) {
   return std::make_unique<WasapiDevice>(notify, context);
+}
+
+namespace {
+
+// Qualquer mudança nos endpoints de saída vira um aviso.
+class WatcherClient final : public IMMNotificationClient {
+ public:
+  WatcherClient(DeviceEventNotify notify, void* context) : notify_(notify), context_(context) {}
+
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE Release() override {
+    const ULONG r = --refs_;
+    if (r == 0) {
+      delete this;
+    }
+    return r;
+  }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IMMNotificationClient)) {
+      *out = static_cast<IMMNotificationClient*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+  }
+  HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole, LPCWSTR) override {
+    if (flow == eRender) {
+      fire();
+    }
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+    fire();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {
+    fire();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+    fire();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+    return S_OK;
+  }
+  void detach() { active_.store(false); }
+
+ private:
+  ~WatcherClient() = default;
+  void fire() {
+    if (active_.load() && notify_ != nullptr) {
+      notify_(context_);
+    }
+  }
+  std::atomic<ULONG> refs_{1};
+  std::atomic<bool> active_{true};
+  DeviceEventNotify notify_;
+  void* context_;
+};
+
+class WasapiWatcher final : public DeviceWatcher {
+ public:
+  WasapiWatcher(DeviceEventNotify notify, void* context)
+      : client_(new WatcherClient(notify, context)) {
+    if (createEnumerator(enumerator_)) {
+      enumerator_->RegisterEndpointNotificationCallback(client_);
+    }
+  }
+  ~WasapiWatcher() override {
+    if (enumerator_) {
+      enumerator_->UnregisterEndpointNotificationCallback(client_);
+    }
+    client_->detach();
+    client_->Release();
+  }
+  WasapiWatcher(const WasapiWatcher&) = delete;
+  WasapiWatcher& operator=(const WasapiWatcher&) = delete;
+
+ private:
+  ComPtr<IMMDeviceEnumerator> enumerator_;
+  WatcherClient* client_;
+};
+
+}  // namespace
+
+std::unique_ptr<DeviceWatcher> createDeviceWatcher(DeviceEventNotify notify, void* context) {
+  return std::make_unique<WasapiWatcher>(notify, context);
 }
 
 }  // namespace naar::platform

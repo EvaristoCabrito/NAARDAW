@@ -41,8 +41,13 @@ add_library(naar_platform STATIC
   platform/win/null_audio_device.h platform/win/null_audio_device.cpp
   platform/audio_device.h
   platform/win/wasapi/sample_convert.h
-  platform/win/wasapi/wasapi_device.cpp)
-target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 avrt dbghelp delayimp)
+  platform/win/wasapi/wasapi_device.cpp
+  platform/win/endpoint.h platform/win/endpoint.cpp
+  platform/win/ks/ks_device.cpp
+  platform/midi_input.h
+  platform/win/midi_input_winmm.cpp)
+target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 avrt dbghelp winmm
+  ksuser delayimp)
 naar_target_defaults(naar_platform)
 
 # --- plugins: IPluginInstance e host VST3 -----------------------------------
@@ -105,6 +110,7 @@ add_library(naar_studio STATIC
   ui/project_io.h ui/project_io.cpp
   ui/peaks.h ui/peaks.cpp
   ui/session.h ui/session.cpp
+  ui/audio_controller.h ui/audio_controller.cpp
   ui/editor_state.h ui/editor_state.cpp
   ui/shortcuts.h ui/shortcuts.cpp
   ui/edit_actions.h ui/edit_actions.cpp
@@ -132,6 +138,8 @@ target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui 
 add_dependencies(naar naar-scan)
 target_compile_definitions(naar PRIVATE NAAR_VERSION="${PROJECT_VERSION}")
 # dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
-# (MMCSS) só quando o áudio liga.
-target_link_options(naar PRIVATE /DELAYLOAD:dbghelp.dll /DELAYLOAD:avrt.dll)
+# (MMCSS), winmm.dll (entradas MIDI) e ksuser.dll (Kernel Streaming) só quando
+# o áudio liga.
+target_link_options(naar PRIVATE /DELAYLOAD:dbghelp.dll /DELAYLOAD:avrt.dll /DELAYLOAD:winmm.dll
+  /DELAYLOAD:ksuser.dll)
 naar_target_defaults(naar)

@@ -1,8 +1,9 @@
 #pragma once
 
 // Interface abstrata de dispositivo de áudio (seção 5): open(config),
-// start(callback), stop(), latency(). Implementações: WASAPI (etapa 1),
-// ASIO (etapa 3).
+// start(callback), stop(), latency(). Implementações: WASAPI compartilhado e
+// exclusivo (etapa 1) e Kernel Streaming WaveRT (etapa 3, no lugar do ASIO:
+// D-050, D-054).
 
 #include <atomic>
 #include <cstdint>
@@ -16,6 +17,13 @@ enum class ShareMode : std::uint8_t { Shared, Exclusive };
 
 const char* shareModeName(ShareMode mode) noexcept;
 
+// Caminho até o driver. WASAPI: pelo motor de áudio do Windows (compartilhado)
+// ou direto no buffer do driver (exclusivo). KernelStreaming: o pino WaveRT do
+// driver, sem o WASAPI no meio (sempre exclusivo).
+enum class AudioApi : std::uint8_t { Wasapi, KernelStreaming };
+
+const char* audioApiName(AudioApi api) noexcept;
+
 struct AudioDeviceInfo {
   std::wstring id;   // identificador do endpoint (estável entre sessões)
   std::string name;  // nome amigável, UTF-8
@@ -23,8 +31,11 @@ struct AudioDeviceInfo {
 };
 
 struct AudioDeviceConfig {
-  std::wstring deviceId;  // vazio = dispositivo padrão do sistema
-  ShareMode mode = ShareMode::Shared;
+  AudioApi api = AudioApi::Wasapi;
+  // Id do endpoint do Windows (o mesmo nos dois caminhos). Vazio = o padrão
+  // do sistema.
+  std::wstring deviceId;
+  ShareMode mode = ShareMode::Shared;  // só WASAPI
   // 0 = taxa do mixer do Windows (compartilhado) ou a mesma (exclusivo).
   std::uint32_t sampleRate = 0;
   // Tamanho do bloco em amostras. Exclusivo: o período do dispositivo.
@@ -116,5 +127,14 @@ using DeviceEventNotify = void (*)(void* context);
 
 std::vector<AudioDeviceInfo> listOutputDevices();
 std::unique_ptr<IAudioDevice> createWasapiDevice(DeviceEventNotify notify, void* context);
+std::unique_ptr<IAudioDevice> createKernelStreamingDevice(DeviceEventNotify notify, void* context);
+
+// Avisa (qualquer thread) quando um dispositivo de saída entra, sai, muda de
+// estado ou o padrão do sistema muda. Vale enquanto o objeto existir.
+class DeviceWatcher {
+ public:
+  virtual ~DeviceWatcher() = default;
+};
+std::unique_ptr<DeviceWatcher> createDeviceWatcher(DeviceEventNotify notify, void* context);
 
 }  // namespace naar::platform
