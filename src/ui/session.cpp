@@ -79,6 +79,36 @@ std::uint64_t nowFileTime() {
   return (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
 }
 
+// Dois blocos de silêncio aqui, antes de o plugin entrar no grafo: plugins que
+// montam tabelas no primeiro process() (o Surge XT passa de um período inteiro
+// nele) fazem isso na thread da interface, não na de áudio (D-048). Chamar com
+// o plugin preparado e fora do grafo, ou com o áudio parado.
+void warmUp(plugins::IPluginInstance& p, double rate, std::uint32_t maxBlock) {
+  std::vector<float> buf(std::size_t{4} * maxBlock, 0.0f);
+  const float* in[2] = {buf.data(), buf.data() + maxBlock};
+  float* out[2] = {buf.data() + std::size_t{2} * maxBlock, buf.data() + std::size_t{3} * maxBlock};
+  plugins::TransportInfo transport;
+  transport.sampleRate = rate;
+  plugins::ProcessBlock b;
+  b.inputs = in;
+  b.numInputChannels = 2;
+  b.outputs = out;
+  b.numOutputChannels = 2;
+  b.numFrames = static_cast<int>(maxBlock);
+  b.transport = &transport;
+  for (int i = 0; i < 2; ++i) {
+    p.process(b);
+  }
+}
+
+bool prepareAndWarm(plugins::IPluginInstance& p, double rate, std::uint32_t maxBlock) {
+  if (!p.prepare(rate, static_cast<int>(maxBlock), plugins::ProcessMode::Realtime)) {
+    return false;
+  }
+  warmUp(p, rate, maxBlock);
+  return true;
+}
+
 }  // namespace
 
 Session::Session(fs::path dataDir, HWND owner, std::function<void()> wake,
@@ -342,8 +372,7 @@ void Session::prepareAudio(double sampleRate, std::uint32_t maxBlock, int worker
       continue;
     }
     live->plugin->release();
-    if (!live->plugin->prepare(sampleRate, static_cast<int>(maxBlock),
-                               plugins::ProcessMode::Realtime)) {
+    if (!prepareAndWarm(*live->plugin, sampleRate, maxBlock)) {
       live->error = std::format("recusou {} Hz com bloco de {}", sampleRate, maxBlock);
     }
   }
@@ -455,13 +484,16 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
     return;
   }
   live.plugin->setListener(live.listener.get());
-  if (prepared_ && !live.plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
-                                         plugins::ProcessMode::Realtime)) {
+  if (prepared_ && !prepareAndWarm(*live.plugin, engine_.sampleRate(), engine_.maxBlock())) {
     live.error = "recusou o formato do áudio";
   }
-  if (!slot.state.empty() && !live.plugin->loadState(slot.state.bytes())) {
-    live.error = "recusou o estado salvo";
-    log::warn("Plugin \"{}\" recusou o estado salvo", slot.name);
+  if (!slot.state.empty()) {
+    if (!live.plugin->loadState(slot.state.bytes())) {
+      live.error = "recusou o estado salvo";
+      log::warn("Plugin \"{}\" recusou o estado salvo", slot.name);
+    } else if (live.plugin->isPrepared()) {
+      warmUp(*live.plugin, engine_.sampleRate(), engine_.maxBlock());  // o som do estado
+    }
   }
 }
 
@@ -527,9 +559,7 @@ Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescr
     return model::kNoId;
   }
   live->plugin->setListener(live->listener.get());
-  if (prepared_ &&
-      !live->plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
-                             plugins::ProcessMode::Realtime)) {
+  if (prepared_ && !prepareAndWarm(*live->plugin, engine_.sampleRate(), engine_.maxBlock())) {
     *error = std::format("o plugin recusou {} Hz com bloco de {}", engine_.sampleRate(),
                          engine_.maxBlock());
     return model::kNoId;
@@ -645,9 +675,7 @@ void Session::processPending() {
     }
     if (live->pending == LiveSlot::Pending::Restart) {
       live->plugin->release();
-      if (prepared_ &&
-          !live->plugin->prepare(engine_.sampleRate(), static_cast<int>(engine_.maxBlock()),
-                                 plugins::ProcessMode::Realtime)) {
+      if (prepared_ && !prepareAndWarm(*live->plugin, engine_.sampleRate(), engine_.maxBlock())) {
         live->error = "recusou o formato do áudio";
       }
       log::info("Plugin \"{}\" preparado de novo (latência {} amostras)",
