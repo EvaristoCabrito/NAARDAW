@@ -94,3 +94,34 @@ O que só uma pessoa confere (ouvir o som mudar pelo editor, o tamanho na tela) 
 ### CPU com áudio parado
 
 - [ ] Sem plugin carregado e com o áudio desligado, o Process Explorer mostra o `naar.exe` abaixo de 0,1% por 60 s, como na etapa 0.
+## Etapa 3 — Dispositivos e MIDI externo
+
+### Desconectar e reconectar (critério 1)
+
+- [ ] Com uma interface USB (Ableton Push 3 ou Move, ou outra) como saída, tocar um projeto e puxar o cabo. O programa não cai, a barra de transporte mostra "Áudio: aguardando o dispositivo" e o transporte para onde estava.
+- [ ] Reconectar o cabo: em até 3 s o áudio volta sozinho e a reprodução continua de onde parou.
+- [ ] Repetir em Compartilhado, Exclusivo e Kernel Streaming.
+- [ ] Trocar o dispositivo padrão do Windows com o Compartilhado tocando: o som passa para o dispositivo novo.
+- [ ] Desconectar com a janela "Áudio" aberta: a lista de dispositivos se atualiza, e escolher outro funciona.
+
+### Kernel Streaming (critério 2, no lugar do ASIO; D-050, D-054)
+
+- [ ] Janela "Áudio", "Kernel Streaming", bloco 64, "Aplicar": a linha de estado mostra período de 64 amostras e a latência.
+- [ ] Com outro programa tocando som na mesma saída (navegador com vídeo), o Kernel Streaming não abre. A mensagem diz quais programas estão usando a saída e sugere o Exclusivo.
+- [ ] `plugins.naar` (gerado pelo `naar-gen-media plugins`) tocando por 10 minutos a 64 amostras, ouvindo: sem estalos, e a linha "falhas" do painel de desempenho continua em 0.
+- [ ] Fase 7 do motor próprio: no mesmo computador e na mesma interface, comparar com um programa que use ASIO (latência que o programa informa, estalos em 64 e 128 amostras, carga). Anotar em `docs/MEDICOES.md`.
+- [ ] Fase 8: repetir o Kernel Streaming em interfaces de fabricantes diferentes (Focusrite, RME, Behringer, Native Instruments, a placa da placa-mãe) e anotar quais abrem, o formato e a menor latência.
+
+### MIDI externo (critério 3)
+
+- [ ] Ligar um teclado MIDI USB com o programa aberto: ele aparece na janela "Áudio", em "Entradas MIDI", já marcado. O contador de mensagens sobe ao tocar.
+- [ ] Inserir um instrumento (Surge XT) numa trilha: as notas do teclado tocam nele, com velocidade, pitch bend e pressão.
+- [ ] Desmarcar a entrada: as notas param de chegar. Fechar e abrir o programa mantém a escolha.
+- [ ] Desconectar e reconectar o teclado com o áudio ligado: a entrada volta sozinha.
+- [ ] Tocar notas rápidas a bloco 64 e a 1024: a 1024 a demora é maior, mas o ritmo entre as notas é o mesmo que foi tocado (sem notas emboladas no começo do bloco).
+
+### Aprender controlador
+
+- [ ] Inspetor, plugin da trilha, "Aprender...": mexer num botão do editor do plugin e depois num botão do controlador. "Ligar" cria a linha na lista de controladores.
+- [ ] Girar o botão físico: o parâmetro muda no som e o editor do plugin acompanha.
+- [ ] Salvar, fechar e abrir o projeto: o controlador continua ligado. Apagar pelo "x" desfaz a ligação, e Ctrl+Z a traz de volta.

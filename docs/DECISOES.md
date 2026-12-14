@@ -339,6 +339,7 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - No primeiro `bench.ps1` da etapa, uma tecla digitada na janela de `--measure-idle` (que tinha tomado o foco de quem usava o computador) ligou o áudio e editou o projeto. Ao fechar, a janela esperou a resposta de "Salvar?" para sempre.
 - `--measure-startup`, `--measure-idle`, `--measure-audio`, `--test-edits` e `--recover-report` ligam `StudioOptions::automatic`: a janela abre com `SW_SHOWNOACTIVATE` e fecha sem perguntar nada.
 - A abertura medida pelo `bench.ps1` agora é a de uma janela sem foco. Ela segue o mesmo caminho até o primeiro quadro: mediana de 480 ms, contra 676 ms na etapa 1 e 499 ms na etapa 0.
+- Etapa 3: as medições de 10 minutos do critério 2 abriram janelas sem foco que ficaram na frente de quem usava o computador, e foram fechadas no meio. `--measure-audio` passou a abrir a janela minimizada, porque não depende de quadros desenhados. O log diz "Janela fechada pelo usuário" quando o fechamento vem do botão, do Alt+F4 ou da barra de tarefas.
 
 ### D-048 · Aquecer o plugin antes do grafo
 - Com o Surge XT, toda medição de `--measure-audio` tinha exatamente uma sobrecarga: um bloco de cerca de 2× o período (206%, 212%, 201%, 201% em quatro rodadas), sempre no começo. O plugin monta tabelas no primeiro `process()`.
@@ -353,3 +354,112 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
   - muda o primeiro parâmetro contínuo, salva o estado, restaura em outra instância e exige o valor de volta.
 - Parâmetro discreto que se declara contínuo volta no degrau mais próximo. O "Osc1 Octave" do Odin 2 foi posto em 0,2 e voltou como 0,25. Por isso o teste exige que o valor restaurado esteja mais perto do mudado que do original, a até 0,1 dele.
 - Ouvir o som mudar pelo editor e conferir o tamanho na tela continuam no roteiro manual. O roteiro foi atualizado para a interface da etapa 2: insert na trilha, teclado musical, editor pelo Inspetor ou pelo Mixer, estado pelo salvar e abrir.
+## Etapa 3
+
+### D-050 · Licença do ASIO: sem ASIO, motor próprio
+- O SDK do ASIO tem licença dupla desde outubro de 2025: proprietária da Steinberg ou GPLv3. A espec pedia a decisão registrada antes do backend.
+- Decisão do dono do projeto (2026-12-13): o NAAR não usa o ASIO. Não usa código nem SDK da Steinberg e não depende de licença deles. No lugar, um caminho de áudio próprio, só com APIs públicas do Windows: WASAPI exclusivo, WASAPI compartilhado com `IAudioClient3` (etapa 1) e Kernel Streaming direto no driver WaveRT (D-054).
+- Desvio da etapa 3: "backend ASIO" vira backend Kernel Streaming. O critério 2 passa a ser "Kernel Streaming a 64 amostras sem falhas por 10 minutos com plugins.naar".
+- Do plano do dono do projeto (fases 1 a 8), esta etapa cobre:
+  - fases 1 e 2: já existiam;
+  - fase 3: Kernel Streaming;
+  - fase 4: troca de bloco sem preparar os plugins de novo (D-056);
+  - fase 5: AVX2 medido (D-059);
+  - fase 6: recuperação de falhas e desconexões (D-055).
+- As fases 7 e 8 dependem de hardware e de outro programa com ASIO e ficam no roteiro manual: comparar com o ASIO no mesmo dispositivo e validar em interfaces profissionais de vários fabricantes. O desempenho e a compatibilidade com todo hardware não são garantidos de antemão.
+
+### D-051 · MIDI externo com latência de exatamente um bloco
+- Cada mensagem guarda o instante de chegada em `steady_clock` (ns). A thread do driver só empurra numa fila MPSC sem lock (`Engine::pushMidi`).
+- No callback que começa em `now`, a mensagem que chegou em `t` entra no deslocamento `frames − round((now − t) · taxa)`, limitado a `[0, frames − 1]`. A nota soa exatamente um callback depois de chegar, com o mesmo espaçamento entre notas que o músico tocou. Sem tremor de um bloco inteiro.
+- Callback maior que o bloco do motor: os eventos são divididos entre os pedaços no ponto certo.
+- Nota com velocidade 0 vira nota solta. Pitch bend, pressão de canal e pressão polifônica vão ao plugin. O resto (sysex, relógio, mudança de programa) fica de fora nesta etapa.
+- O sintetizador de teste `naar-params` passou a tocar na amostra exata do evento, para o teste medir a latência amostra por amostra.
+
+### D-052 · Formato 2: controladores MIDI nos slots
+- `PluginSlot::midi`: lista de `{canal, controlador, parâmetro}`, com canal −1 para qualquer canal. O mesmo CC e canal num slot troca de parâmetro; outro canal soma uma entrada.
+- Um CC mapeado vira mudança de parâmetro no deslocamento exato (`liveParams`) e não chega ao plugin como MIDI. CC não mapeado segue como MIDI (o plugin pode ter o mapeamento dele, `IMidiMapping`).
+- `Project::kFormat` foi para 2. Arquivos do formato 1 abrem sem controladores. No formato 2, `"midi"` é obrigatório em cada slot.
+- A mudança vinda do MIDI ou da automação volta ao controlador do VST3 pela fila `fromAudio_`, então o editor do plugin acompanha o botão físico.
+
+### D-053 · Entradas MIDI pelo WinMM
+- O WinMM existe em todo Windows 10 e 11. O Windows MIDI Services (MIDI 2.0) também publica os dispositivos para o WinMM e pediria SDK e WinRT novos. A entrada MIDI 2.0 nativa fica para quando houver demanda.
+- A identidade de uma entrada é o nome (com " (2)", " (3)"... quando o nome se repete), não o índice do WinMM, que muda quando um aparelho entra ou sai.
+- As entradas abrem quando o áudio liga e fecham quando ele desliga. `WM_DEVICECHANGE` faz reler a lista e reabrir se ela mudou. As desligadas ficam em `settings.json` (`midi.disabledInputs`). Uma entrada nova já chega ligada.
+- As notas vão para a trilha do teclado: a do último instrumento inserido, a mesma do teclado do computador.
+- O `winmm.dll` só é carregado quando o áudio liga (`/DELAYLOAD`), como o `avrt.dll`.
+
+### D-054 · Kernel Streaming WaveRT
+- Do endpoint (o mesmo id do WASAPI) ao filtro de onda:
+  - pela topologia do dispositivo (`IDeviceTopology`), subindo contra o fluxo pelas partes;
+  - a ponte entre o filtro de topologia e o de onda do driver HD Audio aparece como conector `Software_Fixed`;
+  - o id devolvido por `GetDeviceId` vem com um prefixo (`{2}.`) antes do caminho `\\?\...`.
+- No filtro de onda: o pino de entrada com interface de streaming em laço. `KsCreatePin` tenta float32, int32, int24 em 32, int24 e int16, nessa ordem.
+- O buffer vem de `KSPROPERTY_RTAUDIO_BUFFER_WITH_NOTIFICATION`, com duas metades de um período cada e um aviso por metade. A thread de áudio (MMCSS "Pro Audio") escreve direto no buffer do driver, mapeado na memória do processo. O caminho até o DAC não tem nenhuma cópia nem mixer no meio.
+- Escolha da metade:
+  - o aviso vem quando o DMA passa para a outra metade. Escreve-se a que ele acabou de ler, alternando, começando pela 0;
+  - `KSPROPERTY_AUDIO_POSITION` dá duas posições. `WriteOffset` é a do DMA, até onde o hardware já leu. `PlayOffset` é a do DAC, 33 amostras atrás nesta máquina (a FIFO do HD Audio). A fase é conferida pelo DMA. Driver que deixa `WriteOffset` em zero: usa `PlayOffset`;
+  - se no aviso o DMA já está no meio da metade que íamos escrever, um aviso se perdeu: conta uma falha e escreve a outra;
+  - depois de escrever, a posição é lida de novo. Se o DMA voltou à metade antes de ela ficar pronta, conta uma falha.
+- A primeira versão conferia a fase pelo `PlayOffset`. No primeiro aviso ele ainda está na metade que se ia escrever, então a conta trocava de fase e passava a escrever a metade que o DMA estava lendo, logo atrás dele. Funcionava enquanto o bloco era rápido e falhava em todo pico de carga: 946 falhas em 7,7 min a 64 amostras com o `plugins.naar`. Com a fase pelo DMA foram 2 falhas em 30 s, que vieram de um bloco de 120% de carga.
+- Pino ocupado: o motor de áudio do Windows segura o pino enquanto algum programa tem som aberto naquela saída. `KsCreatePin` devolve `ERROR_BAD_COMMAND` (22). A mensagem diz quais programas têm sessão aberta e sugere o WASAPI exclusivo. O exclusivo do WASAPI passa na frente das sessões compartilhadas; o Kernel Streaming não consegue.
+- Sem aviso por 8 períodos (no mínimo 200 ms), a thread conta o dispositivo como perdido (D-055).
+- Limites:
+  - só drivers WaveRT com avisos (Windows 7 em diante; drivers só WaveCyclic ficam no WASAPI);
+  - não segue o dispositivo padrão do sistema;
+  - um pino por vez.
+- O `ksuser.dll` só é carregado quando o áudio liga (`/DELAYLOAD`).
+- Nesta máquina (HD Audio da Microsoft, codec Realtek): 64 amostras de período, latência de saída de 2,33 ms, int24 em 32 bits. O WASAPI exclusivo não desce abaixo de 128 amostras (período mínimo de 2,667 ms), com 5,33 ms de latência.
+
+### D-055 · Dispositivo que cai e volta
+- O `AudioController` (`src/ui/audio_controller.*`) tira do `Studio` o ciclo do dispositivo. Estados:
+  - `Off`;
+  - `Running`;
+  - `Lost`: caiu, esperando o dispositivo voltar;
+  - `Failed`: a configuração não abre, e o motivo aparece na interface.
+- Viram perda:
+  - evento do dispositivo (desconectado, padrão mudou, formato mudou);
+  - a thread de áudio terminar;
+  - nenhum callback por 2 s (o vigia).
+- Na perda: o transporte para (o cursor fica onde estava), o dispositivo fecha e é reaberto na hora.
+- Se não reabrir, fica em `Lost` com a mesma configuração e tenta de novo:
+  - 300 ms depois de qualquer aviso de dispositivo (`IMMNotificationClient` permanente, mais `WM_DEVICECHANGE`);
+  - e a cada 3 s, sem aviso nenhum.
+- Quando volta, a reprodução continua se estava tocando. A barra de transporte mostra "Áudio: aguardando o dispositivo" enquanto espera.
+- O dispositivo concreto vem de uma fábrica. Os testes usam um dispositivo falso que some, volta, avisa ou para de chamar o callback.
+
+### D-056 · Trocar o bloco sem preparar os plugins de novo
+- O motor e os plugins são preparados para `max(bloco do dispositivo, 1024)`. Reabrir com a mesma taxa, a mesma capacidade e os mesmos workers não chama `prepare()`. Isso cobre trocar o bloco até 1024 e reabrir o mesmo dispositivo depois de uma queda.
+- Custo: buffers do motor dimensionados para 1024 amostras mesmo tocando a 64 (alguns KB por trilha). Os plugins recebem `maxSamplesPerBlock` de 1024 e processam blocos menores, como a interface VST3 permite.
+
+### D-057 · plugins.naar e a medição com projeto
+- `naar-gen-media plugins <pasta> --vst3 <pasta dos plugins>` grava `plugins.naar`:
+  - as 16 primeiras trilhas do `audio32.naar`;
+  - 4 efeitos por trilha, revezando os efeitos VST3 achados na pasta, com o estado padrão de cada um. Nesta máquina: Surge XT Effects e Airwindows Consolidated, 64 plugins.
+- O projeto aponta para os plugins desta máquina, então fica fora do git (`.gitignore`), como a mídia.
+- `naar.exe --measure-audio N projeto.naar` abre o projeto e o toca em laço, do começo ao fim do último clip, durante toda a medição. Por padrão o master fica em silêncio. O JSON diz quantos plugins do projeto carregaram e se o transporte estava tocando no fim.
+- `--audio-api ks` escolhe o Kernel Streaming na medição. O teste `integration.audio_ks` toca o `naar-params` a 128 amostras por 5 s e aceita até 0,5% de falhas (`MAX_UNDERRUN_PERMILLE`). Com a máquina ocupada, mesmo a 128 amostras houve de 0 a 4 falhas em 5 s, contra no máximo 9 aceitas. Os outros testes de áudio continuam exigindo zero. Ele é pulado quando o pino está ocupado ou não há dispositivo. A 64 amostras ele falhava com a máquina ocupada por outros programas (23 avisos perdidos em 5 s, com 29% de CPU da máquina): o atraso do Windows em acordar a thread (D-059), não o caminho testado. 64 amostras é a medição do critério 2.
+
+### D-058 · Aprender controlador
+- O Inspetor lista os controladores de cada plugin da trilha, com o botão de apagar.
+- "Aprender..." abre uma janela:
+  - o parâmetro é o último mexido no editor do plugin (`IPluginInstance::lastEdit()`, marcado no `performEdit` do VST3) ou o escolhido na lista com busca;
+  - o controlador é o primeiro CC que chegar depois de abrir (`Engine::lastController()`);
+  - "Vale em qualquer canal" vem marcado.
+- Abrir a janela liga o áudio, e com ele as entradas MIDI.
+### D-059 · Fase 5 (AVX2) e prioridade da thread do dispositivo
+- AVX2 medido: uma segunda build com `/arch:AVX2` em todo o código (C e C++), contra a normal (SSE2, o mínimo do x64). `--bench` de 30 s, bloco 128, dispositivo nulo, duas rodadas alternadas:
+
+  | Projeto | SSE2: carga p50 / p99 | AVX2: carga p50 / p99 |
+  |---|---|---|
+  | `audio32.naar` | 2,0% / 3,0%; 1,5% / 3,5% | 1,5% / 3,0%; 1,5% / 2,5% |
+  | `plugins.naar` | 9,0% / 22,5%; 8,5% / 15,0% | 8,5% / 14,0%; 8,5% / 14,0% |
+
+  A diferença fica dentro do ruído. O nosso código (mixagem, ganho, pan, intercalação) é pouco do tempo: quase tudo está dentro dos plugins, que trazem as próprias rotinas SIMD. Exigir AVX2 deixaria de fora processadores sem ele, sem ganho medido. A build continua SSE2. AVX-512 não foi medido: este processador não tem.
+- A thread do dispositivo (WASAPI e Kernel Streaming) passa para `AVRT_PRIORITY_CRITICAL` dentro da tarefa MMCSS "Pro Audio", acima dos workers. É ela que acorda com o aviso do driver.
+- No fim de cada sessão, o Kernel Streaming registra no log:
+  - o maior atraso entre o aviso e a thread acordar;
+  - quantas vezes ela acordou depois de meio período;
+  - as falhas separadas em avisos perdidos e escritas tarde.
+
+  É o que separa falha do sistema de falha do processamento, inclusive na validação em outras interfaces (fase 8).
+- Medido com a máquina a 80% a 100% de CPU por outros programas: a thread acorda até um período inteiro depois do aviso (1,31 ms de 1,33 ms a 64 amostras) mesmo na prioridade crítica, e boa parte das falhas a 64 amostras vem disso. Ver o critério 2 em `MEDICOES.md`.

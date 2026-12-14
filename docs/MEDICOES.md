@@ -202,3 +202,74 @@ Teste "terceiros" (D-049), Release, 118 verificações sem falha, 17 s:
 | Odin 2 | 3753 | 0 | 0 | 25,6% |
 
 Situação do critério: carregar, abrir o editor e levar o estado para outra instância estão conferidos nos quatro plugins instalados. Ainda pendentes (manual): ouvir o som mudar pelo editor, conferir o tamanho na tela e os quatro plugins sem link direto.
+## Etapa 3 — 2026-12-13
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas). A saída de áudio é a placa da placa-mãe ("Alto-falantes", HD Audio da Microsoft, codec Realtek). Não havia interface USB nem teclado MIDI ligados. Durante as medições de áudio, outros programas (não do NAAR) ocupavam de 50% a 100% do processador. A carga foi anotada em cada rodada.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Desconectar a interface USB tocando não derruba; reconectar retoma o áudio | teste `unit`, casos "dispositivo:" (D-055). O dispositivo falso some no meio da reprodução, falha na volta e reaparece; vigia de callback parado; troca de formato e de padrão | o transporte para, o estado vai a `Lost` com o motivo, nenhuma tentativa antes do intervalo, aviso do Windows reabre e a reprodução continua (1 reconexão) | automático ok; com cabo de verdade, no roteiro manual |
+| 2. ASIO a 64 amostras sem falhas por 10 min com `plugins.naar` (desvio D-050: Kernel Streaming no lugar do ASIO) | `naar.exe --measure-audio 600 --audio-api ks --audio-block 64 tests/bench/plugins.naar` (16 trilhas, 64 efeitos VST3, D-057) | 64 amostras de período, 2,33 ms de saída. Com a máquina ocupada por outros programas: 38, 73 e 115 falhas em 10 min (até 0,026% dos 450 mil períodos). A maior parte é a thread acordando mais de um período depois do aviso (D-059) | não cumprido nesta máquina carregada; repetir com a máquina livre (roteiro manual) |
+| 3. Nota do teclado MIDI externo toca o instrumento com latência igual à do bloco | teste `plugins`, casos "MIDI externo:" (D-051). Notas chegam 1, 17, 64, 100, 127 e 128 amostras antes do callback, e o sintetizador de teste toca na amostra exata | início do som em `bloco − idade` em todos os casos: latência de exatamente um bloco, sem variação. O callback maior que o bloco divide os eventos no ponto certo. CC mapeado vira parâmetro na amostra exata | automático ok; com teclado de verdade, no roteiro manual |
+
+### Critério 2: as rodadas de 10 minutos
+
+`plugins.naar` tocando em laço, master em silêncio, mais o `naar-params` com um parâmetro mexido a cada passo. Carga do processador da máquina amostrada a cada 20 s (média; pico).
+
+| Rodada | API e período | Latência | Chamadas | Falhas | Sobrecargas | Carga do callback p50 / p99 / máx. | Máquina |
+|---|---|---|---|---|---|---|---|
+| fase pelo `PlayOffset` (erro, D-054) | KS 64 | 2,33 ms | 345 225 (fechada em 7,7 min) | 946 | 8 | — / — / 172,8% | não medida |
+| fase pelo DMA | KS 64 | 2,33 ms | 449 990 | 38 | 0 | 12,5% / 25,0% / 92,3% | não medida |
+| fase pelo DMA | KS 128 | 3,67 ms | 225 016 | 2 | 2 | 10,0% / 21,5% / 139,9% | não medida |
+| fase pelo DMA | WASAPI exclusivo 128 | 5,33 ms | 224 960 | 0 | 1 | 12,0% / 33,5% / 119,1% | não medida |
+| prioridade crítica (D-059) | KS 64 | 2,33 ms | 449 837 | 73 | 1 | 11,0% / 20,5% / 107,3% | 56%; 96% |
+| prioridade crítica, de novo | KS 64 | 2,33 ms | 449 474 | 115 | 4 | 10,0% / 20,5% / 114,1% | 61%; 99% |
+
+No log da última rodada: maior atraso ao acordar de 1,312 ms, para um período de 1,333 ms; 87 acordadas depois de meio período; 90 avisos perdidos e 25 escritas tarde. A carga do nosso processamento (p99 de 20%) cabe com folga no período. As falhas vêm do tempo que o Windows leva para pôr a thread para rodar com o processador cheio. A 128 amostras a folga dobra e as falhas quase somem. O WASAPI exclusivo desta placa não desce abaixo de 128 amostras (período mínimo de 2,667 ms).
+
+As três primeiras rodadas de 10 minutos, antes destas, foram fechadas no meio porque a janela ficou na frente de quem usava o computador. Não entram na tabela. Desde então, a medição abre minimizada (D-047).
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa2.json` (bruto em `docs/medicoes/etapa3.json`). A máquina estava a 100% de CPU no começo e a 5% no fim.
+
+| Métrica | Etapa 2 (12/12) | Etapa 3 (13/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 50,7 ms | 46,9 ms | −7,5% | ok |
+| Primeiro quadro, mediana | 480,3 ms | 452,8 ms | −5,7% | ok |
+| RAM, working set | 44,7 MB | 44,6 MB | −0,2% | ok |
+| CPU parado (máquina) | 0,0106% | 0,0000% | −0,011 ponto | ok; meta 0,1% |
+| RAM privada parado | 58,4 MB | 59,5 MB | +1,9% | ok |
+| `naar.exe` | 1 936 896 bytes | 2 017 792 bytes | +4,2% | ok; meta 8 MB |
+| DLLs do FFmpeg | 2 496 000 bytes | 2 496 000 bytes | 0 | ok |
+| `vazio.naar`: carga p99 | 1,0% | 0,5% | −50% | ok |
+| `audio32.naar`: carga p50 / p99 / máx. | 2,0% / 5,5% / 9,4% | 1,5% / 4,0% / 12,3% | p99 −27,3% | ok; meta p99 < 10% |
+| `audio32.naar`: CPU do processo | 20,0% de um núcleo | 12,2% de um núcleo | −38,8% | ok |
+| `plugins.naar`: carga p50 / p99 / máx. | — | 9,0% / 18,0% / 52,5% | — | novo |
+| `plugins.naar`: CPU do processo | — | 67,9% de um núcleo | — | |
+| `plugins.naar`: RAM privada | — | 447,6 MB | — | 64 instâncias de plugins |
+| `plugins.naar`: abrir o projeto | — | 2,26 s | — | carregar os 64 plugins |
+
+O máximo do `audio32.naar` (12,3%, contra 9,4%) é um bloco isolado com a máquina a 100%. A meta é sobre o p99, que melhorou. O `naar.exe` cresceu com o Kernel Streaming, as entradas MIDI, o controle de dispositivo e o aprender.
+
+### Fase 5: AVX2
+
+Ver D-059. Sem ganho medido: `audio32.naar` p50 de 1,5% a 2,0% (SSE2) contra 1,5% (AVX2); `plugins.naar` p50 de 8,5% a 9,0% contra 8,5%. A build continua SSE2.
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit (inclui o controle de dispositivo e o formato 2 com controladores MIDI) | 6,3 s |
+| integration.startup | 1,8 s |
+| integration.audio_shared (5 s de áudio) | 5,3 s |
+| integration.audio_exclusive (5 s de áudio) | 5,2 s |
+| integration.audio_ks (5 s de áudio, Kernel Streaming a 128 amostras, até 0,5% de falhas; D-057) | 5,2 s |
+| integration.crash_dump | 0,3 s |
+| integration.recovery | 2,6 s |
+| integration.bench_audio32 (10 s tocando) | 10,2 s |
+| plugins (inclui MIDI externo com latência de um bloco) | 24,4 s |
+| total | 61,4 s |
+
+Os testes rodam também em Debug (9 de 9, 112,8 s; o `audio_ks` com 128 amostras passou de novo em Debug). O clang-tidy com avisos como erro passa limpo em todos os arquivos da etapa e no `naar-gen-media`. O clang-format também passa.
