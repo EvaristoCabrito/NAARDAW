@@ -5,3 +5,4 @@
 *.user
 *.dmp
 /tests/bench/media/
+/tests/bench/plugins.naar

@@ -117,8 +117,16 @@ class MainWindow {
       const bool ok = gfx_.create();
       PostMessageW(hwnd_, kMsgDeviceReady, ok ? 1 : 0, 0);
     });
-    // Medições e testes não tomam o foco de quem está usando o computador.
-    ShowWindow(hwnd_, options_.studio.automatic ? SW_SHOWNOACTIVATE : SW_SHOWDEFAULT);
+    // Medições e testes não tomam o foco de quem está usando o computador. A
+    // de áudio, que pode durar 10 minutos e não depende de quadros, nem ocupa
+    // a tela: abre minimizada (D-047).
+    int show = SW_SHOWDEFAULT;
+    if (options_.studio.measure.seconds > 0) {
+      show = SW_SHOWMINNOACTIVE;
+    } else if (options_.studio.automatic) {
+      show = SW_SHOWNOACTIVATE;
+    }
+    ShowWindow(hwnd_, show);
     UpdateWindow(hwnd_);
     windowShownMs_ = msSinceProcessStart();
     log::info("Abertura: janela visível em {:.1f} ms", windowShownMs_);
@@ -298,6 +306,11 @@ class MainWindow {
       case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_KEYMENU) {
           return 0;  // Alt sozinho não abre o menu do sistema
+        }
+        if ((wp & 0xFFF0) == SC_CLOSE) {
+          // Botão fechar, Alt+F4 ou a barra de tarefas: distingue no log o
+          // fechamento por quem usa o computador do fim de uma medição.
+          log::info("Janela fechada pelo usuário");
         }
         break;
       case WM_CLOSE:

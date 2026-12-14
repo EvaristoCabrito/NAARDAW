@@ -4,7 +4,9 @@
   tamanho dos binários e os projetos de tests/bench tocando por 30 s
   (naar.exe --bench), compara com um resultado anterior e confere as metas.
   A mídia do audio32.naar (32 pistas estéreo, cerca de 1,8 GB com 5 min) é
-  gerada pelo naar-gen-media na primeira vez.
+  gerada pelo naar-gen-media na primeira vez. O plugins.naar (64 efeitos VST3
+  desta máquina, D-057) entra quando existe: gere com
+  naar-gen-media plugins tests/bench --vst3 <pasta dos plugins>.
 
 .EXAMPLE
   ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json
@@ -87,8 +89,12 @@ if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\pista32.wav"
   if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }
 }
 $projects = [ordered]@{}
-foreach ($name in "vazio", "audio32") {
+foreach ($name in "vazio", "audio32", "plugins") {
   $project = Join-Path $BenchDir "$name.naar"
+  if ($name -eq "plugins" -and -not (Test-Path $project)) {
+    Write-Host "Sem plugins.naar: pulado (aponta para plugins desta máquina, fora do git)"
+    continue
+  }
   if (-not (Test-Path $project)) { throw "Falta $project (rode com -GenExe)" }
   Write-Host "Bench $name.naar: $BenchSeconds s, bloco 128"
   $json = Join-Path $work "bench-$name.json"
@@ -188,7 +194,8 @@ $metrics = @(
   @{ name = "audio32_load_p99_percent"; floor = 1 },
   @{ name = "audio32_cpu_percent_one_core"; floor = 2 },
   @{ name = "audio32_ram_private_mb"; floor = 2 },
-  @{ name = "vazio_load_p99_percent"; floor = 1 }
+  @{ name = "vazio_load_p99_percent"; floor = 1 },
+  @{ name = "plugins_load_p99_percent"; floor = 1 }
 )
 if ($Baseline -ne "" -and (Test-Path $Baseline)) {
   $base = Get-Content $Baseline -Raw | ConvertFrom-Json

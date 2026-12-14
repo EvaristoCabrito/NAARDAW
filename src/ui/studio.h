@@ -52,8 +52,9 @@ struct AudioMeasureOptions {
 
 struct StudioOptions {
   AudioMeasureOptions measure;
-  std::filesystem::path openFile;  // projeto da linha de comando
-  int autosaveSeconds = 0;         // 0 = padrão da especificação (120 s)
+  std::filesystem::path
+      openFile;             // projeto da linha de comando (com --measure-audio: toca em laço)
+  int autosaveSeconds = 0;  // 0 = padrão da especificação (120 s)
   // Teste do salvamento automático (critério 5 da etapa 2):
   // --test-edits <mídia>: aplica uma sequência fixa de edições com a mídia,
   // força o salvamento automático e grava o projeto em --test-ready; depois
@@ -216,6 +217,7 @@ class Studio {
   // Medição e testes.
   bool measuring_ = false;
   model::Id measureSlot_ = model::kNoId;
+  std::string measureProject_;  // projeto tocando em laço na medição (vazio = nenhum)
   std::chrono::steady_clock::time_point measureEnd_;
   std::chrono::steady_clock::time_point nextStep_;
   int measureStep_ = 0;

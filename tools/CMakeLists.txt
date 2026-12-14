@@ -2,7 +2,7 @@
 
 # Mídia de teste e projetos de benchmark (seções 12 e 15; D-041).
 add_executable(naar-gen-media gen_media/gen_media.cpp)
-target_link_libraries(naar-gen-media PRIVATE naar_audio naar_model naar_platform)
+target_link_libraries(naar-gen-media PRIVATE naar_audio naar_model naar_platform naar_plugins)
 naar_target_defaults(naar-gen-media)
 
 # cmake --build --preset ... --target bench_media: gera tests/bench/media (cerca

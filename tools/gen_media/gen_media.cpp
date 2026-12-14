@@ -8,6 +8,11 @@
 //       pasta/vazio.naar, pasta/audio32.naar e pasta/media/pistaNN.wav (48 kHz,
 //       estéreo, 16 bits). O conteúdo é determinístico: gerar de novo produz
 //       os mesmos bytes.
+//   naar-gen-media plugins <pasta> --vst3 <pasta dos plugins> [--trilhas 16]
+//       pasta/plugins.naar (seção 12; etapa 3, D-057): as primeiras trilhas do
+//       bench (pasta/media, gere antes) com 4 efeitos VST3 gratuitos cada,
+//       revezando os efeitos achados na pasta (Surge XT Effects, Airwindows
+//       Consolidated...). Aponta para os plugins desta máquina: fica fora do git.
 //
 // A espec manda gerar a mídia com o ffmpeg.exe do build; o build só tem as
 // DLLs do FFmpeg (D-032), então o gerador é este programa (D-041).
@@ -27,6 +32,7 @@
 #include <vector>
 
 #include "audio/media_reader.h"
+#include "plugins/vst3/vst3_instance.h"
 #include "model/project.h"
 #include "model/project_file.h"
 #include "platform/win/files.h"
@@ -38,8 +44,8 @@ using naar::kFlicksPerSecond;
 
 namespace {
 
-enum class Bits { Pcm16, Pcm24, Float32 };
-enum class Kind { Tone, Noise, Mix };
+enum class Bits : std::uint8_t { Pcm16, Pcm24, Float32 };
+enum class Kind : std::uint8_t { Tone, Noise, Mix };
 
 struct WavSpec {
   int rate = 48000;
@@ -234,6 +240,98 @@ bool writeProject(const naar::model::Project& p, const fs::path& file) {
   return naar::platform::writeFileAtomic(file, s.json);
 }
 
+// Trilha de áudio com a pista inteira como um clip (bench e plugins).
+bool addMediaTrack(naar::model::Project& p, const fs::path& wav, int index) {
+  naar::model::Media m;
+  std::string error;
+  if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(wav).wstring()), &m, &error)) {
+    std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(wav.wstring()).c_str(), error.c_str());
+    return false;
+  }
+  m.id = p.newId();
+  naar::model::Track t;
+  t.id = p.newId();
+  t.kind = naar::model::TrackKind::Audio;
+  t.name = "Trilha " + std::to_string(index + 1);
+  t.pan = static_cast<float>((index % 5) - 2) * 0.25f;
+  t.volumeDb = -6.0f;
+  naar::model::Clip c;
+  c.id = p.newId();
+  c.media = m.id;
+  c.start = 0;
+  c.length = m.duration;
+  c.fadeIn.length = kFlicksPerSecond / 100;
+  c.fadeOut.length = kFlicksPerSecond / 100;
+  t.clips.push_back(c);
+  p.media.push_back(std::move(m));
+  p.tracks.push_back(std::move(t));
+  return true;
+}
+
+fs::path trackWav(const fs::path& dir, int index) {
+  char name[32];
+  std::snprintf(name, sizeof(name), "pista%02d.wav", index + 1);
+  return dir / "media" / name;
+}
+
+int commandPlugins(const fs::path& dir, const fs::path& vst3Dir, int tracks) {
+  // Efeitos (não instrumentos) dos pacotes .vst3 da pasta, em ordem de nome.
+  std::vector<naar::plugins::PluginDescription> effects;
+  std::vector<fs::path> modules;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(vst3Dir, ec)) {
+    if (e.path().extension() == ".vst3") {
+      modules.push_back(e.path());
+    }
+  }
+  std::sort(modules.begin(), modules.end());
+  for (const fs::path& m : modules) {
+    std::vector<naar::plugins::PluginDescription> list;
+    std::string error;
+    if (!naar::plugins::vst3::describeModule(naar::platform::toUtf8(m.wstring()), false, list,
+                                             &error)) {
+      std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(m.wstring()).c_str(), error.c_str());
+      continue;
+    }
+    for (naar::plugins::PluginDescription& d : list) {
+      if (!d.isInstrument) {
+        std::printf("efeito: %s (%s)\n", d.name.c_str(), d.vendor.c_str());
+        effects.push_back(std::move(d));
+      }
+    }
+  }
+  if (effects.empty()) {
+    std::fprintf(stderr, "nenhum efeito VST3 em %s\n",
+                 naar::platform::toUtf8(vst3Dir.wstring()).c_str());
+    return 1;
+  }
+  naar::model::Project p = naar::model::makeEmptyProject();
+  for (int i = 0; i < tracks; ++i) {
+    if (!addMediaTrack(p, trackWav(dir, i), i)) {
+      std::fprintf(stderr, "rode antes: naar-gen-media bench %s\n",
+                   naar::platform::toUtf8(dir.wstring()).c_str());
+      return 1;
+    }
+    for (int k = 0; k < 4; ++k) {
+      const naar::plugins::PluginDescription& d =
+          effects[static_cast<std::size_t>(i * 4 + k) % effects.size()];
+      naar::model::PluginSlot s;
+      s.id = p.newId();
+      s.pluginId = d.id;
+      s.name = d.name;
+      s.vendor = d.vendor;
+      s.path = d.path;
+      p.tracks.back().inserts.push_back(std::move(s));
+    }
+  }
+  if (!writeProject(p, dir / "plugins.naar")) {
+    std::fprintf(stderr, "não gravou plugins.naar\n");
+    return 1;
+  }
+  std::printf("%d trilhas, %d plugins\n", tracks, tracks * 4);
+  return 0;
+}
+
 int commandBench(const fs::path& dir, double minutes, int tracks) {
   using naar::model::Id;
   fs::create_directories(dir / "media");
@@ -243,9 +341,8 @@ int commandBench(const fs::path& dir, double minutes, int tracks) {
   }
   naar::model::Project p = naar::model::makeEmptyProject();
   for (int i = 0; i < tracks; ++i) {
-    char name[32];
-    std::snprintf(name, sizeof(name), "pista%02d.wav", i + 1);
-    const fs::path wav = dir / "media" / name;
+    const fs::path wav = trackWav(dir, i);
+    const std::string name = naar::platform::toUtf8(wav.filename().wstring());
     WavSpec w;
     w.rate = 48000;
     w.channels = 2;
@@ -254,36 +351,16 @@ int commandBench(const fs::path& dir, double minutes, int tracks) {
     w.kind = Kind::Mix;
     w.freq = 110.0 * std::pow(2.0, i / 12.0);  // uma nota por trilha
     w.level = 0.1;
-    w.seed = static_cast<std::uint64_t>(i + 1);
+    w.seed = static_cast<std::uint64_t>(i) + 1;
     w.panDrift = 0.3;
-    std::printf("%s\n", name);
+    std::printf("%s\n", name.c_str());
     if (!writeWav(wav, w)) {
-      std::fprintf(stderr, "não gravou %s\n", name);
+      std::fprintf(stderr, "não gravou %s\n", name.c_str());
       return 1;
     }
-    naar::model::Media m;
-    std::string error;
-    if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(wav).wstring()), &m, &error)) {
-      std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+    if (!addMediaTrack(p, wav, i)) {
       return 1;
     }
-    m.id = p.newId();
-    naar::model::Track t;
-    t.id = p.newId();
-    t.kind = naar::model::TrackKind::Audio;
-    t.name = "Trilha " + std::to_string(i + 1);
-    t.pan = static_cast<float>((i % 5) - 2) * 0.25f;
-    t.volumeDb = -6.0f;
-    naar::model::Clip c;
-    c.id = p.newId();
-    c.media = m.id;
-    c.start = 0;
-    c.length = m.duration;
-    c.fadeIn.length = kFlicksPerSecond / 100;
-    c.fadeOut.length = kFlicksPerSecond / 100;
-    t.clips.push_back(c);
-    p.media.push_back(std::move(m));
-    p.tracks.push_back(std::move(t));
   }
   if (!writeProject(p, dir / "audio32.naar")) {
     std::fprintf(stderr, "não gravou audio32.naar\n");
@@ -298,7 +375,8 @@ void usage() {
                "  naar-gen-media wav <saida.wav> <tom|ruido|mistura> <segundos> <taxa> "
                "<16|24|32f> [canais] [freq]\n"
                "  naar-gen-media conjunto <pasta>\n"
-               "  naar-gen-media bench <pasta> [--minutos 5] [--trilhas 32]\n");
+               "  naar-gen-media bench <pasta> [--minutos 5] [--trilhas 32]\n"
+               "  naar-gen-media plugins <pasta> --vst3 <pasta dos plugins> [--trilhas 16]\n");
 }
 
 }  // namespace
@@ -306,6 +384,7 @@ void usage() {
 int wmain(int argc, wchar_t** wargv) {
   SetConsoleOutputCP(CP_UTF8);
   std::vector<std::string> argv;
+  argv.reserve(static_cast<std::size_t>(argc));
   for (int i = 0; i < argc; ++i) {
     argv.push_back(naar::platform::toUtf8(wargv[i]));
   }
@@ -330,6 +409,20 @@ int wmain(int argc, wchar_t** wargv) {
       }
     }
     code = commandBench(naar::platform::fromUtf8Path(argv[2]), minutes, tracks);
+  } else if (cmd == "plugins") {
+    int tracks = 16;
+    std::string vst3;
+    for (int i = 3; i + 1 < argc; i += 2) {
+      if (argv[i] == "--vst3") {
+        vst3 = argv[i + 1];
+      } else if (argv[i] == "--trilhas") {
+        tracks = std::atoi(argv[i + 1].c_str());
+      }
+    }
+    if (!vst3.empty()) {
+      code = commandPlugins(naar::platform::fromUtf8Path(argv[2]),
+                            naar::platform::fromUtf8Path(vst3), std::max(1, tracks));
+    }
   }
   if (code == 2) {
     usage();

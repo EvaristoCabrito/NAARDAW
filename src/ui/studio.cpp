@@ -1233,6 +1233,28 @@ void Studio::startMeasurement() {
     settings_.audio.sampleRate = m.sampleRate;
   }
   edited_ = settings_;
+  // Com um projeto (ex.: plugins.naar, critério 2 da etapa 3): ele toca em
+  // laço do começo ao fim do último clip durante toda a medição.
+  if (!options_.openFile.empty()) {
+    ensureOle();
+    openProjectFile(options_.openFile);
+    Flicks end = 0;
+    for (const model::Track& t : session_->project().tracks) {
+      for (const model::Clip& c : t.clips) {
+        end = std::max(end, c.end());
+      }
+    }
+    if (!m.audible) {
+      const Id master = session_->project().master.id;
+      session_->edit("Medição muda", [&](model::Transaction& tx) {
+        tx.track(master)->volumeDb = model::kMinVolumeDb;
+      });
+    }
+    if (end > 0) {
+      session_->setLoop({true, 0, end});
+    }
+    measureProject_ = session_->displayName();
+  }
   Id track = kNoId;
   session_->edit("Medição", [&](model::Transaction& tx) {
     track = edits::addTrack(tx, model::TrackKind::Audio, "Medição", 0);
@@ -1256,6 +1278,9 @@ void Studio::startMeasurement() {
     }
   }
   session_->tick();  // grafo com o plugin
+  if (!measureProject_.empty()) {
+    session_->play();
+  }
   if (platform::IAudioDevice* dev = device()) {
     dev->stats().reset();
   }
@@ -1313,6 +1338,26 @@ void Studio::finishMeasurement(bool completed) {
   yyjson_mut_obj_add_strcpy(doc, root, "audio_error",
                             audio_ != nullptr ? audio_->error().c_str() : "");
   yyjson_mut_obj_add_strcpy(doc, root, "audio_api", p.api.c_str());
+  if (session_ != nullptr) {
+    const audio::Engine::LoadStats ls = session_->engine().loadStats();
+    yyjson_mut_obj_add_real(doc, root, "audio_load_p50_percent", ls.p50);
+    yyjson_mut_obj_add_real(doc, root, "audio_load_p99_percent", ls.p99);
+  }
+  if (!measureProject_.empty() && session_ != nullptr) {
+    // Plugins do projeto: quantos carregaram (os outros ficam com erro no slot).
+    int slots = 0;
+    int loaded = 0;
+    for (const model::Track& t : session_->project().tracks) {
+      for (const model::PluginSlot& s : t.inserts) {
+        ++slots;
+        loaded += session_->instance(s.id) != nullptr ? 1 : 0;
+      }
+    }
+    yyjson_mut_obj_add_strcpy(doc, root, "audio_project", measureProject_.c_str());
+    yyjson_mut_obj_add_int(doc, root, "audio_project_plugins", slots);
+    yyjson_mut_obj_add_int(doc, root, "audio_project_plugins_loaded", loaded);
+    yyjson_mut_obj_add_bool(doc, root, "audio_project_playing", session_->playing());
+  }
   yyjson_mut_obj_add_int(doc, root, "audio_reconnects", p.reconnects);
   yyjson_mut_obj_add_strcpy(doc, root, "audio_device", p.device.c_str());
   yyjson_mut_obj_add_strcpy(doc, root, "audio_mode", p.mode.c_str());
