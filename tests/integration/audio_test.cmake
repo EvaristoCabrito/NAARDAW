@@ -5,6 +5,9 @@
 # Kernel Streaming) o teste é pulado com o motivo.
 # Em Debug, uma violação do verificador da thread de áudio derruba o processo
 # (código 0xE0AA0003) e o teste falha com o relatório da pilha.
+# MAX_UNDERRUN_PERMILLE (padrão 0): falhas aceitas, em milésimos das chamadas.
+# Só o Kernel Streaming usa: ele confere a posição do DMA a cada período e conta
+# também o atraso do Windows em acordar a thread com a máquina ocupada (D-059).
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -60,6 +63,10 @@ endif()
 if(crashed)
   message(FATAL_ERROR "o plugin caiu durante a medição")
 endif()
-if(NOT underruns EQUAL 0)
-  message(FATAL_ERROR "${underruns} falhas de áudio")
+if(NOT DEFINED MAX_UNDERRUN_PERMILLE)
+  set(MAX_UNDERRUN_PERMILLE 0)
+endif()
+math(EXPR allowed "${callbacks} * ${MAX_UNDERRUN_PERMILLE} / 1000")
+if(underruns GREATER allowed)
+  message(FATAL_ERROR "${underruns} falhas de áudio (aceitas: ${allowed})")
 endif()

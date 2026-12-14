@@ -607,6 +607,10 @@ void WasapiDevice::renderThread() {
   HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
   if (mmcss == nullptr) {
     log::warn("MMCSS \"Pro Audio\" indisponível ({})", GetLastError());
+  } else {
+    // A thread do dispositivo é a que acorda com o aviso do driver: a mais
+    // alta da tarefa, acima dos workers (D-059).
+    AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_CRITICAL);
   }
   callback_->audioStarting(format_);
 

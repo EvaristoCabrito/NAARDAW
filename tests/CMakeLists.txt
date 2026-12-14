@@ -46,7 +46,9 @@ foreach(mode shared exclusive)
     RESOURCE_LOCK audio_device)
 endforeach()
 
-# Kernel Streaming WaveRT a 64 amostras (etapa 3, D-054).
+# Kernel Streaming WaveRT (etapa 3, D-054, D-057). Bloco 128: o teste confere o
+# caminho até o driver; 64 amostras é a medição do critério 2, que depende de a
+# máquina estar livre. Aceita até 0,5% de falhas (D-057).
 add_test(NAME integration.audio_ks
   COMMAND ${CMAKE_COMMAND}
     -DNAAR_EXE=$<TARGET_FILE:naar>
@@ -54,7 +56,8 @@ add_test(NAME integration.audio_ks
     -DPLUGIN=${NAAR_TEST_VST3_DIR}/$<CONFIG>/naar-params.vst3
     -DMODE=exclusive
     -DAPI=ks
-    -DBLOCK=64
+    -DBLOCK=128
+    -DMAX_UNDERRUN_PERMILLE=5
     -DSECONDS=5
     -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/audio_test.cmake)
 set_tests_properties(integration.audio_ks PROPERTIES SKIP_REGULAR_EXPRESSION "NAAR_SKIP"

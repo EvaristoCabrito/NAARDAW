@@ -336,7 +336,7 @@ class KsDevice final : public IAudioDevice {
   }
   bool mapBuffer(std::string* error);
   void renderThread();
-  bool playOffset(ULONGLONG& offset) noexcept;
+  bool dmaOffset(ULONGLONG& offset) noexcept;
   void fillHalf(std::uint32_t half) noexcept;
   void recordLoad(double seconds, double periodSeconds) noexcept;
 
@@ -354,6 +354,7 @@ class KsDevice final : public IAudioDevice {
   HANDLE notifyPositionEvent_ = nullptr;  // OVERLAPPED da leitura de posição (thread de áudio)
   HANDLE stopEvent_ = nullptr;
   bool eventRegistered_ = false;
+  bool dmaReported_ = false;  // o driver informa a posição do DMA (WriteOffset)
   std::uint8_t* buffer_ = nullptr;
   std::uint32_t bufferBytes_ = 0;
   std::uint32_t halfBytes_ = 0;
@@ -643,9 +644,13 @@ void KsDevice::recordLoad(double seconds, double periodSeconds) noexcept {
   }
 }
 
-// Posição de reprodução no buffer, em bytes. Uma propriedade por período:
-// alguns microssegundos, sem alocar.
-bool KsDevice::playOffset(ULONGLONG& offset) noexcept {
+// Até onde o hardware já leu o buffer, em bytes. Uma propriedade por período:
+// alguns microssegundos, sem alocar. No WaveRT de saída, WriteOffset é a
+// posição do DMA e PlayOffset a do DAC, que vem atrás (a FIFO do hardware: 33
+// amostras no HD Audio desta máquina). O que não pode ser sobrescrito é o que
+// o DMA ainda não leu, então a conta usa o DMA. Driver que deixa WriteOffset
+// em zero: cai para PlayOffset.
+bool KsDevice::dmaOffset(ULONGLONG& offset) noexcept {
   KSPROPERTY p = property(KSPROPSETID_Audio, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET);
   KSAUDIO_POSITION pos{};
   OVERLAPPED ov{};
@@ -659,7 +664,8 @@ bool KsDevice::playOffset(ULONGLONG& offset) noexcept {
   if (!ok) {
     return false;
   }
-  offset = pos.PlayOffset % bufferBytes_;
+  dmaReported_ = dmaReported_ || pos.WriteOffset != 0;
+  offset = (dmaReported_ ? pos.WriteOffset : pos.PlayOffset) % bufferBytes_;
   return true;
 }
 
@@ -682,6 +688,10 @@ void KsDevice::renderThread() {
   HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
   if (mmcss == nullptr) {
     log::warn("MMCSS \"Pro Audio\" indisponível ({})", GetLastError());
+  } else {
+    // A thread do dispositivo é a que acorda com o aviso do driver: a mais
+    // alta da tarefa, acima dos workers (D-059).
+    AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_CRITICAL);
   }
   callback_->audioStarting(format_);
   notifyPositionEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -707,6 +717,14 @@ void KsDevice::renderThread() {
   const HANDLE waits[2] = {stopEvent_, notifyEvent_};
   int lastHalf = -1;
   bool running = err == ERROR_SUCCESS;
+  // Para o log no fim: quanto o DMA já tinha andado na outra metade quando a
+  // thread acordou (o atraso do sistema entre o aviso e a thread rodar) e o
+  // tipo de cada falha. Separa a falha do sistema da do processamento.
+  ULONGLONG maxWakeBytes = 0;
+  std::uint64_t slowWakes = 0;  // acordou depois de meio período
+  std::uint64_t lostNotices = 0;
+  std::uint64_t lateWrites = 0;
+
   {
     const rt::ScopedRealtimeThread realtime;
     while (running) {
@@ -723,23 +741,48 @@ void KsDevice::renderThread() {
       QueryPerformanceCounter(&t0);
       stats_.callbacks.fetch_add(1, std::memory_order_relaxed);
       ULONGLONG offset = 0;
-      if (!playOffset(offset)) {
+      if (!dmaOffset(offset)) {
         raise(DeviceEvent::DeviceLost);
         break;
       }
-      // A metade que não está tocando é a que acabou de tocar.
-      const std::uint32_t half = offset < halfBytes_ ? 1 : 0;
-      if (static_cast<int>(half) == lastHalf) {
-        // Perdemos um aviso: esta metade já foi escrita e tocou de novo.
+      // O aviso vem quando o DMA passa para a outra metade: escreve-se a que
+      // ele acabou de ler. As metades se alternam, começando pela 0. Se o DMA
+      // já está de volta, no meio da metade que íamos escrever, perdemos um
+      // aviso: ela tocou de novo com dados velhos. Conta a falha e escreve a
+      // outra. No fim dela (último oitavo) é só um aviso adiantado.
+      std::uint32_t half = lastHalf < 0 ? 0 : 1 - static_cast<std::uint32_t>(lastHalf);
+      const std::uint32_t reading = offset < halfBytes_ ? 0 : 1;
+      if (reading == half && offset % halfBytes_ < halfBytes_ - halfBytes_ / 8) {
         stats_.underruns.fetch_add(1, std::memory_order_relaxed);
+        ++lostNotices;
+        half = 1 - reading;
+      } else if (reading != half) {
+        const ULONGLONG wake = offset % halfBytes_;
+        maxWakeBytes = std::max(maxWakeBytes, wake);
+        slowWakes += wake > halfBytes_ / 2 ? 1 : 0;
       }
       fillHalf(half);
       lastHalf = static_cast<int>(half);
+      // Terminou tarde: o DMA voltou à metade antes de ela ficar pronta e leu
+      // dados velhos no começo. Falha audível, mesmo com a fase certa.
+      ULONGLONG after = 0;
+      if (dmaOffset(after) && (after < halfBytes_ ? 0U : 1U) == half &&
+          after % halfBytes_ < halfBytes_ - halfBytes_ / 8) {
+        stats_.underruns.fetch_add(1, std::memory_order_relaxed);
+        ++lateWrites;
+      }
       LARGE_INTEGER t1;
       QueryPerformanceCounter(&t1);
       recordLoad(static_cast<double>(t1.QuadPart - t0.QuadPart) * qpcToSeconds_, periodSeconds);
     }
   }
+
+  const double bytesPerMs = static_cast<double>(halfBytes_) / (1000.0 * periodSeconds);
+  log::info(
+      "Kernel Streaming: maior atraso ao acordar {:.3f} ms (período {:.3f} ms), {} acordadas "
+      "depois de meio período; falhas: {} avisos perdidos, {} escritas tarde",
+      static_cast<double>(maxWakeBytes) / bytesPerMs, 1000.0 * periodSeconds, slowWakes,
+      lostNotices, lateWrites);
   setState(pin_, KSSTATE_PAUSE);
   setState(pin_, KSSTATE_ACQUIRE);
   setState(pin_, KSSTATE_STOP);
