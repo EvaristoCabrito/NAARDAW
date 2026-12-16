@@ -463,3 +463,22 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 
   É o que separa falha do sistema de falha do processamento, inclusive na validação em outras interfaces (fase 8).
 - Medido com a máquina a 80% a 100% de CPU por outros programas: a thread acorda até um período inteiro depois do aviso (1,31 ms de 1,33 ms a 64 amostras) mesmo na prioridade crítica, e boa parte das falhas a 64 amostras vem disso. Ver o critério 2 em `MEDICOES.md`.
+### D-060 · Remoção do dispositivo no Kernel Streaming e o que não deu para automatizar
+- O Kernel Streaming abre o driver direto. Um handle aberto faz o Windows recusar desligar ou remover o dispositivo de forma ordenada (Gerenciador de Dispositivos, `pnputil`, "remover com segurança"): ele pede reinício. O WASAPI não tem isso, porque o serviço de áudio solta o driver sozinho.
+- Agora o dispositivo registra `CM_Register_Notification` no handle do filtro (`cfgmgr32`, biblioteca do sistema presente desde o Windows 8, sem carga atrasada).
+- No pedido de remoção (`DEVICEQUERYREMOVE`), ele avisa a perda e espera até 5 s o dono fechá-lo no próximo poll (D-055). O Windows só segue depois disso.
+- Por 2 s ele recusa reabrir, senão pegaria o handle de volta e vetaria a remoção. Se a remoção for cancelada (`QUERYREMOVEFAILED`), a trava sai.
+- `close()` solta o pedido em espera antes de cancelar o registro, que espera o aviso em andamento terminar.
+- Puxar um cabo USB é remoção surpresa, sem pedido: o driver some, a leitura de posição falha e o vigia já cobria esse caso.
+- Tentativa de automatizar o critério 1 sem cabo: um script desligava e religava a placa pelo `pnputil` com o NAAR tocando.
+  - Nesta máquina, outro programa (não o NAAR, que tocava pelo WASAPI compartilhado nessa rodada) segura a placa da placa-mãe. O Windows respondeu que só desligaria no próximo reinício e deixou a placa marcada como desabilitada, com o religar recusado até o reinício.
+  - A marca foi desfeita na hora: `ConfigFlags` sem o bit de desabilitado e a chave do driver conferida, pela API do gerenciador de dispositivos.
+  - O script saiu do projeto. Desligar o dispositivo do sistema não serve como teste, porque o resultado depende de outros programas e pode deixar o computador sem som depois do reinício.
+- Por isso, o pedido de remoção do Kernel Streaming não foi verificado em hardware. O critério 1 continua coberto pelos testes do `AudioController` com o dispositivo falso.
+- `tools/medir_livre.ps1` automatiza o critério 2 com a máquina livre:
+  - espera o processador da máquina ficar abaixo de 15% por 3 minutos;
+  - mede 10 minutos de Kernel Streaming a 64 amostras com o `plugins.naar`;
+  - descarta a rodada se outros programas passarem de 25% em média durante a medição;
+  - tenta de novo até um prazo.
+
+  Enquanto mede, a saída de som fica com o NAAR.
