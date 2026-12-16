@@ -47,7 +47,7 @@ add_library(naar_platform STATIC
   platform/midi_input.h
   platform/win/midi_input_winmm.cpp)
 target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 avrt dbghelp winmm
-  ksuser delayimp)
+  ksuser cfgmgr32 delayimp)
 naar_target_defaults(naar_platform)
 
 # --- plugins: IPluginInstance e host VST3 -----------------------------------

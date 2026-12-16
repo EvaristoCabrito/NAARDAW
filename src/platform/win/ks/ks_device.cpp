@@ -17,11 +17,17 @@
 // Limites (D-054): só drivers WaveRT com avisos (Windows 7+; quase todos os
 // atuais); o pino é exclusivo (outro programa tocando no mesmo dispositivo
 // recusa); não segue o dispositivo padrão do sistema.
+//
+// Remoção (D-060): o handle aberto direto no driver impediria o Windows de
+// desligar ou remover o dispositivo ("reinicie o computador"). O pedido de
+// remoção chega por CM_Register_Notification: o dispositivo avisa a perda, o
+// dono o fecha no próximo poll e só então o Windows segue.
 
 #include <windows.h>
 
 #include <audiopolicy.h>
 #include <avrt.h>
+#include <cfgmgr32.h>
 #include <devicetopology.h>
 #include <winioctl.h>  // antes do ks.h
 #include <ks.h>
@@ -30,6 +36,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <set>
@@ -293,6 +300,22 @@ std::string activeSessions(IMMDevice* endpoint) {
   return out;
 }
 
+// --- Remoção pelo Windows (D-060) -------------------------------------------------
+
+// Depois de liberar o driver para uma remoção, reabrir na hora pegaria o
+// handle de volta e vetaria a remoção. O dispositivo recusa abrir até este
+// instante (relógio steady, ns); se a remoção for cancelada, a trava sai.
+std::atomic<std::int64_t> gRemovalHoldUntil{0};
+constexpr std::chrono::milliseconds kRemovalHold{2000};
+// Quanto o pedido de remoção espera o dono fechar o dispositivo.
+constexpr DWORD kReleaseWaitMs = 5000;
+
+std::int64_t steadyNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 // --- O dispositivo ----------------------------------------------------------------
 
 class KsDevice final : public IAudioDevice {
@@ -316,6 +339,10 @@ class KsDevice final : public IAudioDevice {
   }
 
  private:
+  static DWORD CALLBACK onDeviceNotify(HCMNOTIFICATION notification, PVOID context,
+                                       CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA data,
+                                       DWORD size);
+  void watchRemoval();
   void raise(DeviceEvent e) {
     std::uint8_t expected = static_cast<std::uint8_t>(DeviceEvent::None);
     if (event_.compare_exchange_strong(expected, static_cast<std::uint8_t>(e)) &&
@@ -353,6 +380,8 @@ class KsDevice final : public IAudioDevice {
   HANDLE notifyEvent_ = nullptr;
   HANDLE notifyPositionEvent_ = nullptr;  // OVERLAPPED da leitura de posição (thread de áudio)
   HANDLE stopEvent_ = nullptr;
+  HCMNOTIFICATION removal_ = nullptr;  // pedido de remoção do dispositivo (D-060)
+  HANDLE released_ = nullptr;          // sinalizado quando os handles do driver fecharam
   bool eventRegistered_ = false;
   bool dmaReported_ = false;  // o driver informa a posição do DMA (WriteOffset)
   std::uint8_t* buffer_ = nullptr;
@@ -379,6 +408,10 @@ bool KsDevice::open(const AudioDeviceConfig& config, std::string* error) {
   stats_.reset();
   event_ = 0;
   format_ = {};
+  if (steadyNs() < gRemovalHoldUntil.load()) {
+    *error = "Kernel Streaming: o Windows está desligando ou removendo o dispositivo";
+    return false;
+  }
 
   ComPtr<IMMDeviceEnumerator> enumerator;
   ComPtr<IMMDevice> endpoint;
@@ -433,6 +466,7 @@ bool KsDevice::open(const AudioDeviceConfig& config, std::string* error) {
     filter_ = filter;
     break;
   }
+  watchRemoval();
   if (pin_ == nullptr) {
     *error = !pinError.empty() ? pinError
                                : std::string(
@@ -581,6 +615,49 @@ bool KsDevice::mapBuffer(std::string* error) {
   return true;
 }
 
+void KsDevice::watchRemoval() {
+  if (filter_ == nullptr) {
+    return;
+  }
+  released_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  CM_NOTIFY_FILTER filter{};
+  filter.cbSize = sizeof(filter);
+  filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+  filter.u.DeviceHandle.hTarget = filter_;
+  if (CM_Register_Notification(&filter, this, &KsDevice::onDeviceNotify, &removal_) != CR_SUCCESS) {
+    removal_ = nullptr;
+    log::warn("Kernel Streaming: sem aviso de remoção do dispositivo; desligá-lo pedirá reinício");
+  }
+}
+
+// Thread do Windows (não a de áudio nem a da interface).
+DWORD CALLBACK KsDevice::onDeviceNotify(HCMNOTIFICATION /*notification*/, PVOID context,
+                                        CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA /*data*/,
+                                        DWORD /*size*/) {
+  auto* self = static_cast<KsDevice*>(context);
+  switch (action) {
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVE:
+      // Pedido de desligar ou remover: avisa a perda e espera o dono fechar
+      // os handles. Voltar antes disso vetaria a remoção.
+      gRemovalHoldUntil.store(steadyNs() + std::chrono::nanoseconds(kRemovalHold).count());
+      self->raise(DeviceEvent::DeviceLost);
+      if (WaitForSingleObject(self->released_, kReleaseWaitMs) != WAIT_OBJECT_0) {
+        log::warn("Kernel Streaming: o dispositivo não foi fechado a tempo para a remoção");
+      }
+      break;
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED:
+      gRemovalHoldUntil.store(0);  // alguém vetou: o dispositivo fica
+      break;
+    case CM_NOTIFY_ACTION_DEVICEREMOVEPENDING:
+    case CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE:
+      self->raise(DeviceEvent::DeviceLost);
+      break;
+    default:
+      break;
+  }
+  return ERROR_SUCCESS;
+}
+
 void KsDevice::close() {
   stop();
   if (pin_ != nullptr) {
@@ -600,7 +677,14 @@ void KsDevice::close() {
     CloseHandle(filter_);
     filter_ = nullptr;
   }
-  for (HANDLE* h : {&notifyEvent_, &stopEvent_}) {
+  if (removal_ != nullptr) {
+    // Os handles do driver fecharam: libera um pedido de remoção esperando.
+    // Só depois cancela o registro, que espera o aviso em andamento terminar.
+    SetEvent(released_);
+    CM_Unregister_Notification(removal_);
+    removal_ = nullptr;
+  }
+  for (HANDLE* h : {&notifyEvent_, &stopEvent_, &released_}) {
     if (*h != nullptr) {
       CloseHandle(*h);
       *h = nullptr;
