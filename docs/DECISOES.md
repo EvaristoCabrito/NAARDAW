@@ -339,6 +339,7 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - No primeiro `bench.ps1` da etapa, uma tecla digitada na janela de `--measure-idle` (que tinha tomado o foco de quem usava o computador) ligou o áudio e editou o projeto. Ao fechar, a janela esperou a resposta de "Salvar?" para sempre.
 - `--measure-startup`, `--measure-idle`, `--measure-audio`, `--test-edits` e `--recover-report` ligam `StudioOptions::automatic`: a janela abre com `SW_SHOWNOACTIVATE` e fecha sem perguntar nada.
 - A abertura medida pelo `bench.ps1` agora é a de uma janela sem foco. Ela segue o mesmo caminho até o primeiro quadro: mediana de 480 ms, contra 676 ms na etapa 1 e 499 ms na etapa 0.
+- Etapa 3: `--measure-audio` termina na hora, gravando o motivo, quando o dispositivo não abre (saída ocupada por outro programa, sem dispositivo). Antes, a janela ficava aberta a medição inteira sem áudio. Um teste com a saída ocupada por outro NAAR fechou em 1,8 s.
 - Etapa 3: as medições de 10 minutos do critério 2 abriram janelas sem foco que ficaram na frente de quem usava o computador, e foram fechadas no meio. `--measure-audio` passou a abrir a janela minimizada, porque não depende de quadros desenhados. O log diz "Janela fechada pelo usuário" quando o fechamento vem do botão, do Alt+F4 ou da barra de tarefas.
 
 ### D-048 · Aquecer o plugin antes do grafo

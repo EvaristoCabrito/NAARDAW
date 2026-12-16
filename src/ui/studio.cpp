@@ -1264,7 +1264,7 @@ void Studio::startMeasurement() {
     }
   });
   session_->setKeyboardTrack(track);
-  ensureAudio();
+  const bool audioOpen = ensureAudio();
   if (!m.pluginPath.empty()) {
     ensureOle();
     std::vector<PluginDescription> list;
@@ -1288,6 +1288,12 @@ void Studio::startMeasurement() {
   measureEnd_ = std::chrono::steady_clock::now() + std::chrono::seconds(m.seconds);
   nextStep_ = std::chrono::steady_clock::now();
   log::info("Medição de áudio por {} s", m.seconds);
+  if (!audioOpen) {
+    // Sem saída (ocupada por outro programa, sem dispositivo): grava o motivo
+    // e fecha já, em vez de deixar a janela aberta a medição inteira à toa.
+    log::warn("Medição de áudio: o dispositivo não abriu; terminando");
+    finishMeasurement(false);
+  }
 }
 
 void Studio::measureStep() {
