@@ -73,14 +73,15 @@ add_custom_target(naar_test_plugins DEPENDS
 
 # --- Testes com os plugins: host, editor, motor, varredura e terceiros -------
 add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp clap_test.cpp scanner_test.cpp
-  engine_test.cpp third_party_test.cpp)
+  engine_test.cpp third_party_test.cpp sandbox_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
   naar_test_support doctest::doctest)
 target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_TEST_VST3_DIR="${NAAR_TEST_VST3_DIR}/$<CONFIG>"
   NAAR_TEST_CLAP_DIR="${NAAR_TEST_CLAP_DIR}/$<CONFIG>"
-  NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>")
+  NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>"
+  NAAR_PLUGHOST_EXE="$<TARGET_FILE:naar-plughost>")
 naar_target_defaults(naar_plugin_tests)
-add_dependencies(naar_plugin_tests naar_test_plugins naar-scan)
+add_dependencies(naar_plugin_tests naar_test_plugins naar-scan naar-plughost)
 add_test(NAME plugins COMMAND naar_plugin_tests --no-intro --duration=true)

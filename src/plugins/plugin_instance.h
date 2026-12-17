@@ -19,6 +19,10 @@
 
 namespace naar::plugins {
 
+// Códigos de queda do NAAR, fora da faixa das exceções do Windows (0xC...).
+inline constexpr std::uint32_t kCrashHung = 0x4E410001;         // isolado: parou de responder
+inline constexpr std::uint32_t kCrashProcessLost = 0x4E410002;  // isolado: o processo fechou
+
 // Notificações do plugin para o host. Chamadas na thread da interface.
 class IPluginListener {
  public:
@@ -80,6 +84,10 @@ class IPluginInstance {
   virtual bool hasEditor() const = 0;
   // parentWindow: HWND no Windows. O editor ocupa toda a área do pai.
   virtual bool openEditor(void* parentWindow, float contentScale) = 0;
+  // true: o editor abre numa janela própria (plugin isolado, em outro
+  // processo); openEditor() recebe a janela dona e editorOpen() passa a
+  // falso quando o usuário fecha essa janela (visto em idle()).
+  virtual bool editorInOwnWindow() const { return false; }
   virtual void closeEditor() = 0;
   virtual bool editorOpen() const = 0;
   virtual EditorSize editorSize() const = 0;

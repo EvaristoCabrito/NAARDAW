@@ -20,6 +20,7 @@
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
 #include "plugins/vst3/vst3_instance.h"
+#include "sandbox/sandboxed_instance.h"
 #include "ui/computer_keyboard.h"
 #include "ui/edit_actions.h"
 
@@ -136,6 +137,12 @@ void Studio::start(const StudioOptions& options) {
 
   session_ = std::make_unique<Session>(
       dataDir_, window_, wake_, [this] { return ensureAudio(); }, [this] { ensureOle(); });
+  // Módulos da lista de bloqueio só abrem isolados (seção 6).
+  session_->setIsolation(sandbox::defaultPlughostExe(), [this](const std::string& path) {
+    const scanner::PluginCache cache = scanner_->snapshot();
+    const scanner::ModuleEntry* m = cache.find(path);
+    return m != nullptr && m->status == scanner::ModuleStatus::Blocked;
+  });
   {
     AudioController::Host host;
     host.callback = &session_->engine();

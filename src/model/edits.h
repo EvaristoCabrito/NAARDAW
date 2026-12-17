@@ -83,6 +83,7 @@ Id insertPlugin(Transaction& tx, Id track, std::size_t index, PluginSlot slot);
 void removePlugin(Transaction& tx, Id track, Id slot);
 void movePlugin(Transaction& tx, Id track, Id slot, std::size_t newIndex);
 void setPluginBypass(Transaction& tx, Id track, Id slot, bool bypass);
+void setPluginSandboxed(Transaction& tx, Id track, Id slot, bool sandboxed);
 // Liga um controlador MIDI a um parâmetro do slot. O mesmo controlador no
 // mesmo canal passa a mandar só nesse parâmetro do slot (o anterior sai).
 void addMidiControl(Transaction& tx, Id track, Id slot, MidiControl control);

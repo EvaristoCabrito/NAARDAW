@@ -12,6 +12,7 @@
 #include "model/edits.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
+#include "sandbox/sandboxed_instance.h"
 
 namespace naar::ui {
 
@@ -25,6 +26,7 @@ struct Session::LiveSlot {
   std::unique_ptr<PluginEditorWindow> editor;
   std::string error;
   bool crashed = false;
+  bool sandboxed = false;  // a instância roda em naar-plughost.exe
   // Reiniciar (latência ou barramentos mudaram) ou recarregar (o plugin
   // pediu): primeiro sai do grafo, depois mexe na instância.
   enum class Pending : std::uint8_t { None, Restart, Reload };
@@ -490,7 +492,8 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
   d.vendor = slot.vendor;
   d.path = slot.path;
   std::string error;
-  live.plugin = plugins::createPluginInstance(d, &error);
+  live.sandboxed = slot.sandboxed || mustIsolate(slot.path);
+  live.plugin = makeInstance(d, live.sandboxed, &error);
   if (live.plugin == nullptr) {
     live.error = error.empty() ? "não carregou" : error;
     log::error("Plugin \"{}\" não carregou: {}", slot.name, live.error);
@@ -510,6 +513,25 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
   }
 }
 
+std::unique_ptr<plugins::IPluginInstance> Session::makeInstance(const plugins::PluginDescription& d,
+                                                                bool sandboxed,
+                                                                std::string* error) {
+  if (sandboxed) {
+    return sandbox::createSandboxedInstance(
+        d, plughost_.empty() ? sandbox::defaultPlughostExe() : plughost_, error);
+  }
+  return plugins::createPluginInstance(d, error);
+}
+
+bool Session::mustIsolate(const std::string& modulePath) const {
+  return forcedIsolation_ && forcedIsolation_(modulePath);
+}
+
+void Session::setIsolation(fs::path plughost, std::function<bool(const std::string&)> forced) {
+  plughost_ = std::move(plughost);
+  forcedIsolation_ = std::move(forced);
+}
+
 bool Session::usable(const LiveSlot& live) const {
   return live.plugin != nullptr && live.pending == LiveSlot::Pending::None && !live.crashed &&
          live.plugin->isPrepared();
@@ -520,7 +542,16 @@ void Session::syncPlugins() {
   for (model::Track* t : allTracks(project_)) {
     for (const model::PluginSlot& s : t->inserts) {
       inModel.insert(s.id);
-      if (slots_.contains(s.id)) {
+      if (const auto it = slots_.find(s.id); it != slots_.end()) {
+        // "Isolado" mudou (pelo usuário ou desfazendo): abre de novo do outro jeito.
+        LiveSlot& live = *it->second;
+        const bool isolate = s.sandboxed || (live.sandboxed && mustIsolate(s.path));
+        if (live.plugin != nullptr && isolate != live.sandboxed &&
+            live.pending == LiveSlot::Pending::None) {
+          live.pending = LiveSlot::Pending::Reload;
+          live.waitGeneration = 0;
+          graphDirty_ = true;
+        }
         continue;
       }
       auto live = std::make_unique<LiveSlot>();
@@ -555,9 +586,48 @@ std::string Session::slotError(Id slot) const {
     return {};
   }
   if (it->second->crashed) {
-    return std::format("o plugin caiu (exceção 0x{:08X})", it->second->plugin->crashCode());
+    const std::uint32_t code = it->second->plugin->crashCode();
+    if (code == plugins::kCrashHung) {
+      return "plugin caiu: parou de responder";
+    }
+    if (code == plugins::kCrashProcessLost) {
+      return "plugin caiu: o processo isolado fechou";
+    }
+    return std::format("plugin caiu (exceção 0x{:08X})", code);
   }
   return it->second->error;
+}
+
+bool Session::slotCrashed(Id slot) const {
+  const auto it = slots_.find(slot);
+  return it != slots_.end() && it->second->crashed;
+}
+
+bool Session::slotSandboxed(Id slot) const {
+  const auto it = slots_.find(slot);
+  return it != slots_.end() && it->second->sandboxed;
+}
+
+void Session::setSandboxed(Id track, Id slot, bool sandboxed) {
+  const auto it = slots_.find(slot);
+  if (it == slots_.end()) {
+    return;
+  }
+  // syncPlugins() vê a mudança e recarrega o plugin com o estado de agora.
+  edit(sandboxed ? "Isolar plugin" : "Tirar plugin do isolamento", [&](model::Transaction& tx) {
+    model::edits::setPluginSandboxed(tx, track, slot, sandboxed);
+  });
+}
+
+void Session::reloadPlugin(Id slot) {
+  const auto it = slots_.find(slot);
+  if (it == slots_.end() || !it->second->crashed) {
+    return;
+  }
+  LiveSlot& live = *it->second;
+  live.pending = LiveSlot::Pending::Reload;
+  live.waitGeneration = 0;
+  graphDirty_ = true;
 }
 
 Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescription& d,
@@ -567,7 +637,8 @@ Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescr
   }
   auto live = std::make_unique<LiveSlot>();
   live->listener = std::make_unique<SlotListener>(*this, *live);
-  live->plugin = plugins::createPluginInstance(d, error);
+  live->sandboxed = mustIsolate(d.path);
+  live->plugin = makeInstance(d, live->sandboxed, error);
   if (live->plugin == nullptr) {
     return model::kNoId;
   }
@@ -583,6 +654,7 @@ Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescr
   slot.name = d.name;
   slot.vendor = d.vendor;
   slot.path = d.path;
+  slot.sandboxed = live->sandboxed;
   Id id = model::kNoId;
   edit("Inserir plugin", [&](model::Transaction& tx) {
     id = model::edits::insertPlugin(tx, track, index, std::move(slot));
@@ -611,6 +683,13 @@ void Session::openEditor(Id slot) {
   if (live.plugin == nullptr || !live.plugin->hasEditor() || live.crashed) {
     return;
   }
+  if (live.plugin->editorInOwnWindow()) {
+    // Isolado: a janela é do naar-plughost.exe, com a principal como dona.
+    if (!live.plugin->openEditor(owner_, 1.0f) && !live.plugin->crashed()) {
+      live.error = "o editor não abriu";
+    }
+    return;
+  }
   if (live.editor != nullptr && live.editor->isOpen()) {
     SetForegroundWindow(live.editor->hwnd());
     return;
@@ -631,12 +710,22 @@ void Session::closeEditor(Id slot) {
   const auto it = slots_.find(slot);
   if (it != slots_.end()) {
     it->second->editor.reset();
+    if (it->second->plugin != nullptr && it->second->plugin->editorInOwnWindow()) {
+      it->second->plugin->closeEditor();
+    }
   }
 }
 
 bool Session::editorOpen(Id slot) const {
   const auto it = slots_.find(slot);
-  return it != slots_.end() && it->second->editor != nullptr && it->second->editor->isOpen();
+  if (it == slots_.end()) {
+    return false;
+  }
+  const LiveSlot& live = *it->second;
+  if (live.plugin != nullptr && live.plugin->editorInOwnWindow()) {
+    return live.plugin->editorOpen();
+  }
+  return live.editor != nullptr && live.editor->isOpen();
 }
 
 // --- Grafo -------------------------------------------------------------------------
@@ -695,8 +784,11 @@ void Session::processPending() {
       log::info("Plugin \"{}\" preparado de novo (latência {} amostras)",
                 live->plugin->description().name, live->plugin->latencySamples());
     } else {
-      // Recarregar com o estado atual.
-      const std::vector<std::uint8_t> state = live->plugin->saveState();
+      // Recarregar com o estado atual; caído, com o último salvo no projeto.
+      const std::vector<std::uint8_t> state =
+          live->crashed ? std::vector<std::uint8_t>{} : live->plugin->saveState();
+      live->crashed = false;
+      live->error.clear();
       live->editor.reset();
       live->plugin->setListener(nullptr);
       live->plugin->release();
@@ -797,7 +889,9 @@ unsigned Session::timerIntervalMs() const {
   bool editors = false;
   bool pending = !buried_.empty();
   for (const auto& [id, live] : slots_) {
-    editors = editors || (live->editor != nullptr && live->editor->isOpen());
+    editors = editors || (live->editor != nullptr && live->editor->isOpen()) ||
+              (live->plugin != nullptr && live->plugin->editorInOwnWindow() &&
+               live->plugin->editorOpen());
     pending = pending || live->pending != LiveSlot::Pending::None;
   }
   if (playing_ || editors || pending) {

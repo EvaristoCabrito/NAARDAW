@@ -83,6 +83,24 @@ add_executable(naar-scan scanner/scan_main.cpp)
 target_link_libraries(naar-scan PRIVATE naar_scanner naar_plugins naar_platform)
 naar_target_defaults(naar-scan)
 
+# --- sandbox: plugins isolados em naar-plughost.exe (seção 6) ---------------
+# Janela do editor de um plugin: usada pelo NAAR e pelo naar-plughost.exe.
+add_library(naar_plugin_window STATIC ui/plugin_editor_window.h ui/plugin_editor_window.cpp)
+target_link_libraries(naar_plugin_window PUBLIC naar_plugins naar_core PRIVATE dwmapi)
+naar_target_defaults(naar_plugin_window)
+
+add_library(naar_sandbox STATIC
+  sandbox/protocol.h
+  sandbox/pipe_io.h sandbox/pipe_io.cpp
+  sandbox/sandboxed_instance.h sandbox/sandboxed_instance.cpp)
+target_link_libraries(naar_sandbox PUBLIC naar_plugins naar_platform)
+naar_target_defaults(naar_sandbox)
+
+add_executable(naar-plughost sandbox/plughost_main.cpp app/naar.manifest)
+target_link_libraries(naar-plughost PRIVATE naar_sandbox naar_plugin_window naar_plugins
+  naar_platform avrt ole32)
+naar_target_defaults(naar-plughost)
+
 # --- audio: motor, grafo, streaming de disco e leitura de mídia -------------
 add_library(naar_audio STATIC
   audio/media_reader.h audio/media_reader.cpp
@@ -107,7 +125,6 @@ naar_target_defaults(naar_ui)
 add_library(naar_studio STATIC
   ui/computer_keyboard.h
   ui/settings.h ui/settings.cpp
-  ui/plugin_editor_window.h ui/plugin_editor_window.cpp
   ui/project_io.h ui/project_io.cpp
   ui/peaks.h ui/peaks.cpp
   ui/session.h ui/session.cpp
@@ -124,7 +141,8 @@ add_library(naar_studio STATIC
   ui/bench.h ui/bench.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
-  PUBLIC naar_audio naar_scanner naar_plugins naar_platform imgui::imgui
+  PUBLIC naar_audio naar_scanner naar_plugins naar_platform naar_sandbox naar_plugin_window
+  imgui::imgui
   PRIVATE yyjson::yyjson dwmapi)
 naar_target_defaults(naar_studio)
 
@@ -135,8 +153,8 @@ add_executable(naar WIN32
   platform/win/main_window.h platform/win/main_window.cpp)
 target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui naar_studio
   imgui::imgui dwmapi)
-# naar-scan.exe fica ao lado de naar.exe (mesma pasta de saída).
-add_dependencies(naar naar-scan)
+# naar-scan.exe e naar-plughost.exe ficam ao lado de naar.exe (mesma pasta de saída).
+add_dependencies(naar naar-scan naar-plughost)
 target_compile_definitions(naar PRIVATE NAAR_VERSION="${PROJECT_VERSION}")
 # dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
 # (MMCSS), winmm.dll (entradas MIDI) e ksuser.dll (Kernel Streaming) só quando

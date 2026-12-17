@@ -106,7 +106,8 @@ struct PluginSlot {
   std::string path;  // módulo (UTF-8), para carregar sem varrer de novo
   Blob state;
   bool bypass = false;
-  // Isolado em naar-plughost.exe. Só tem efeito a partir da etapa 4 (D-034).
+  // Isolado em naar-plughost.exe (seção 6, "Isolamento"): marcado pelo usuário
+  // ou porque o módulo está na lista de bloqueio.
   bool sandboxed = false;
   std::vector<MidiControl> midi;  // controladores MIDI mapeados
 

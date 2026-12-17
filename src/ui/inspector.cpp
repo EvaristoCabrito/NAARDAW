@@ -248,7 +248,16 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
       open ? s.closeEditor(sid) : s.openEditor(sid);
     }
     if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("%s · %s\nDois cliques: editor", slot.vendor.c_str(), slot.path.c_str());
+      ImGui::SetTooltip("%s · %s%s\nDois cliques: editor · Botão direito: opções",
+                        slot.vendor.c_str(), slot.path.c_str(),
+                        s.slotSandboxed(sid) ? "\nIsolado em naar-plughost.exe" : "");
+    }
+    if (ImGui::BeginPopupContextItem("opcoes")) {
+      bool isolated = s.slotSandboxed(sid);
+      if (ImGui::MenuItem("Isolado", nullptr, &isolated)) {
+        s.setSandboxed(id, sid, isolated);
+      }
+      ImGui::EndPopup();
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(i == 0);
@@ -273,6 +282,15 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
     const std::string err = s.slotError(sid);
     if (!err.empty()) {
       ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", err.c_str());
+      if (s.slotCrashed(sid)) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Recarregar")) {
+          s.reloadPlugin(sid);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("Abre o plugin de novo com o último estado salvo no projeto");
+        }
+      }
     } else if (plugins::IPluginInstance* p = s.instance(sid)) {
       if (p->latencySamples() > 0) {
         ImGui::SameLine();

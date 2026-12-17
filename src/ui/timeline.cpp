@@ -514,6 +514,14 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
 
     // Nome e botões.
     dl->AddText(ImVec2(hMin.x + 8 * k, r.y + 4 * k), IM_COL32(220, 220, 228, 255), t->name.c_str());
+    // Um plugin da trilha caiu: aviso no cabeçalho (Recarregar no inspetor).
+    const bool fallen =
+        std::any_of(t->inserts.begin(), t->inserts.end(),
+                    [&](const model::PluginSlot& p) { return s.slotCrashed(p.id); });
+    if (fallen) {
+      dl->AddText(ImVec2(hMin.x + 8 * k, r.y + 8 * k + ImGui::GetTextLineHeight()),
+                  IM_COL32(240, 120, 100, 255), "plugin caiu");
+    }
     const float bw = ImGui::GetFrameHeight();
     float bx = hMax.x - 3 * (bw + 2 * k) - 4 * k;
     const auto toggle = [&](const char* label, bool on, ImU32 color) {

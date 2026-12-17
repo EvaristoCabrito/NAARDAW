@@ -10,6 +10,9 @@
 // efeitos) sem cair e sem NaN, muda um parâmetro e confere que o estado salvo
 // leva a mudança para outra instância. Ouvir o som mudar pelo editor continua
 // no roteiro manual (docs/ROTEIRO_MANUAL.md).
+//
+// O caso "isolados" faz o mesmo com cada plugin em naar-plughost.exe, com o
+// editor na janela do plughost.
 
 #include <doctest/doctest.h>
 
@@ -21,10 +24,13 @@
 #include <string>
 #include <vector>
 
+#include <tlhelp32.h>
+
 #include "platform/win/paths.h"
 #include "plugins/plugin_instance.h"
 #include "plugins/clap/clap_instance.h"
 #include "plugins/vst3/vst3_instance.h"
+#include "sandbox/sandboxed_instance.h"
 #include "test_support.h"
 #include "ui/plugin_editor_window.h"
 
@@ -121,16 +127,47 @@ bool pickParam(plugins::IPluginInstance& p, plugins::ParamInfo* out) {
   return false;
 }
 
-std::unique_ptr<plugins::IPluginInstance> create(const plugins::PluginDescription& d) {
+std::unique_ptr<plugins::IPluginInstance> create(const plugins::PluginDescription& d,
+                                                 bool isolated) {
   std::string error;
-  auto p = plugins::createPluginInstance(d, &error);
+  auto p = isolated ? sandbox::createSandboxedInstance(d, NAAR_PLUGHOST_EXE, &error)
+                    : plugins::createPluginInstance(d, &error);
   if (p == nullptr) {
     FAIL_CHECK(d.name << ": " << error);
   }
   return p;
 }
 
-void checkThirdParty(plugins::PluginFormat format) {
+// Leva para fora da tela as janelas visíveis dos plughosts deste processo.
+void moveIsolatedEditorsAway() {
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  std::vector<DWORD> pids;
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof(e);
+  for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+    if (e.th32ParentProcessID == GetCurrentProcessId()) {
+      pids.push_back(e.th32ProcessID);
+    }
+  }
+  CloseHandle(snap);
+  EnumWindows(
+      [](HWND w, LPARAM lp) -> BOOL {
+        const auto* list = reinterpret_cast<const std::vector<DWORD>*>(lp);  // NOLINT
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (IsWindowVisible(w) && std::find(list->begin(), list->end(), pid) != list->end()) {
+          SetWindowPos(w, nullptr, -32000, -32000, 0, 0,
+                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&pids));  // NOLINT
+}
+
+void checkThirdParty(plugins::PluginFormat format, bool isolated) {
   const bool clap = format == plugins::PluginFormat::Clap;
   const wchar_t* variable = clap ? L"NAAR_THIRD_PARTY_CLAP" : L"NAAR_THIRD_PARTY_VST3";
   const std::vector<std::wstring> bundles = bundlesFromEnvironment(variable);
@@ -149,12 +186,31 @@ void checkThirdParty(plugins::PluginFormat format) {
     REQUIRE_FALSE(list.empty());
     for (const plugins::PluginDescription& d : list) {
       CAPTURE(d.name);
-      auto p = create(d);
+      auto p = create(d, isolated);
       REQUIRE(p != nullptr);
-      REQUIRE(p->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+      // Isolado, cada bloco espera o plughost inteiro: o teste não depende de
+      // a máquina estar livre.
+      const plugins::ProcessMode mode =
+          isolated ? plugins::ProcessMode::Offline : plugins::ProcessMode::Realtime;
+      REQUIRE(p->prepare(kRate, kBlock, mode));
+
+      // Isolado: a janela é do plughost.
+      if (isolated && p->hasEditor()) {
+        for (int round = 0; round < 3; ++round) {
+          REQUIRE(p->openEditor(nullptr, 1.0f));
+          moveIsolatedEditorsAway();
+          for (int i = 0; i < 20; ++i) {
+            p->idle();
+            Sleep(10);
+          }
+          CHECK(p->editorOpen());
+          p->closeEditor();
+          CHECK_FALSE(p->editorOpen());
+        }
+      }
 
       // Editor em janela própria, fora da tela, três vezes seguidas.
-      if (p->hasEditor()) {
+      if (!isolated && p->hasEditor()) {
         for (int round = 0; round < 3; ++round) {
           ui::PluginEditorWindow window;
           REQUIRE(window.open(nullptr, p.get(), d.name + " (teste)", {}));
@@ -205,9 +261,9 @@ void checkThirdParty(plugins::PluginFormat format) {
       const std::vector<std::uint8_t> state = p->saveState();
       REQUIRE_FALSE_MESSAGE(p->crashed(), "saveState");
       REQUIRE_FALSE(state.empty());
-      auto q = create(d);
+      auto q = create(d, isolated);
       REQUIRE(q != nullptr);
-      REQUIRE(q->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+      REQUIRE(q->prepare(kRate, kBlock, mode));
       REQUIRE(q->loadState(state));
       // Parâmetros discretos que se declaram contínuos (o "Osc1 Octave" do Odin 2)
       // voltam no degrau mais próximo: o restaurado tem de estar mais perto do
@@ -228,10 +284,15 @@ void checkThirdParty(plugins::PluginFormat format) {
 
 TEST_CASE(
     "terceiros: VST3 carregam, abrem o editor, processam e levam o estado para outra instância") {
-  checkThirdParty(plugins::PluginFormat::Vst3);
+  checkThirdParty(plugins::PluginFormat::Vst3, false);
 }
 
 TEST_CASE(
     "terceiros: CLAP carregam, abrem o editor, processam e levam o estado para outra instância") {
-  checkThirdParty(plugins::PluginFormat::Clap);
+  checkThirdParty(plugins::PluginFormat::Clap, false);
+}
+
+TEST_CASE("terceiros: os mesmos VST3 e CLAP isolados em naar-plughost.exe") {
+  checkThirdParty(plugins::PluginFormat::Vst3, true);
+  checkThirdParty(plugins::PluginFormat::Clap, true);
 }

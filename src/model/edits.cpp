@@ -625,6 +625,16 @@ void setPluginBypass(Transaction& tx, Id track, Id slot, bool bypass) {
   }
 }
 
+void setPluginSandboxed(Transaction& tx, Id track, Id slot, bool sandboxed) {
+  if (Track* t = tx.track(track)) {
+    for (PluginSlot& s : t->inserts) {
+      if (s.id == slot) {
+        s.sandboxed = sandboxed;
+      }
+    }
+  }
+}
+
 void addMidiControl(Transaction& tx, Id track, Id slot, MidiControl control) {
   if (control.controller < 0 || control.controller > 127 || control.channel < -1 ||
       control.channel > 15) {

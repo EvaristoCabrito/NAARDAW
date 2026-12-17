@@ -129,6 +129,19 @@ class Session {
   void closeEditor(model::Id slot);
   bool editorOpen(model::Id slot) const;
 
+  // --- Isolamento (seção 6) -------------------------------------------------------
+  // plughost: naar-plughost.exe. forced(caminho do módulo): o módulo tem de
+  // rodar isolado (lista de bloqueio). Chamar antes de abrir um projeto.
+  void setIsolation(std::filesystem::path plughost,
+                    std::function<bool(const std::string& modulePath)> forced);
+  bool slotCrashed(model::Id slot) const;
+  bool slotSandboxed(model::Id slot) const;
+  // Liga ou desliga o isolamento do slot (desfazível) e recarrega o plugin
+  // com o estado de agora. Módulo da lista de bloqueio continua isolado.
+  void setSandboxed(model::Id track, model::Id slot, bool sandboxed);
+  // Plugin caído: abre de novo com o último estado salvo no projeto.
+  void reloadPlugin(model::Id slot);
+
   // --- Picos --------------------------------------------------------------------
   // Picos do n-ésimo fluxo de áudio da mídia; nullptr enquanto calcula.
   std::shared_ptr<const Peaks> peaks(model::Id media, int stream);
@@ -159,6 +172,9 @@ class Session {
   void resetProject(model::Project project, std::filesystem::path file);
   void syncPlugins();
   void createInstance(LiveSlot& live, const model::PluginSlot& slot);
+  std::unique_ptr<plugins::IPluginInstance> makeInstance(const plugins::PluginDescription& d,
+                                                         bool sandboxed, std::string* error);
+  bool mustIsolate(const std::string& modulePath) const;
   bool usable(const LiveSlot& live) const;
   void rebuildGraph();
   void collectGarbage();
@@ -174,6 +190,8 @@ class Session {
   std::function<void()> wake_;
   std::function<bool()> ensureAudio_;
   std::function<void()> beforePlugins_;
+  std::filesystem::path plughost_;
+  std::function<bool(const std::string&)> forcedIsolation_;
 
   model::Project project_;
   model::UndoStack undo_;
