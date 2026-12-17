@@ -171,7 +171,6 @@ class SandboxedInstance final : public plugins::IPluginInstance {
   bool late_ = false;
   std::int64_t lateSince_ = 0;
   std::int64_t hangTicks_ = 0;
-  std::uint64_t lateBlocks_ = 0;
   std::atomic<std::uint64_t> lateCount_{0};
   std::uint64_t lateLogged_ = 0;
 
