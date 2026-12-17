@@ -1,25 +1,30 @@
-﻿<#
+<#
 .SYNOPSIS
-  Instala os plugins gratuitos de terceiros da seção 15 da espec, para o
-  roteiro manual da etapa 1 (docs/ROTEIRO_MANUAL.md).
+  Instala os plugins gratuitos de terceiros da seção 15 da espec, para os
+  testes de terceiros das etapas 1 e 4 (VST3 e CLAP).
 
 .DESCRIPTION
   Sem -Install, só mostra o que faria. Com -Install:
   - Surge XT, Airwindows Consolidated: baixa o .zip oficial da última versão
-    no GitHub do projeto e extrai só os pacotes .vst3 em -Destination.
+    no GitHub do projeto e extrai os pacotes .vst3 em -Destination e os .clap
+    em -ClapDestination.
   - Odin 2: baixa o instalador oficial do GitHub e o abre.
   - Vital, TDR Nova, Valhalla Supermassive, MeldaProduction MFreeFXBundle: não
     têm link direto estável (o Vital pede conta), então o script abre a página
     oficial de cada um. Instale-os na pasta VST3 padrão.
-  -Destination é acrescentada às pastas de VST3 do NAAR (settings.json).
+  -Destination e -ClapDestination são acrescentadas às pastas do NAAR
+  (settings.json). Com -ZipsOnly, só os dois .zip (sem instalador nem páginas).
 
 .EXAMPLE
   ./tools/install_test_plugins.ps1             # lista o que seria feito
   ./tools/install_test_plugins.ps1 -Install
+  ./tools/install_test_plugins.ps1 -Install -ZipsOnly
 #>
 param(
   [switch] $Install,
+  [switch] $ZipsOnly,
   [string] $Destination = (Join-Path $env:LOCALAPPDATA "NAAR\VST3-teste"),
+  [string] $ClapDestination = (Join-Path $env:LOCALAPPDATA "NAAR\CLAP-teste"),
   [string] $Settings = (Join-Path $env:LOCALAPPDATA "NAAR\settings.json")
 )
 
@@ -52,14 +57,14 @@ function Get-ReleaseAsset($p) {
   return $asset
 }
 
-function Add-Vst3Folder([string] $folder) {
+function Add-PluginFolder([string] $key, [string] $folder) {
   $json = if (Test-Path $Settings) { Get-Content $Settings -Raw | ConvertFrom-Json }
           else { [pscustomobject]@{ format = 1 } }
   $list = @()
-  if ($json.PSObject.Properties.Name -contains "vst3Folders") { $list = @($json.vst3Folders) }
+  if ($json.PSObject.Properties.Name -contains $key) { $list = @($json.$key) }
   if ($list -contains $folder) { return }
   $list += $folder
-  $json | Add-Member -NotePropertyName vst3Folders -NotePropertyValue $list -Force
+  $json | Add-Member -NotePropertyName $key -NotePropertyValue $list -Force
   New-Item -ItemType Directory -Force (Split-Path $Settings) | Out-Null
   # UTF-8 sem BOM, como o NAAR grava.
   [IO.File]::WriteAllText($Settings, ($json | ConvertTo-Json -Depth 5),
@@ -68,7 +73,9 @@ function Add-Vst3Folder([string] $folder) {
 }
 
 Write-Host "Destino dos .vst3: $Destination"
+Write-Host "Destino dos .clap: $ClapDestination"
 foreach ($p in $github) {
+  if ($ZipsOnly -and $p.Kind -ne "zip") { continue }
   $asset = Get-ReleaseAsset $p
   $mb = [math]::Round($asset.size / 1MB, 1)
   Write-Host ("{0}: {1} ({2} MB) de https://github.com/{3}" -f $p.Name, $asset.name, $mb, $p.Repo)
@@ -90,6 +97,13 @@ foreach ($p in $github) {
       Copy-Item $item.FullName -Destination $Destination -Recurse -Force
       Write-Host "  instalado: $($item.Name)"
     }
+    New-Item -ItemType Directory -Force $ClapDestination | Out-Null
+    $claps = Get-ChildItem $unzipped -Recurse -Filter "*.clap" -File |
+      Where-Object { $_.FullName -notmatch '\.vst3\\' }
+    foreach ($item in $claps) {
+      Copy-Item $item.FullName -Destination $ClapDestination -Force
+      Write-Host "  instalado: $($item.Name)"
+    }
     Remove-Item -Recurse -Force $work
   } else {
     Write-Host "  abrindo o instalador; escolha a opção VST3"
@@ -98,10 +112,12 @@ foreach ($p in $github) {
   }
 }
 if ($Install) {
-  Add-Vst3Folder $Destination
+  Add-PluginFolder "vst3Folders" $Destination
+  Add-PluginFolder "clapFolders" $ClapDestination
 }
 
 foreach ($p in $pages) {
+  if ($ZipsOnly) { break }
   Write-Host ("{0}: página oficial {1}" -f $p.Name, $p.Url)
   if ($Install) { Start-Process $p.Url }
 }

@@ -483,3 +483,44 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
   - tenta de novo até um prazo.
 
   Enquanto mede, a saída de som fica com o NAAR.
+
+## Etapa 4
+
+| Biblioteca | Versão | Licença | Uso | Custo no `naar.exe` |
+|---|---|---|---|---|
+| CLAP (port `clap-cleveraudio` do vcpkg) | 1.2.10 | MIT | host CLAP e os plugins de teste CLAP | só cabeçalhos; o host CLAP e o lado do NAAR do isolamento somam 98 KB (ver `MEDICOES.md`) |
+
+### D-061 · Host CLAP
+- Extensões do host: log, thread-check, params (com `request_flush`), state, latency, audio-ports, note-ports, gui (win32 embutido), timer-support e tail, como pede a seção 6.
+- Threads: `process()` só na thread de áudio. `start_processing` acontece no primeiro `process()`. `stop_processing` e `reset` são da thread de áudio, mas a sessão só os chama com o plugin fora do grafo. Nesse caso o host os chama na thread da interface, marcada como thread de áudio só durante a chamada (`thread-check` responde de acordo).
+- Os parâmetros do CLAP são valores reais (mín..máx). O resto do NAAR usa 0..1, então o host converte nas duas direções. Parâmetro com degraus vira `stepCount`.
+- Todo evento de parâmetro leva o `cookie` que o plugin deu em `get_info`. O Odin 2 caía (0xC0000005) sem ele.
+- O host só chama `set_size` e `adjust_size` se `can_resize` for verdadeiro na abertura do editor. O Odin 2 encerra o processo ("Terminate handler called") se o host muda o tamanho de um editor fixo.
+- `request_resize` de qualquer thread é guardado e atendido na thread da interface, como o `resizeView` do VST3.
+- `request_restart`, `latency.changed` e `audio-ports.rescan` tiram o plugin do grafo, desativam e ativam de novo, como uma mudança de latência do VST3.
+- O estado no `.naar` leva um cabeçalho `NCLP`, versão e tamanho antes dos bytes do plugin. Assim um estado de outro formato é recusado em vez de chegar ao plugin.
+- Varredura: `%CommonProgramFiles%\CLAP`, `%LOCALAPPDATA%\Programs\Common\CLAP` e as pastas extras do `settings.json` (`clapFolders`), com subpastas. Cada `.clap` passa pelo `naar-scan.exe --clap` em processo separado, com a mesma lista de bloqueio do VST3.
+- O navegador mostra o formato ao lado do tipo, porque o mesmo plugin costuma vir em VST3 e em CLAP.
+- Problema conhecido, do plugin: o Odin 2 em VST3 e o Odin 2 em CLAP carregados no mesmo processo derrubam o processo quando ele termina (0xC000000D no `ntdll`), depois de tudo descarregado. Provavelmente são as duas cópias do JUCE que ele traz. Cada formato sozinho termina limpo. Com um dos dois isolado também, porque cada um fica num processo. Por isso o teste de terceiros, quando roda os dois formatos do Odin 2 juntos, passa em todas as verificações mas sai com esse código.
+
+### D-062 · VST2 fica de fora
+- A espec só aceita VST2 com cabeçalhos de licença compatível com a do NAAR. O SDK oficial da Steinberg não é mais distribuído e não tem licença aberta.
+- Os cabeçalhos escritos do zero que existem são GPL: VeSTige (do LMMS, GPLv2 ou posterior) e FST (GPLv3). O NAAR não é GPL (D-050 recusou o ASIO pelo mesmo motivo).
+- Sem cabeçalho limpo, o VST2 não entra. `PluginFormat::Vst2` continua no enum, sem host.
+
+### D-063 · Isolamento: um plugin por processo
+- Cada slot isolado tem o seu `naar-plughost.exe`. A espec permite "um ou mais plugins" por processo. Um por processo faz a queda derrubar só o próprio slot (critério 2). O custo é a memória de um processo por plugin isolado.
+- O processo entra num Job com `KILL_ON_JOB_CLOSE`: se o NAAR cair, os plughosts morrem junto. Sem caixas de erro do Windows (`SetErrorMode`). Exceção não tratada encerra o processo com o código da exceção, que o NAAR mostra.
+- Controle: pipe com nome, pedido e resposta com limite de tempo: 5 s nas chamadas comuns, 15 s para carregar, preparar e ler ou gravar o estado. Passou do limite, o slot é dado como travado. Enquanto espera, a thread da interface só atende mensagens enviadas por outras threads. A janela do editor do plughost tem a principal como dona, e as duas pontas não podem se travar.
+- Áudio: memória compartilhada com entrada, saída, eventos, parâmetros e transporte do bloco, mais um par de eventos do Windows ("go" e "done"). A thread de áudio do plughost roda em MMCSS "Pro Audio" com prioridade crítica.
+- Cada bloco leva um número. Uma resposta atrasada de um bloco antigo nunca é tomada pela do bloco atual.
+- Tocando, o NAAR espera "done" no máximo 2 blocos (relógio de espera de alta resolução, seção 6). Se não chegar, o slot toca silêncio naquele bloco e nos seguintes, sem esperar de novo até a resposta chegar.
+- Sem resposta por 1 s (`kHangLimit`), o slot é dado como travado (`kCrashHung`). O processo é encerrado na próxima passada da interface.
+- Exportando (`ProcessMode::Offline`), cada bloco espera até 1 s. A exportação não perde blocos de um plugin lento, e um plugin travado vira silêncio depois de 1 s.
+- Processo que fecha no meio: `kCrashProcessLost`, ou o código da exceção se for uma. O slot fica mudo e o NAAR segue.
+- O editor abre como janela própria do plughost, com a janela principal do NAAR como dona (`editorInOwnWindow()`). Fechar a janela no plughost aparece na próxima passada da interface.
+- Quem roda isolado:
+  - o slot marcado "Isolado" (botão direito no nome do insert, no Inspetor), gravado no `.naar` (`sandboxed`, que existe desde a etapa 2);
+  - todo módulo na lista de bloqueio da varredura, mesmo sem a marca.
+- Ligar ou desligar "Isolado" pode ser desfeito. O plugin abre de novo do outro jeito, com o estado de agora.
+- Queda: o slot fica mudo e mostra "plugin caiu" no Inspetor, no Mixer e no cabeçalho da trilha. "Recarregar" abre o plugin de novo (isolado, se era) com o último estado salvo no projeto.

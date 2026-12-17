@@ -112,3 +112,21 @@ Nesta etapa não há teste à mão: o que dava para automatizar virou teste ou s
 - Pedido de remoção do Windows no Kernel Streaming (D-060): mesmo motivo.
 - Teclado MIDI de verdade: notas, pitch bend, pressão, entrada que some e volta, e o aprender com um botão físico. Não há teclado ligado. O caminho do motor está nos testes; a leitura do WinMM, não.
 - Fase 7 (comparar com o ASIO na mesma interface) e fase 8 (interfaces de vários fabricantes): faltam a interface e um programa com ASIO.
+
+## Etapa 4 — CLAP, VST2 e isolamento
+
+Também sem teste à mão. Os plugins de terceiros vêm de `./tools/install_test_plugins.ps1 -Install -ZipsOnly`, que extrai os `.vst3` e os `.clap` dos zips oficiais do Surge XT e do Airwindows Consolidated. O Odin 2 já instala o `.clap` em `%CommonProgramFiles%\CLAP`.
+
+### Automatizado
+
+- Critério 1 (CLAP de terceiros): teste "terceiros: CLAP" e, com cada plugin isolado, "terceiros: os mesmos VST3 e CLAP isolados". Cada um carrega, abre o editor, processa, muda um parâmetro e leva o estado para outra instância:
+
+```powershell
+$env:NAAR_THIRD_PARTY_CLAP = "$env:LOCALAPPDATA\NAAR\CLAP-teste\Surge XT.clap;$env:LOCALAPPDATA\NAAR\CLAP-teste\Surge XT Effects.clap;$env:LOCALAPPDATA\NAAR\CLAP-teste\Airwindows Consolidated.clap;C:\Program Files\Common Files\CLAP\Odin2.clap"
+build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="terceiros*"
+```
+
+- Host CLAP com os plugins de teste do repositório: teste `plugins`, casos "CLAP:" (D-061).
+- Critério 2 (plugin travado isolado): teste `plugins`, casos "critério 2". Tocando, o bloco nunca espera mais que 2 blocos, a outra trilha não muda nenhuma amostra, e o slot cai em 1 s. Exportando, só a trilha do plugin fica muda depois de travar. Também os casos "isolado:" (queda no plughost, processo que fecha) e "sessão:" ("Isolado", "plugin caiu", Recarregar, desfazer, lista de bloqueio) (D-063).
+- Critério 3 (custo): teste `plugins`, caso "critério 3", com os blocos no ritmo do tempo real. Os números vão para `docs/MEDICOES.md`.
+- Editor isolado em janela do plughost com a janela do NAAR como dona: teste "isolado: editor em janela própria".

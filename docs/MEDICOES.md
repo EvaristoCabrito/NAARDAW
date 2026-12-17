@@ -277,3 +277,58 @@ Ver D-059. Sem ganho medido: `audio32.naar` p50 de 1,5% a 2,0% (SSE2) contra 1,5
 | total | 61,4 s |
 
 Os testes rodam também em Debug (9 de 9, 112,8 s; o `audio_ks` com 128 amostras passou de novo em Debug). O clang-tidy com avisos como erro passa limpo em todos os arquivos da etapa e no `naar-gen-media`. O clang-format também passa.
+
+## Etapa 4 — 2026-12-17
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas). Durante as medições, outros programas (não do NAAR) ocupavam de 4% a 93% do processador. A carga foi anotada onde mudou o resultado.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Os CLAP da seção 15 (Surge XT, Airwindows Consolidated, Odin 2) passam nos critérios da etapa 1 | teste "terceiros: CLAP" e "terceiros: os mesmos VST3 e CLAP isolados" (D-061): carregar, abrir o editor 3 vezes, processar 2 s, mudar um parâmetro e levar o estado para outra instância | Odin 2 CLAP: pico 0,447, 258 parâmetros, latência 0, "Osc1 Octave" 0,5 → 0,25 restaurado como 0,25 (estado de 48 678 bytes), no processo e isolado. Surge XT, Surge XT Effects, Airwindows e Odin 2 em VST3 também passam isolados | parcial: Surge XT e Airwindows em CLAP ainda não instalados nesta máquina (o script baixa dos zips oficiais) |
+| 2. O plugin de teste que trava, isolado, derruba só o próprio slot; o resto segue tocando | testes "critério 2, tocando" e "critério 2, exportando" (D-063). Tocando: blocos no ritmo do tempo real, `naar-hang` isolado e `naar-params` no processo. Exportando: render de 2 s com duas trilhas | tocando: a outra trilha sai igual amostra por amostra, nenhum bloco atrasado antes de travar, o slot cai 1,008 s depois de travar e o processo é encerrado. A maior espera num bloco foi de 5,51 a 5,61 ms para um limite de 2 blocos de 5,33 ms: o relógio de espera dispara no limite e a thread acorda até 0,3 ms depois. Exportando: as duas trilhas até o quadro 11 880 (o bloco que travou), depois só a outra, sem erro; o render leva 1,01 a 1,02 s, o limite de 1 s do bloco travado | ok |
+| 3. Isolar custa no máximo 1 bloco de latência e menos de 3% de CPU por plugin | teste "critério 3": `naar-params` no processo e isolado, 1 500 blocos de 128 a 48 kHz no ritmo do tempo real, com MMCSS. Ciclos de CPU desta thread mais os do plughost (`QueryProcessCycleTime`) | latência: 0 blocos a mais (o som isolado é idêntico ao do processo bloco a bloco, teste "tocam igual ao processo"). Custo a mais por plugin, em 5 rodadas: 0,60% a 1,56% do período em espera e 0,70% a 1,53% de CPU. Por bloco: 1,4 a 6,6 µs no processo, 17,5 a 48,3 µs isolado. As rodadas mais altas foram com a máquina a 66% a 93% | ok |
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa3.json` (bruto em `docs/medicoes/etapa4.json`, a segunda rodada).
+
+| Métrica | Etapa 3 (13/12) | Etapa 4 (17/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 46,9 ms | 38,2 ms | −18,6% | ok |
+| Primeiro quadro, mediana | 452,8 ms | 452,6 ms | 0 | ok |
+| RAM, working set | 44,6 MB | 44,9 MB | +0,7% | ok |
+| CPU parado (máquina) | 0,0000% | 0,0252% | +0,025 ponto | ok; meta 0,1% |
+| RAM privada parado | 59,5 MB | 60,0 MB | +0,8% | ok |
+| `naar.exe` | 2 017 792 bytes | 2 118 144 bytes | +5,0% | ok; meta 8 MB |
+| `naar-plughost.exe` | — | 479 232 bytes | — | novo |
+| DLLs do FFmpeg | 2 496 000 bytes | 2 496 000 bytes | 0 | ok |
+| `vazio.naar`: carga p99 | 0,5% | 0,5% | 0 | ok |
+| `audio32.naar`: carga p50 / p99 / máx. | 1,5% / 4,0% / 12,3% | 2,0% / 3,0% / 16,2% | p99 −25% | ok; meta p99 < 10% |
+| `audio32.naar`: CPU do processo | 12,2% de um núcleo | 14,3% de um núcleo | +16,4% | ver abaixo |
+| `plugins.naar`: carga p50 / p99 / máx. | 9,0% / 18,0% / 52,5% | 8,0% / 12,0% / 18,6% | p99 −33% | ok |
+| `plugins.naar`: CPU do processo | 67,9% de um núcleo | 62,0% de um núcleo | −8,7% | ok |
+| `plugins.naar`: RAM privada | 447,6 MB | 436,1 MB | −2,6% | ok |
+
+Piora acima de 10%:
+- `audio32.naar`, CPU do processo: 12,19% na primeira rodada e 14,25% na segunda, no mesmo binário. O motor e a leitura de mídia não mudaram nesta etapa e o projeto não tem plugins. A variação é da máquina entre as rodadas, e o p99 da carga melhorou.
+- Na primeira rodada, com a máquina a 66%, a janela e o primeiro quadro pioraram 136% e 61%. Na segunda, com a máquina a 16%, voltaram ao nível da etapa 3. A tabela usa a segunda.
+- CPU parado: 11 a 112 quadros desenhados em 60 s, contra 0 na etapa 3. Um registro temporário das mensagens (tirado depois) mostrou que eram `WM_MOUSEMOVE` e `WM_NCMOUSEMOVE`: o mouse de quem usava o computador passando sobre a janela da medição. Continua abaixo da meta.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit | 5,8 s |
+| integration.startup | 2,6 s |
+| integration.audio_shared | 5,3 s |
+| integration.audio_exclusive | 5,3 s |
+| integration.audio_ks | 5,3 s |
+| integration.crash_dump | 0,4 s |
+| integration.recovery | 2,8 s |
+| integration.bench_audio32 | 10,2 s |
+| plugins (inclui CLAP, isolamento e os critérios 2 e 3) | 39,7 s |
+| total | 77,3 s |
+
+Os testes rodam também em Debug (9 de 9, 89,3 s). Numa rodada com a máquina a 93%, o `bench_audio32` deu p99 de 10,5% (meta < 10%) e passou na seguinte. O clang-tidy com avisos como erro passa limpo em todos os arquivos da etapa. O clang-format também passa.
