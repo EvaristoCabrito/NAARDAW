@@ -309,6 +309,7 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
         continue;
       }
       ImGui::PushID(d.id.c_str());
+      ImGui::PushID(static_cast<int>(d.format));
       if (ImGui::Selectable(d.name.c_str())) {
         if (onInsertPlugin) {
           onInsertPlugin(d, id);
@@ -316,7 +317,8 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
         ImGui::CloseCurrentPopup();
       }
       ImGui::SameLine();
-      ImGui::TextDisabled("%s", d.vendor.c_str());
+      ImGui::TextDisabled("%s · %s", d.vendor.c_str(), plugins::formatName(d.format));
+      ImGui::PopID();
       ImGui::PopID();
     }
     ImGui::EndChild();

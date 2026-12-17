@@ -49,33 +49,10 @@ bool boolean(yyjson_val* obj, const char* key) {
   return yyjson_get_bool(yyjson_obj_get(obj, key));
 }
 
-const char* formatKey(PluginFormat f) {
-  switch (f) {
-    case PluginFormat::Vst3:
-      return "vst3";
-    case PluginFormat::Clap:
-      return "clap";
-    case PluginFormat::Vst2:
-      return "vst2";
-    case PluginFormat::Lv2:
-      return "lv2";
-  }
-  return "vst3";
-}
+using plugins::formatKey;
 
 bool parseFormat(std::string_view s, PluginFormat& out) {
-  if (s == "vst3") {
-    out = PluginFormat::Vst3;
-  } else if (s == "clap") {
-    out = PluginFormat::Clap;
-  } else if (s == "vst2") {
-    out = PluginFormat::Vst2;
-  } else if (s == "lv2") {
-    out = PluginFormat::Lv2;
-  } else {
-    return false;
-  }
-  return true;
+  return plugins::parseFormatKey(s, out);
 }
 
 yyjson_mut_val* writeDescription(yyjson_mut_doc* doc, yyjson_mut_val* arr,

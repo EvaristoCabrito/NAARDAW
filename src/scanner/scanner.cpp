@@ -23,11 +23,15 @@ constexpr DWORD kExitOk = 0;
 constexpr DWORD kExitFailed = 2;
 constexpr DWORD kExitCrashed = 3;
 
-bool hasVst3Extension(const fs::path& p) {
+bool hasExtension(const fs::path& p, const wchar_t* wanted) {
   std::wstring ext = p.extension().wstring();
   std::transform(ext.begin(), ext.end(), ext.begin(),
                  [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-  return ext == L".vst3";
+  return ext == wanted;
+}
+
+bool hasVst3Extension(const fs::path& p) {
+  return hasExtension(p, L".vst3");
 }
 
 std::wstring quote(const std::wstring& s) {
@@ -89,6 +93,41 @@ std::vector<fs::path> findVst3Modules(const std::vector<fs::path>& folders) {
   return modules;
 }
 
+std::vector<fs::path> defaultClapFolders() {
+  std::vector<fs::path> folders;
+  PWSTR known = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFilesCommon, 0, nullptr, &known))) {
+    folders.push_back(fs::path(known) / L"CLAP");
+  }
+  CoTaskMemFree(known);
+  known = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known))) {
+    folders.push_back(fs::path(known) / L"Programs" / L"Common" / L"CLAP");
+  }
+  CoTaskMemFree(known);
+  return folders;
+}
+
+std::vector<fs::path> findClapModules(const std::vector<fs::path>& folders) {
+  std::vector<fs::path> modules;
+  for (const fs::path& folder : folders) {
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) {
+      continue;
+    }
+    auto it =
+        fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      if (hasExtension(it->path(), L".clap") && it->is_regular_file(ec)) {
+        modules.push_back(it->path());
+      }
+    }
+  }
+  std::sort(modules.begin(), modules.end());
+  modules.erase(std::unique(modules.begin(), modules.end()), modules.end());
+  return modules;
+}
+
 fs::path vst3Binary(const fs::path& module) {
   std::error_code ec;
   if (fs::is_directory(module, ec)) {
@@ -98,14 +137,15 @@ fs::path vst3Binary(const fs::path& module) {
 }
 
 ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
-                            std::chrono::milliseconds timeout) {
+                            std::chrono::milliseconds timeout, plugins::PluginFormat format) {
   ScanResult result;
   static std::atomic<std::uint32_t> counter{0};
   wchar_t tempDir[MAX_PATH + 1] = {};
   GetTempPathW(MAX_PATH, tempDir);
   const fs::path outFile =
       fs::path(tempDir) / std::format(L"naar-scan-{}-{}.json", GetCurrentProcessId(), ++counter);
-  std::wstring cmd = quote(scanExe.wstring()) + L" --vst3 " + quote(module.wstring()) + L" --out " +
+  const wchar_t* flag = format == plugins::PluginFormat::Clap ? L" --clap " : L" --vst3 ";
+  std::wstring cmd = quote(scanExe.wstring()) + flag + quote(module.wstring()) + L" --out " +
                      quote(outFile.wstring());
 
   STARTUPINFOW si{};
@@ -235,11 +275,23 @@ void Scanner::scanNow(bool rescanAll) {
 
 void Scanner::run(bool rescanAll) {
   const auto t0 = std::chrono::steady_clock::now();
-  const std::vector<fs::path> modules = findVst3Modules(config_.vst3Folders);
+  // VST3 e CLAP na mesma lista; o formato vai junto de cada módulo.
+  struct Found {
+    fs::path module;
+    plugins::PluginFormat format;
+  };
+  std::vector<Found> modules;
+  for (fs::path& m : findVst3Modules(config_.vst3Folders)) {
+    modules.push_back({std::move(m), plugins::PluginFormat::Vst3});
+  }
+  for (fs::path& m : findClapModules(config_.clapFolders)) {
+    modules.push_back({std::move(m), plugins::PluginFormat::Clap});
+  }
 
   // Primeiro passo: o que mudou desde o cache.
   struct Work {
     fs::path module;
+    plugins::PluginFormat format;
     std::string path;
     platform::FileStamp stamp;
   };
@@ -247,8 +299,10 @@ void Scanner::run(bool rescanAll) {
   std::set<std::string> present;
   {
     std::lock_guard lock(mutex_);
-    for (const fs::path& m : modules) {
-      Work w{m, platform::toUtf8(m.wstring()), platform::fileStamp(vst3Binary(m))};
+    for (const Found& f : modules) {
+      const fs::path binary =
+          f.format == plugins::PluginFormat::Vst3 ? vst3Binary(f.module) : f.module;
+      Work w{f.module, f.format, platform::toUtf8(f.module.wstring()), platform::fileStamp(binary)};
       present.insert(w.path);
       const ModuleEntry* cached = cache_.find(w.path);
       if (!rescanAll && cached != nullptr && cached->size == w.stamp.size &&
@@ -260,7 +314,8 @@ void Scanner::run(bool rescanAll) {
     // Módulos que sumiram do disco saem do cache.
     const std::size_t before = cache_.modules.size();
     std::erase_if(cache_.modules, [&](const ModuleEntry& e) {
-      return e.format == plugins::PluginFormat::Vst3 && present.count(e.path) == 0;
+      return (e.format == plugins::PluginFormat::Vst3 || e.format == plugins::PluginFormat::Clap) &&
+             present.count(e.path) == 0;
     });
     if (cache_.modules.size() != before) {
       ++version_;
@@ -269,7 +324,8 @@ void Scanner::run(bool rescanAll) {
   total_ = static_cast<std::uint32_t>(work.size());
   done_ = 0;
   if (!work.empty()) {
-    log::info("Varredura: {} de {} módulos VST3 novos ou alterados", work.size(), modules.size());
+    log::info("Varredura: {} de {} módulos VST3 e CLAP novos ou alterados", work.size(),
+              modules.size());
   }
 
   std::uint32_t sinceSave = 0;
@@ -283,16 +339,16 @@ void Scanner::run(bool rescanAll) {
     }
     notify();
     ModuleEntry entry;
-    entry.format = plugins::PluginFormat::Vst3;
+    entry.format = w.format;
     entry.path = w.path;
     entry.size = w.stamp.size;
     entry.writeTime = w.stamp.writeTime;
-    if (readModuleInfo(w.module, entry.plugins)) {
+    if (w.format == plugins::PluginFormat::Vst3 && readModuleInfo(w.module, entry.plugins)) {
       entry.source = "moduleinfo";
     } else {
       entry.plugins.clear();
       ++spawned_;
-      ScanResult r = scanOutOfProcess(config_.scanExe, w.module, config_.timeout);
+      ScanResult r = scanOutOfProcess(config_.scanExe, w.module, config_.timeout, w.format);
       entry.status = r.status;
       entry.reason = std::move(r.reason);
       entry.plugins = std::move(r.plugins);

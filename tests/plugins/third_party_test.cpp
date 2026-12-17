@@ -1,7 +1,8 @@
-// Plugins de terceiros da seção 15 (critério 1 da etapa 1), sem ninguém na
-// frente da tela. Só roda com a lista de pacotes na variável de ambiente:
+// Plugins de terceiros da seção 15 (critério 1 das etapas 1 e 4), sem ninguém
+// na frente da tela. Só roda com a lista de módulos na variável de ambiente:
 //
 //   $env:NAAR_THIRD_PARTY_VST3 = "C:\...\Surge XT.vst3;C:\...\Odin2.vst3"
+//   $env:NAAR_THIRD_PARTY_CLAP = "C:\...\Surge XT.clap;C:\...\Odin2.clap"
 //   naar_plugin_tests.exe -tc="terceiros*"
 //
 // Para cada classe de áudio de cada pacote: carrega, abre e fecha o editor em
@@ -22,6 +23,7 @@
 
 #include "platform/win/paths.h"
 #include "plugins/plugin_instance.h"
+#include "plugins/clap/clap_instance.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "test_support.h"
 #include "ui/plugin_editor_window.h"
@@ -35,11 +37,11 @@ namespace {
 constexpr double kRate = 48000.0;
 constexpr int kBlock = 256;
 
-std::vector<std::wstring> bundlesFromEnvironment() {
+std::vector<std::wstring> bundlesFromEnvironment(const wchar_t* variable) {
   std::vector<std::wstring> out;
   wchar_t* value = nullptr;
   std::size_t len = 0;
-  if (_wdupenv_s(&value, &len, L"NAAR_THIRD_PARTY_VST3") != 0 || value == nullptr) {
+  if (_wdupenv_s(&value, &len, variable) != 0 || value == nullptr) {
     return out;
   }
   std::wstring list(value);
@@ -128,12 +130,12 @@ std::unique_ptr<plugins::IPluginInstance> create(const plugins::PluginDescriptio
   return p;
 }
 
-}  // namespace
-
-TEST_CASE("terceiros: carregam, abrem o editor, processam e levam o estado para outra instância") {
-  const std::vector<std::wstring> bundles = bundlesFromEnvironment();
+void checkThirdParty(plugins::PluginFormat format) {
+  const bool clap = format == plugins::PluginFormat::Clap;
+  const wchar_t* variable = clap ? L"NAAR_THIRD_PARTY_CLAP" : L"NAAR_THIRD_PARTY_VST3";
+  const std::vector<std::wstring> bundles = bundlesFromEnvironment(variable);
   if (bundles.empty()) {
-    MESSAGE("NAAR_THIRD_PARTY_VST3 não definida; plugins de terceiros não testados");
+    MESSAGE(platform::toUtf8(variable) << " não definida; plugins de terceiros não testados");
     return;
   }
   for (const std::wstring& bundle : bundles) {
@@ -141,7 +143,9 @@ TEST_CASE("terceiros: carregam, abrem o editor, processam e levam o estado para 
     std::vector<plugins::PluginDescription> list;
     std::string error;
     CAPTURE(path);
-    REQUIRE_MESSAGE(plugins::vst3::describeModule(path, true, list, &error), error);
+    const bool described = clap ? plugins::clap::describeModule(path, true, list, &error)
+                                : plugins::vst3::describeModule(path, true, list, &error);
+    REQUIRE_MESSAGE(described, error);
     REQUIRE_FALSE(list.empty());
     for (const plugins::PluginDescription& d : list) {
       CAPTURE(d.name);
@@ -192,10 +196,14 @@ TEST_CASE("terceiros: carregam, abrem o editor, processam e levam o estado para 
       const double original = p->paramValue(param.id);
       const double target = original < 0.5 ? 0.8 : 0.2;
       p->setParam(param.id, target);
+      REQUIRE_FALSE_MESSAGE(p->crashed(), "setParam");
       play(*p, d.isInstrument);
+      REQUIRE_FALSE_MESSAGE(p->crashed(), "processar com o parâmetro novo");
       p->idle();
+      REQUIRE_FALSE_MESSAGE(p->crashed(), "idle");
       const double set = p->paramValue(param.id);
       const std::vector<std::uint8_t> state = p->saveState();
+      REQUIRE_FALSE_MESSAGE(p->crashed(), "saveState");
       REQUIRE_FALSE(state.empty());
       auto q = create(d);
       REQUIRE(q != nullptr);
@@ -214,4 +222,16 @@ TEST_CASE("terceiros: carregam, abrem o editor, processam e levam o estado para 
                      << " bytes)");
     }
   }
+}
+
+}  // namespace
+
+TEST_CASE(
+    "terceiros: VST3 carregam, abrem o editor, processam e levam o estado para outra instância") {
+  checkThirdParty(plugins::PluginFormat::Vst3);
+}
+
+TEST_CASE(
+    "terceiros: CLAP carregam, abrem o editor, processam e levam o estado para outra instância") {
+  checkThirdParty(plugins::PluginFormat::Clap);
 }

@@ -4,8 +4,8 @@
 // - Abertura: lê o cache e NÃO varre. A conferência de arquivos novos roda numa
 //   thread de fundo e só abre processos para módulos novos ou alterados.
 // - VST3 com Contents/Resources/moduleinfo.json: lido sem carregar a DLL.
-// - Sem moduleinfo.json: um processo naar-scan.exe por módulo, um de cada vez,
-//   com limite de tempo. Travou ou caiu: lista de bloqueio.
+// - Sem moduleinfo.json, e todo CLAP: um processo naar-scan.exe por módulo, um
+//   de cada vez, com limite de tempo. Travou ou caiu: lista de bloqueio.
 
 #include <atomic>
 #include <chrono>
@@ -25,6 +25,7 @@ struct ScanConfig {
   std::filesystem::path cacheFile;  // plugins.json
   std::filesystem::path scanExe;    // naar-scan.exe
   std::vector<std::filesystem::path> vst3Folders;
+  std::vector<std::filesystem::path> clapFolders;
   std::chrono::milliseconds timeout{15000};
 };
 
@@ -38,6 +39,13 @@ std::vector<std::filesystem::path> findVst3Modules(
 // O binário que identifica o módulo na chave do cache.
 std::filesystem::path vst3Binary(const std::filesystem::path& module);
 
+// %CommonProgramFiles%\CLAP e %LOCALAPPDATA%\Programs\Common\CLAP.
+std::vector<std::filesystem::path> defaultClapFolders();
+
+// Arquivos .clap (no Windows, a própria DLL).
+std::vector<std::filesystem::path> findClapModules(
+    const std::vector<std::filesystem::path>& folders);
+
 struct ScanResult {
   ModuleStatus status = ModuleStatus::Ok;
   std::string reason;
@@ -46,7 +54,8 @@ struct ScanResult {
 
 // Roda naar-scan.exe para um módulo e espera até timeout.
 ScanResult scanOutOfProcess(const std::filesystem::path& scanExe,
-                            const std::filesystem::path& module, std::chrono::milliseconds timeout);
+                            const std::filesystem::path& module, std::chrono::milliseconds timeout,
+                            plugins::PluginFormat format = plugins::PluginFormat::Vst3);
 
 class Scanner {
  public:

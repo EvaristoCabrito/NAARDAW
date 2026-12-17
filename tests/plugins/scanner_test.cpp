@@ -180,3 +180,55 @@ TEST_CASE("varredura: 200 plugins terminam e a segunda abertura não varre") {
   MESSAGE(std::format("200 plugins: primeira varredura {:.0f} ms, segunda abertura {:.1f} ms",
                       ms(t1 - t0).count(), ms(t2 - t1).count()));
 }
+
+TEST_CASE("varredura: CLAP sempre em processo separado, com bloqueio do que cai e do que trava") {
+  TempDir work("varredura-clap");
+  const fs::path clap = work.path() / L"CLAP";
+  fs::create_directories(clap / L"sub");
+  fs::copy_file(clapPluginFile("naar-params"), clap / L"naar-params.clap");
+  fs::copy_file(clapPluginFile("naar-latency"), clap / L"sub" / L"naar-latency.clap");
+  fs::copy_file(clapPluginFile("naar-crash-scan"), clap / L"naar-crash-scan.clap");
+  fs::copy_file(clapPluginFile("naar-hang-scan"), clap / L"naar-hang-scan.clap");
+
+  scanner::ScanConfig config = configFor(work.path(), std::chrono::milliseconds(3000));
+  config.clapFolders = {clap};
+  {
+    scanner::Scanner s(config);
+    s.scanNow(false);
+    CHECK(s.processesSpawned() == 4);  // CLAP não tem moduleinfo: todos abrem processo
+    const scanner::PluginCache cache = s.snapshot();
+    REQUIRE(cache.modules.size() == 4);
+
+    const auto* params = findByName(cache, "naar-params.clap");
+    REQUIRE(params != nullptr);
+    CHECK(params->format == plugins::PluginFormat::Clap);
+    CHECK(params->status == scanner::ModuleStatus::Ok);
+    REQUIRE(params->plugins.size() == 1);
+    CHECK(params->plugins[0].format == plugins::PluginFormat::Clap);
+    CHECK(params->plugins[0].id == "org.naar.test.naar-params");
+    CHECK(params->plugins[0].isInstrument);
+    CHECK(params->plugins[0].hasEditor == 1);
+
+    const auto* latency = findByName(cache, "naar-latency.clap");
+    REQUIRE(latency != nullptr);  // achado na subpasta
+    CHECK(latency->status == scanner::ModuleStatus::Ok);
+    REQUIRE(latency->plugins.size() == 1);
+    CHECK(latency->plugins[0].mainInputChannels == 2);
+
+    const auto* crash = findByName(cache, "naar-crash-scan.clap");
+    REQUIRE(crash != nullptr);
+    CHECK(crash->status == scanner::ModuleStatus::Blocked);
+    CHECK(crash->reason.find("caiu") != std::string::npos);
+
+    const auto* hang = findByName(cache, "naar-hang-scan.clap");
+    REQUIRE(hang != nullptr);
+    CHECK(hang->status == scanner::ModuleStatus::Blocked);
+    CHECK(hang->reason.find("travou") != std::string::npos);
+  }
+  // Segunda abertura: lê o cache e não abre nenhum processo.
+  scanner::Scanner again(config);
+  REQUIRE(again.loadCache());
+  again.scanNow(false);
+  CHECK(again.processesSpawned() == 0);
+  CHECK(again.snapshot().modules.size() == 4);
+}

@@ -346,7 +346,8 @@ void BrowserView::pluginsTab(scanner::Scanner* scanner) {
         ImGui::TableSetColumnIndex(1);
         ImGui::TextUnformatted(d.vendor.c_str());
         ImGui::TableSetColumnIndex(2);
-        ImGui::TextUnformatted(d.isInstrument ? "instr." : "efeito");
+        // O mesmo plugin pode estar em VST3 e em CLAP.
+        ImGui::Text("%s · %s", d.isInstrument ? "instr." : "efeito", plugins::formatName(d.format));
       }
     }
     ImGui::EndTable();

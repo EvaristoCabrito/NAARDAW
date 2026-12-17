@@ -1,4 +1,4 @@
-// Testes com os plugins VST3 de teste: host, editor, trilha de teste e varredura.
+// Testes com os plugins de teste (VST3 e CLAP): host, editor, trilha de teste e varredura.
 
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest/doctest.h>
@@ -16,6 +16,7 @@
 #include "core/rt_check.h"
 #include "platform/win/paths.h"
 #include "platform/win/rt_check_win.h"
+#include "plugins/clap/clap_instance.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "test_support.h"
 
@@ -54,6 +55,33 @@ std::unique_ptr<naar::plugins::IPluginInstance> loadTestPlugin(const char* name)
   auto instance = naar::plugins::createPluginInstance(list.front(), &error);
   if (instance == nullptr) {
     FAIL("createPluginInstance(" << name << "): " << error);
+  }
+  return instance;
+}
+
+std::filesystem::path clapPluginDir() {
+  return std::filesystem::path(NAAR_TEST_CLAP_DIR);
+}
+
+std::filesystem::path clapPluginFile(const char* name) {
+  return clapPluginDir() / (std::string(name) + ".clap");
+}
+
+naar::plugins::PluginDescription testClapDescription(const char* name) {
+  std::vector<naar::plugins::PluginDescription> list;
+  std::string error;
+  const std::string path = naar::platform::toUtf8(clapPluginFile(name).wstring());
+  if (!naar::plugins::clap::describeModule(path, true, list, &error) || list.empty()) {
+    FAIL("describeModule(" << name << ".clap): " << error);
+  }
+  return list.front();
+}
+
+std::unique_ptr<naar::plugins::IPluginInstance> loadTestClap(const char* name) {
+  std::string error;
+  auto instance = naar::plugins::createPluginInstance(testClapDescription(name), &error);
+  if (instance == nullptr) {
+    FAIL("createPluginInstance(" << name << ".clap): " << error);
   }
   return instance;
 }

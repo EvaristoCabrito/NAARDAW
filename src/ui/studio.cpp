@@ -124,6 +124,10 @@ void Studio::start(const StudioOptions& options) {
   for (const std::string& extra : settings_.extraVst3Folders) {
     config.vst3Folders.emplace_back(platform::fromUtf8Path(extra));
   }
+  config.clapFolders = scanner::defaultClapFolders();
+  for (const std::string& extra : settings_.extraClapFolders) {
+    config.clapFolders.emplace_back(platform::fromUtf8Path(extra));
+  }
   scanner_ = std::make_unique<scanner::Scanner>(std::move(config));
   const bool cached = scanner_->loadCache();
   log::info("Cache de plugins: {}", cached ? "lido" : "ausente (primeira varredura)");

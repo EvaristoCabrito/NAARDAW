@@ -44,6 +44,10 @@ std::string serializeSettings(const Settings& s) {
   for (const std::string& f : s.extraVst3Folders) {
     yyjson_mut_arr_add_strcpy(doc, folders, f.c_str());
   }
+  yyjson_mut_val* clapFolders = yyjson_mut_obj_add_arr(doc, root, "clapFolders");
+  for (const std::string& f : s.extraClapFolders) {
+    yyjson_mut_arr_add_strcpy(doc, clapFolders, f.c_str());
+  }
   yyjson_mut_val* midi = yyjson_mut_obj_add_obj(doc, root, "midi");
   yyjson_mut_val* disabled = yyjson_mut_obj_add_arr(doc, midi, "disabledInputs");
   for (const std::string& id : s.disabledMidiInputs) {
@@ -100,6 +104,12 @@ bool parseSettings(std::string_view json, Settings& out) {
   yyjson_arr_foreach(yyjson_obj_get(root, "vst3Folders"), i, n, f) {
     if (const char* s = yyjson_get_str(f)) {
       out.extraVst3Folders.emplace_back(s);
+    }
+  }
+  out.extraClapFolders.clear();
+  yyjson_arr_foreach(yyjson_obj_get(root, "clapFolders"), i, n, f) {
+    if (const char* s = yyjson_get_str(f)) {
+      out.extraClapFolders.emplace_back(s);
     }
   }
   out.disabledMidiInputs.clear();

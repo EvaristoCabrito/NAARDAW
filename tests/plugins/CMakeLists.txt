@@ -37,17 +37,49 @@ naar_test_plugin(naar-nan        5 "Fx"               OFF)
 naar_test_plugin(naar-crash-scan 6 "Fx"               OFF)
 naar_test_plugin(naar-hang-scan  7 "Fx"               OFF)
 
+# Os mesmos plugins em CLAP: ${NAAR_TEST_CLAP_DIR}/<config>/<nome>.clap.
+set(NAAR_TEST_CLAP_DIR "${CMAKE_CURRENT_BINARY_DIR}/clap" CACHE INTERNAL "")
+
+function(naar_test_plugin_clap name kind)
+  set(target ${name}-clap)
+  add_library(${target} MODULE naar_test_plugin_clap.cpp)
+  target_compile_definitions(${target} PRIVATE
+    NAAR_TP_KIND=${kind}
+    NAAR_TP_NAME="${name}"
+    UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(${target} PRIVATE /W3 /utf-8 /permissive-)
+  target_link_libraries(${target} PRIVATE clap user32 gdi32)
+  set_target_properties(${target} PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME ${name}
+    SUFFIX ".clap"
+    LIBRARY_OUTPUT_DIRECTORY "${NAAR_TEST_CLAP_DIR}/$<CONFIG>"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/clap-lib/$<CONFIG>"
+    FOLDER "tests/plugins")
+endfunction()
+
+naar_test_plugin_clap(naar-params     1)
+naar_test_plugin_clap(naar-crash      2)
+naar_test_plugin_clap(naar-hang       3)
+naar_test_plugin_clap(naar-latency    4)
+naar_test_plugin_clap(naar-nan        5)
+naar_test_plugin_clap(naar-crash-scan 6)
+naar_test_plugin_clap(naar-hang-scan  7)
+
 add_custom_target(naar_test_plugins DEPENDS
-  naar-params naar-crash naar-hang naar-latency naar-nan naar-crash-scan naar-hang-scan)
+  naar-params naar-crash naar-hang naar-latency naar-nan naar-crash-scan naar-hang-scan
+  naar-params-clap naar-crash-clap naar-hang-clap naar-latency-clap naar-nan-clap
+  naar-crash-scan-clap naar-hang-scan-clap)
 
 # --- Testes com os plugins: host, editor, motor, varredura e terceiros -------
-add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp scanner_test.cpp
+add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp clap_test.cpp scanner_test.cpp
   engine_test.cpp third_party_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
   naar_test_support doctest::doctest)
 target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_TEST_VST3_DIR="${NAAR_TEST_VST3_DIR}/$<CONFIG>"
+  NAAR_TEST_CLAP_DIR="${NAAR_TEST_CLAP_DIR}/$<CONFIG>"
   NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>")
 naar_target_defaults(naar_plugin_tests)
 add_dependencies(naar_plugin_tests naar_test_plugins naar-scan)

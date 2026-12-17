@@ -100,7 +100,7 @@ struct MidiControl {
 struct PluginSlot {
   Id id = kNoId;
   std::string format = "vst3";
-  std::string pluginId;  // VST3: class ID em hexadecimal
+  std::string pluginId;  // VST3: class ID em hexadecimal; CLAP: id do plugin
   std::string name;
   std::string vendor;
   std::string path;  // módulo (UTF-8), para carregar sem varrer de novo

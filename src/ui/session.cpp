@@ -480,7 +480,11 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
     beforePlugins_();
   }
   plugins::PluginDescription d;
-  d.format = plugins::PluginFormat::Vst3;
+  if (!plugins::parseFormatKey(slot.format, d.format)) {
+    live.error = "formato desconhecido: " + slot.format;
+    log::error("Plugin \"{}\" não carregou: {}", slot.name, live.error);
+    return;
+  }
   d.id = slot.pluginId;
   d.name = slot.name;
   d.vendor = slot.vendor;
@@ -574,6 +578,7 @@ Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescr
     return model::kNoId;
   }
   model::PluginSlot slot;
+  slot.format = plugins::formatKey(d.format);
   slot.pluginId = d.id;
   slot.name = d.name;
   slot.vendor = d.vendor;

@@ -1,6 +1,6 @@
 #pragma once
 
-// Apoio aos testes com os plugins VST3 do repositório.
+// Apoio aos testes com os plugins de teste do repositório (VST3 e CLAP).
 
 #include <atomic>
 #include <filesystem>
@@ -19,6 +19,12 @@ std::filesystem::path scanExe();
 
 // Lê a fábrica e cria a primeira classe de áudio do pacote.
 std::unique_ptr<naar::plugins::IPluginInstance> loadTestPlugin(const char* name);
+
+// Os mesmos plugins em CLAP.
+std::filesystem::path clapPluginDir();
+std::filesystem::path clapPluginFile(const char* name);
+naar::plugins::PluginDescription testClapDescription(const char* name);
+std::unique_ptr<naar::plugins::IPluginInstance> loadTestClap(const char* name);
 
 // Violações do verificador da thread de áudio desde o início dos testes.
 std::uint64_t realtimeViolations();

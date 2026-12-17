@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace naar::plugins {
@@ -12,6 +13,9 @@ namespace naar::plugins {
 enum class PluginFormat : std::uint8_t { Vst3, Clap, Vst2, Lv2 };
 
 const char* formatName(PluginFormat format) noexcept;
+// Chave do formato nos arquivos (.naar, plugins.json): "vst3", "clap", "vst2", "lv2".
+const char* formatKey(PluginFormat format) noexcept;
+bool parseFormatKey(std::string_view key, PluginFormat& out) noexcept;
 
 enum class ProcessMode : std::uint8_t {
   Realtime,  // reprodução normal
@@ -21,12 +25,12 @@ enum class ProcessMode : std::uint8_t {
 // Uma entrada do cache de plugins (seção 6, "Varredura").
 struct PluginDescription {
   PluginFormat format = PluginFormat::Vst3;
-  std::string id;  // VST3: class ID em hexadecimal (32 dígitos)
+  std::string id;  // VST3: class ID em hexadecimal (32 dígitos); CLAP: id do plugin
   std::string name;
   std::string vendor;
   std::string version;
-  std::string category;  // VST3: subcategorias, ex. "Instrument|Synth"
-  std::string path;      // módulo (pacote .vst3), UTF-8
+  std::string category;  // VST3: subcategorias, ex. "Instrument|Synth"; CLAP: features
+  std::string path;      // módulo (pacote .vst3 ou arquivo .clap), UTF-8
   bool isInstrument = false;
   // -1 = ainda não conhecido (o moduleinfo.json não traz barramentos nem
   // editor; o valor é preenchido quando o plugin é carregado pela primeira vez).

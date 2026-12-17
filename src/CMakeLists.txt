@@ -57,9 +57,10 @@ add_library(naar_plugins STATIC
   plugins/plugin_instance.h
   plugins/guarded_call.h plugins/guarded_call.cpp
   plugins/vst3/vst3_param_changes.h plugins/vst3/vst3_param_changes.cpp
-  plugins/vst3/vst3_instance.h plugins/vst3/vst3_instance.cpp)
+  plugins/vst3/vst3_instance.h plugins/vst3/vst3_instance.cpp
+  plugins/clap/clap_instance.h plugins/clap/clap_instance.cpp)
 target_include_directories(naar_plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(naar_plugins PUBLIC naar_core PRIVATE naar_vst3_hosting)
+target_link_libraries(naar_plugins PUBLIC naar_core PRIVATE naar_vst3_hosting clap)
 naar_target_defaults(naar_plugins)
 
 # Fontes do VST3 SDK que o SDK manda o host compilar (Module no Windows,

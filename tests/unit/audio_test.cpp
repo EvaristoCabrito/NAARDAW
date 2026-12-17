@@ -107,6 +107,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   s.audio.sampleRate = 96000;
   s.audio.blockSize = 128;
   s.extraVst3Folders = {"D:\\VST3 ç", "E:\\Plugins"};
+  s.extraClapFolders = {"D:\\CLAP ã"};
   s.audio.api = platform::AudioApi::KernelStreaming;
   s.disabledMidiInputs = {"Teclado ç", "Teclado ç (2)"};
   const std::string json = ui::serializeSettings(s);
@@ -118,6 +119,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   CHECK(back.audio.sampleRate == 96000);
   CHECK(back.audio.blockSize == 128);
   CHECK(back.extraVst3Folders == s.extraVst3Folders);
+  CHECK(back.extraClapFolders == s.extraClapFolders);
   CHECK(back.audio.api == platform::AudioApi::KernelStreaming);
   CHECK(back.disabledMidiInputs == s.disabledMidiInputs);
 

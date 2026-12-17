@@ -25,6 +25,7 @@ include(NaarTargets)
 
 find_package(imgui CONFIG REQUIRED)
 find_package(yyjson CONFIG REQUIRED)
+find_package(clap CONFIG REQUIRED)
 # FFmpeg (LGPL, DLLs; D-032): FindFFMPEG do wrapper do vcpkg.
 find_package(FFMPEG REQUIRED)
 include(Vst3Sdk)
