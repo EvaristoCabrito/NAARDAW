@@ -1,6 +1,7 @@
 #include "model/edits.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <utility>
@@ -68,6 +69,66 @@ void shiftFrom(Track& t, Flicks from, Flicks delta, Id except) {
       c.start = std::max<Flicks>(0, c.start + delta);
     }
   }
+}
+
+bool contains(std::span<const Id> ids, Id id) {
+  return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+// O clip MIDI para editar (a trilha entra na transação), ou nullptr.
+Clip* midiClip(Transaction& tx, Id clip) {
+  Id track = kNoId;
+  std::size_t index = 0;
+  if (!tx.project().findClip(clip, &track, &index)) {
+    return nullptr;
+  }
+  Clip* c = &tx.track(track)->clips[index];
+  return c->kind == ClipKind::Midi ? c : nullptr;
+}
+
+void clampNote(MidiNote& n) {
+  n.start = std::max<Flicks>(0, n.start);
+  n.length = std::max(n.length, kMinNoteLength);
+  n.key = std::clamp(n.key, 0, 127);
+  n.velocity = std::clamp(n.velocity, 1, 127);
+  n.channel = std::clamp(n.channel, 0, 15);
+}
+
+// Um clip MIDI na mesma posição musical depois de o mapa mudar.
+void remapMidiClip(Clip& c, const TempoMap& from, const TempoMap& to) {
+  const Flicks origin = c.origin();
+  const Flicks newOrigin = remapTime(from, to, origin);
+  const Flicks start = remapTime(from, to, c.start);
+  const Flicks end = remapTime(from, to, c.end());
+  c.start = start;
+  c.sourceOffset = start - newOrigin;
+  c.length = std::max(end - start, kMinClipLength);
+  for (MidiNote& n : c.notes) {
+    const Flicks a = remapTime(from, to, origin + n.start);
+    const Flicks b = remapTime(from, to, origin + n.end());
+    n.start = a - newOrigin;
+    n.length = std::max<Flicks>(b - a, 1);
+  }
+  sortNotes(c);
+}
+
+// Mapa com os pontos nas semínimas `quarters`: o tempo de cada ponto sai do
+// anterior e do andamento dele.
+void placeByQuarters(TempoMap& map, const std::vector<double>& quarters, std::size_t from) {
+  for (std::size_t i = std::max<std::size_t>(from, 1); i < map.points.size(); ++i) {
+    const TempoPoint& prev = map.points[i - 1];
+    const double seconds = (quarters[i] - quarters[i - 1]) * 60.0 / prev.bpm;
+    map.points[i].time = prev.time + std::llround(seconds * static_cast<double>(kFlicksPerSecond));
+  }
+}
+
+std::vector<double> pointQuarters(const TempoMap& map) {
+  std::vector<double> q;
+  q.reserve(map.points.size());
+  for (const TempoPoint& p : map.points) {
+    q.push_back(map.quartersAt(p.time));
+  }
+  return q;
 }
 
 }  // namespace
@@ -220,6 +281,16 @@ Id addClip(Transaction& tx, Id track, Clip clip) {
   clip.id = tx.newId();
   clip.start = std::max<Flicks>(0, clip.start);
   clampFades(clip);
+  if (clip.kind == ClipKind::Midi) {
+    clip.media = kNoId;
+    for (MidiNote& n : clip.notes) {
+      n.id = tx.newId();
+      clampNote(n);
+    }
+    sortNotes(clip);
+  } else {
+    clip.notes.clear();
+  }
   t->clips.push_back(clip);
   sortClips(*t);
   return clip.id;
@@ -318,6 +389,13 @@ std::vector<Id> splitClips(Transaction& tx, std::span<const Id> selection, Flick
     right.fadeIn = Fade{};
     left->length = at - left->start;
     left->fadeOut = Fade{};
+    if (left->kind == ClipKind::Midi) {
+      // As notas que começam na metade da direita vão para ela (a origem é
+      // a mesma nas duas metades).
+      const Flicks split = at - left->origin();
+      std::erase_if(right.notes, [&](const MidiNote& n) { return n.start < split; });
+      std::erase_if(left->notes, [&](const MidiNote& n) { return n.start >= split; });
+    }
     clampFades(*left);
     clampFades(right);
     if (left->linkGroup != kNoId) {
@@ -717,6 +795,274 @@ void setLaneMode(Transaction& tx, Id track, Id lane, AutomationMode mode) {
 void removeLane(Transaction& tx, Id track, Id lane) {
   if (Track* t = tx.track(track)) {
     std::erase_if(t->automation, [&](const AutomationLane& l) { return l.id == lane; });
+  }
+}
+
+void recordAutomation(Transaction& tx, Id track, const AutomationTarget& target, Flicks from,
+                      Flicks to, std::span<const AutomationPoint> recorded, Flicks glide) {
+  const Id lane = ensureLane(tx, track, target);
+  Track* t = tx.track(track);
+  if (t == nullptr) {
+    return;
+  }
+  for (AutomationLane& l : t->automation) {
+    if (l.id == lane) {
+      l.points = overwriteAutomation(l.points, from, to, recorded, glide);
+    }
+  }
+}
+
+// --- MIDI ---------------------------------------------------------------------
+
+void sortNotes(Clip& clip) {
+  std::stable_sort(clip.notes.begin(), clip.notes.end(), [](const MidiNote& a, const MidiNote& b) {
+    if (a.start != b.start) {
+      return a.start < b.start;
+    }
+    return a.key != b.key ? a.key < b.key : a.id < b.id;
+  });
+}
+
+Id addMidiClip(Transaction& tx, Id track, Flicks start, Flicks length) {
+  const Track* t = tx.project().findTrack(track);
+  if (t == nullptr || t->kind != TrackKind::Audio) {
+    return kNoId;
+  }
+  Clip c;
+  c.kind = ClipKind::Midi;
+  c.start = start;
+  c.length = std::max(length, kMinClipLength);
+  return addClip(tx, track, c);
+}
+
+Id addNote(Transaction& tx, Id clip, MidiNote note) {
+  Clip* c = midiClip(tx, clip);
+  if (c == nullptr) {
+    return kNoId;
+  }
+  note.id = tx.newId();
+  clampNote(note);
+  c->notes.push_back(note);
+  sortNotes(*c);
+  return note.id;
+}
+
+void moveNotes(Transaction& tx, Id clip, std::span<const Id> notes, Flicks delta, int keyDelta) {
+  Clip* c = midiClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  for (const MidiNote& n : c->notes) {
+    if (contains(notes, n.id)) {
+      delta = std::max(delta, -n.start);
+      keyDelta = std::clamp(keyDelta, -n.key, 127 - n.key);
+    }
+  }
+  for (MidiNote& n : c->notes) {
+    if (contains(notes, n.id)) {
+      n.start += delta;
+      n.key += keyDelta;
+    }
+  }
+  sortNotes(*c);
+}
+
+void resizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, Flicks delta) {
+  Clip* c = midiClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  for (MidiNote& n : c->notes) {
+    if (contains(notes, n.id)) {
+      n.length = std::max(n.length + delta, kMinNoteLength);
+    }
+  }
+}
+
+void deleteNotes(Transaction& tx, Id clip, std::span<const Id> notes) {
+  if (Clip* c = midiClip(tx, clip)) {
+    std::erase_if(c->notes, [&](const MidiNote& n) { return contains(notes, n.id); });
+  }
+}
+
+void setNoteVelocity(Transaction& tx, Id clip, std::span<const Id> notes, int velocity) {
+  if (Clip* c = midiClip(tx, clip)) {
+    for (MidiNote& n : c->notes) {
+      if (contains(notes, n.id)) {
+        n.velocity = std::clamp(velocity, 1, 127);
+      }
+    }
+  }
+}
+
+void changeNoteVelocity(Transaction& tx, Id clip, std::span<const Id> notes, int delta) {
+  if (Clip* c = midiClip(tx, clip)) {
+    for (MidiNote& n : c->notes) {
+      if (contains(notes, n.id)) {
+        n.velocity = std::clamp(n.velocity + delta, 1, 127);
+      }
+    }
+  }
+}
+
+void quantizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, double gridQuarters) {
+  if (!(gridQuarters > 0.0)) {
+    return;
+  }
+  Clip* c = midiClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  const TempoMap& tempo = tx.project().settings.tempo;
+  const Flicks origin = c->origin();
+  for (MidiNote& n : c->notes) {
+    if (!notes.empty() && !contains(notes, n.id)) {
+      continue;
+    }
+    const double q = tempo.quartersAt(origin + n.start);
+    const double snapped = std::round(q / gridQuarters) * gridQuarters;
+    n.start = std::max<Flicks>(0, tempo.timeAtQuarters(snapped) - origin);
+  }
+  sortNotes(*c);
+}
+
+void setNotes(Transaction& tx, Id clip, std::vector<MidiNote> notes) {
+  Clip* c = midiClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  for (MidiNote& n : notes) {
+    if (n.id == kNoId) {
+      n.id = tx.newId();
+    }
+    clampNote(n);
+  }
+  c->notes = std::move(notes);
+  sortNotes(*c);
+}
+
+// --- Andamento ------------------------------------------------------------------
+
+bool validDenominator(int denominator) noexcept {
+  return denominator > 0 && denominator <= 64 && (denominator & (denominator - 1)) == 0;
+}
+
+void setTempoMap(Transaction& tx, TempoMap map) {
+  std::stable_sort(map.points.begin(), map.points.end(),
+                   [](const TempoPoint& a, const TempoPoint& b) { return a.time < b.time; });
+  if (map.points.empty()) {
+    map.points.emplace_back();
+  }
+  map.points.front().time = 0;
+  for (TempoPoint& p : map.points) {
+    p.bpm = std::clamp(p.bpm, kMinBpm, kMaxBpm);
+    p.numerator = std::clamp(p.numerator, 1, 64);
+    if (!validDenominator(p.denominator)) {
+      p.denominator = 4;
+    }
+  }
+  // Dois pontos no mesmo instante: fica o último.
+  for (std::size_t i = map.points.size(); i-- > 1;) {
+    if (map.points[i - 1].time == map.points[i].time) {
+      map.points.erase(map.points.begin() + static_cast<std::ptrdiff_t>(i - 1));
+    }
+  }
+  const Project& p = tx.project();
+  if (p.settings.tempo == map) {
+    return;
+  }
+  const TempoMap old = p.settings.tempo;
+  std::vector<Id> tracks;
+  for (const Track& t : p.tracks) {
+    if (std::any_of(t.clips.begin(), t.clips.end(),
+                    [](const Clip& c) { return c.kind == ClipKind::Midi; })) {
+      tracks.push_back(t.id);
+    }
+  }
+  for (const Id id : tracks) {
+    Track* t = tx.track(id);
+    for (Clip& c : t->clips) {
+      if (c.kind == ClipKind::Midi) {
+        remapMidiClip(c, old, map);
+      }
+    }
+    sortClips(*t);
+  }
+  tx.settings().tempo = std::move(map);
+}
+
+void setTempoPoint(Transaction& tx, std::size_t index, double bpm, int numerator, int denominator) {
+  const TempoMap& old = tx.project().settings.tempo;
+  if (index >= old.points.size() || !std::isfinite(bpm)) {
+    return;
+  }
+  const std::vector<double> quarters = pointQuarters(old);
+  TempoMap next = old;
+  TempoPoint& p = next.points[index];
+  p.bpm = std::clamp(bpm, kMinBpm, kMaxBpm);
+  p.numerator = std::clamp(numerator, 1, 64);
+  if (validDenominator(denominator)) {
+    p.denominator = denominator;
+  }
+  placeByQuarters(next, quarters, index + 1);
+  setTempoMap(tx, std::move(next));
+}
+
+std::size_t addTempoPoint(Transaction& tx, Flicks time) {
+  time = std::max<Flicks>(0, time);
+  const TempoMap& old = tx.project().settings.tempo;
+  for (std::size_t i = 0; i < old.points.size(); ++i) {
+    if (old.points[i].time == time) {
+      return i;
+    }
+  }
+  TempoPoint point = old.at(time);
+  point.time = time;
+  TempoMap next = old;
+  const auto it = std::upper_bound(next.points.begin(), next.points.end(), time,
+                                   [](Flicks t, const TempoPoint& q) { return t < q.time; });
+  const auto index = static_cast<std::size_t>(it - next.points.begin());
+  next.points.insert(it, point);
+  // O tempo não muda: nenhum clip MIDI precisa ir para outro lugar.
+  tx.settings().tempo = std::move(next);
+  return index;
+}
+
+void removeTempoPoint(Transaction& tx, std::size_t index) {
+  const TempoMap& old = tx.project().settings.tempo;
+  if (index == 0 || index >= old.points.size()) {
+    return;
+  }
+  std::vector<double> quarters = pointQuarters(old);
+  TempoMap next = old;
+  next.points.erase(next.points.begin() + static_cast<std::ptrdiff_t>(index));
+  quarters.erase(quarters.begin() + static_cast<std::ptrdiff_t>(index));
+  placeByQuarters(next, quarters, index);
+  setTempoMap(tx, std::move(next));
+}
+
+// --- Gravação -------------------------------------------------------------------
+
+void setTrackInput(Transaction& tx, Id track, TrackInput input) {
+  const Track* t = tx.project().findTrack(track);
+  if (t == nullptr || t->kind != TrackKind::Audio) {
+    return;
+  }
+  input.channel = std::max(input.channel, 0);
+  tx.track(track)->input = input;
+}
+
+void setArmed(Transaction& tx, Id track, bool armed) {
+  const Track* t = tx.project().findTrack(track);
+  if (t != nullptr && t->kind == TrackKind::Audio) {
+    tx.track(track)->armed = armed;
+  }
+}
+
+void setMonitor(Transaction& tx, Id track, bool monitor) {
+  const Track* t = tx.project().findTrack(track);
+  if (t != nullptr && t->kind == TrackKind::Audio) {
+    tx.track(track)->monitor = monitor;
   }
 }
 

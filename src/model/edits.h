@@ -97,6 +97,63 @@ void setLanePoints(Transaction& tx, Id track, Id lane, std::vector<AutomationPoi
 void setLaneMode(Transaction& tx, Id track, Id lane, AutomationMode mode);
 void removeLane(Transaction& tx, Id track, Id lane);
 
+// Grava a automação do alvo entre from e to (cria a faixa se preciso; ver
+// overwriteAutomation em project.h).
+void recordAutomation(Transaction& tx, Id track, const AutomationTarget& target, Flicks from,
+                      Flicks to, std::span<const AutomationPoint> recorded, Flicks glide);
+
+// --- MIDI (etapa 5) -------------------------------------------------------------
+
+// Menor duração de uma nota depois de editar.
+inline constexpr Flicks kMinNoteLength = kFlicksPerSecond / 1000;
+
+// Clip MIDI vazio numa trilha de áudio. kNoId se a trilha não for de áudio.
+Id addMidiClip(Transaction& tx, Id track, Flicks start, Flicks length);
+// Nota nova (id novo) no clip MIDI. kNoId se o clip não for MIDI.
+Id addNote(Transaction& tx, Id clip, MidiNote note);
+// Move no tempo e na altura. Um delta único para todas: nenhuma passa de
+// 0..127 nem começa antes da origem do clip.
+void moveNotes(Transaction& tx, Id clip, std::span<const Id> notes, Flicks delta, int keyDelta);
+// Muda a duração (mínimo kMinNoteLength).
+void resizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, Flicks delta);
+void deleteNotes(Transaction& tx, Id clip, std::span<const Id> notes);
+// Velocidade (1..127) igual para todas, ou somada à de cada uma.
+void setNoteVelocity(Transaction& tx, Id clip, std::span<const Id> notes, int velocity);
+void changeNoteVelocity(Transaction& tx, Id clip, std::span<const Id> notes, int delta);
+// Leva o início de cada nota à grade mais próxima, em semínimas do mapa de
+// andamento (a duração fica). Sem notas na lista: todas.
+void quantizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, double gridQuarters);
+// Substitui as notas (gravação de MIDI). Notas sem id ganham um.
+void setNotes(Transaction& tx, Id clip, std::vector<MidiNote> notes);
+// Ordena as notas por início, tecla e id.
+void sortNotes(Clip& clip);
+
+// --- Andamento (etapa 5) --------------------------------------------------------
+
+// A mesma faixa que o arquivo aceita.
+inline constexpr double kMinBpm = 1.0;
+inline constexpr double kMaxBpm = 999.0;
+
+// Troca o mapa. Clips MIDI e notas ficam nas mesmas posições musicais
+// (remapTime); clips de áudio e automação ficam no mesmo instante.
+void setTempoMap(Transaction& tx, TempoMap map);
+// Muda o ponto; os pontos seguintes ficam nas mesmas semínimas.
+void setTempoPoint(Transaction& tx, std::size_t index, double bpm, int numerator, int denominator);
+// Ponto novo em `time` com o andamento e o compasso que valem lá (nada muda
+// de lugar). Devolve o índice do ponto.
+std::size_t addTempoPoint(Transaction& tx, Flicks time);
+// Apaga o ponto (o primeiro fica). Os seguintes ficam nas mesmas semínimas.
+void removeTempoPoint(Transaction& tx, std::size_t index);
+// Denominador válido: potência de 2 até 64.
+bool validDenominator(int denominator) noexcept;
+
+// --- Gravação (etapa 5) ---------------------------------------------------------
+
+// Só trilhas de áudio têm entrada. Canal negativo vira 0.
+void setTrackInput(Transaction& tx, Id track, TrackInput input);
+void setArmed(Transaction& tx, Id track, bool armed);
+void setMonitor(Transaction& tx, Id track, bool monitor);
+
 // Ordena os clips de uma trilha por início (e id, para empates).
 void sortClips(Track& track);
 

@@ -193,11 +193,18 @@ class Writer {
     yyjson_mut_obj_add_bool(d, o, "mute", t.mute);
     yyjson_mut_obj_add_bool(d, o, "solo", t.solo);
     yyjson_mut_obj_add_uint(d, o, "output", t.output);
+    yyjson_mut_val* input = yyjson_mut_obj_add_obj(d, o, "input");
+    yyjson_mut_obj_add_str(d, input, "kind", inputKindName(t.input.kind));
+    yyjson_mut_obj_add_int(d, input, "channel", t.input.channel);
+    yyjson_mut_obj_add_bool(d, input, "stereo", t.input.stereo);
+    yyjson_mut_obj_add_bool(d, o, "armed", t.armed);
+    yyjson_mut_obj_add_bool(d, o, "monitor", t.monitor);
 
     yyjson_mut_val* clips = yyjson_mut_obj_add_arr(d, o, "clips");
     for (const Clip& c : t.clips) {
       yyjson_mut_val* co = yyjson_mut_arr_add_obj(d, clips);
       yyjson_mut_obj_add_uint(d, co, "id", c.id);
+      yyjson_mut_obj_add_str(d, co, "kind", c.kind == ClipKind::Midi ? "midi" : "audio");
       yyjson_mut_obj_add_uint(d, co, "media", c.media);
       yyjson_mut_obj_add_int(d, co, "stream", c.stream);
       yyjson_mut_obj_add_int(d, co, "start", c.start);
@@ -207,6 +214,19 @@ class Writer {
       yyjson_mut_obj_add_val(d, co, "fadeIn", fade(c.fadeIn));
       yyjson_mut_obj_add_val(d, co, "fadeOut", fade(c.fadeOut));
       yyjson_mut_obj_add_uint(d, co, "link", c.linkGroup);
+      if (c.kind == ClipKind::Midi) {
+        // [id, início, duração, tecla, velocidade, canal]
+        yyjson_mut_val* notes = yyjson_mut_obj_add_arr(d, co, "notes");
+        for (const MidiNote& n : c.notes) {
+          yyjson_mut_val* no = yyjson_mut_arr_add_arr(d, notes);
+          yyjson_mut_arr_add_uint(d, no, n.id);
+          yyjson_mut_arr_add_int(d, no, n.start);
+          yyjson_mut_arr_add_int(d, no, n.length);
+          yyjson_mut_arr_add_int(d, no, n.key);
+          yyjson_mut_arr_add_int(d, no, n.velocity);
+          yyjson_mut_arr_add_int(d, no, n.channel);
+        }
+      }
     }
 
     yyjson_mut_val* inserts = yyjson_mut_obj_add_arr(d, o, "inserts");
@@ -255,7 +275,7 @@ class Writer {
       yyjson_mut_obj_add_str(d, target, "kind", targetKindName(l.target.kind));
       yyjson_mut_obj_add_uint(d, target, "slot", l.target.slot);
       yyjson_mut_obj_add_uint(d, target, "param", l.target.param);
-      yyjson_mut_obj_add_str(d, lo, "mode", l.mode == AutomationMode::Read ? "read" : "off");
+      yyjson_mut_obj_add_str(d, lo, "mode", automationModeName(l.mode));
       yyjson_mut_obj_add_bool(d, lo, "visible", l.visible);
       yyjson_mut_val* pts = yyjson_mut_obj_add_arr(d, lo, "points");
       for (const AutomationPoint& p : l.points) {
@@ -495,6 +515,26 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
   t->mute = r.boolean(o, "mute", where);
   t->solo = r.boolean(o, "solo", where);
   t->output = r.id(o, "output", where);
+  // 2 -> 3: sem entrada, desarmada, sem monitoração.
+  if (r.format >= 3) {
+    if (yyjson_val* input = r.object(o, "input", where)) {
+      const std::string kind = r.string(input, "kind", where);
+      if (kind == "audio") {
+        t->input.kind = InputKind::Audio;
+      } else if (kind == "midi") {
+        t->input.kind = InputKind::Midi;
+      } else if (kind != "none") {
+        return r.fail("trilha: entrada desconhecida");
+      }
+      t->input.channel = static_cast<int>(r.integer(input, "channel", where));
+      t->input.stereo = r.boolean(input, "stereo", where);
+      if (r.ok() && (t->input.channel < 0 || t->input.channel > 1023)) {
+        return r.fail("trilha: canal de entrada inválido");
+      }
+    }
+    t->armed = r.boolean(o, "armed", where);
+    t->monitor = r.boolean(o, "monitor", where);
+  }
 
   if (yyjson_val* clips = r.array(o, "clips", where)) {
     std::size_t i = 0;
@@ -516,10 +556,52 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
       c.fadeIn = r.fade(co, "fadeIn", cw);
       c.fadeOut = r.fade(co, "fadeOut", cw);
       c.linkGroup = r.id(co, "link", cw);
+      // 2 -> 3: todo clip é de áudio.
+      if (r.format >= 3) {
+        const std::string kind = r.string(co, "kind", cw);
+        if (kind == "midi") {
+          c.kind = ClipKind::Midi;
+        } else if (kind != "audio") {
+          return r.fail("clip: tipo desconhecido");
+        }
+      }
       if (r.ok() && (c.start < 0 || c.length <= 0 || c.sourceOffset < 0 || c.stream < 0 ||
                      c.fadeIn.length < 0 || c.fadeOut.length < 0 ||
                      c.fadeIn.length + c.fadeOut.length > c.length)) {
         return r.fail("clip: tempos inválidos");
+      }
+      if (c.kind == ClipKind::Midi) {
+        if (c.media != kNoId) {
+          return r.fail("clip MIDI: com mídia");
+        }
+        if (yyjson_val* notes = r.array(co, "notes", cw)) {
+          std::size_t k = 0;
+          std::size_t m = 0;
+          yyjson_val* no = nullptr;
+          yyjson_arr_foreach(notes, k, m, no) {
+            bool ok = yyjson_is_arr(no) && yyjson_arr_size(no) == 6 &&
+                      yyjson_is_uint(yyjson_arr_get(no, 0));
+            for (std::size_t f = 1; ok && f < 6; ++f) {
+              ok = yyjson_is_int(yyjson_arr_get(no, f));
+            }
+            if (!ok) {
+              return r.fail("clip MIDI: nota inválida");
+            }
+            MidiNote note;
+            note.id = yyjson_get_uint(yyjson_arr_get(no, 0));
+            note.start = yyjson_get_sint(yyjson_arr_get(no, 1));
+            note.length = yyjson_get_sint(yyjson_arr_get(no, 2));
+            note.key = static_cast<int>(yyjson_get_sint(yyjson_arr_get(no, 3)));
+            note.velocity = static_cast<int>(yyjson_get_sint(yyjson_arr_get(no, 4)));
+            note.channel = static_cast<int>(yyjson_get_sint(yyjson_arr_get(no, 5)));
+            if (note.start < 0 || note.length <= 0 || note.key < 0 || note.key > 127 ||
+                note.velocity < 1 || note.velocity > 127 || note.channel < 0 || note.channel > 15) {
+              return r.fail("clip MIDI: nota fora da faixa");
+            }
+            c.notes.push_back(note);
+          }
+        }
+        edits::sortNotes(c);
       }
       t->clips.push_back(c);
     }
@@ -635,11 +717,8 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
         l.target.param = static_cast<std::uint32_t>(param);
       }
       const std::string mode = r.string(lo, "mode", lw);
-      if (mode == "read") {
-        l.mode = AutomationMode::Read;
-      } else if (mode == "off") {
-        l.mode = AutomationMode::Off;
-      } else {
+      if (!parseAutomationMode(mode.c_str(), &l.mode) ||
+          (r.format < 3 && l.mode != AutomationMode::Read && l.mode != AutomationMode::Off)) {
         return r.fail("automação: modo desconhecido");
       }
       l.visible = r.boolean(lo, "visible", lw);
@@ -705,8 +784,13 @@ bool validate(Reader& r, const Project& p) {
         return false;
       }
       maxId = std::max(maxId, c.linkGroup);
+      for (const MidiNote& n : c.notes) {
+        if (!claim(n.id, "nota")) {
+          return false;
+        }
+      }
       const Media* m = p.findMedia(c.media);
-      if (m == nullptr) {
+      if (m == nullptr && c.kind == ClipKind::Audio) {
         return r.fail(std::format("clip {}: mídia {} não existe", c.id, c.media));
       }
       if (t->kind != TrackKind::Audio) {
@@ -819,6 +903,9 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   }
   // Migrações (seção 4): cada leitura que mudou consulta r.format.
   // 1 -> 2: slots de plugin ganham "midi" (vazio nos arquivos do formato 1).
+  // 2 -> 3: clips ganham "kind" (todos de áudio) e as notas dos clips MIDI;
+  //         trilhas ganham "input", "armed" e "monitor"; a automação, os
+  //         modos de gravação.
   r.format = format;
 
   Project p;

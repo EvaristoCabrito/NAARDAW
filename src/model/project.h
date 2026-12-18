@@ -40,19 +40,40 @@ struct Fade {
   friend bool operator==(const Fade&, const Fade&) = default;
 };
 
+// Nota de um clip MIDI (etapa 5). O tempo conta da origem do conteúdo do clip
+// (Clip::origin()), como a posição na fonte de um clip de áudio: aparar o
+// começo do clip não move as notas.
+struct MidiNote {
+  Id id = kNoId;
+  Flicks start = 0;
+  Flicks length = 0;
+  int key = 60;        // 0..127
+  int velocity = 100;  // 1..127
+  int channel = 0;     // 0..15
+
+  Flicks end() const noexcept { return start + length; }
+  friend bool operator==(const MidiNote&, const MidiNote&) = default;
+};
+
+enum class ClipKind : std::uint8_t { Audio, Midi };
+
 struct Clip {
   Id id = kNoId;
-  Id media = kNoId;
-  int stream = 0;  // índice entre os fluxos de áudio do arquivo
+  ClipKind kind = ClipKind::Audio;
+  Id media = kNoId;  // Midi: kNoId
+  int stream = 0;    // índice entre os fluxos de áudio do arquivo
   Flicks start = 0;
   Flicks length = 0;
   Flicks sourceOffset = 0;
   float gainDb = 0.0f;
   Fade fadeIn;
   Fade fadeOut;
-  Id linkGroup = kNoId;  // clips do mesmo grupo se movem e se cortam juntos
+  Id linkGroup = kNoId;         // clips do mesmo grupo se movem e se cortam juntos
+  std::vector<MidiNote> notes;  // Midi: ordenadas por início (e tecla)
 
   Flicks end() const noexcept { return start + length; }
+  // Instante da timeline onde fica o tempo 0 do conteúdo (pode ser negativo).
+  Flicks origin() const noexcept { return start - sourceOffset; }
   friend bool operator==(const Clip&, const Clip&) = default;
 };
 
@@ -124,8 +145,13 @@ struct AutomationTarget {
   friend bool operator==(const AutomationTarget&, const AutomationTarget&) = default;
 };
 
-// Etapa 2: só leitura. Escrita, toque e trava entram na etapa 5.
-enum class AutomationMode : std::uint8_t { Off, Read };
+// Off: a faixa não toca. Read: toca. Os outros gravam enquanto o transporte
+// anda (etapa 5): Write sobrescreve do play ao stop; Touch só enquanto o
+// controle está pego e volta à curva ao soltar; Latch fica no último valor
+// depois de soltar, até o stop. Fora da gravação, os três tocam como Read.
+enum class AutomationMode : std::uint8_t { Off, Read, Write, Touch, Latch };
+const char* automationModeName(AutomationMode mode) noexcept;
+bool parseAutomationMode(const char* name, AutomationMode* out) noexcept;
 
 struct AutomationPoint {
   Flicks time = 0;
@@ -157,6 +183,22 @@ struct Send {
 enum class TrackKind : std::uint8_t { Audio, Video, Bus, Master };
 const char* trackKindName(TrackKind kind) noexcept;
 
+// Entrada de gravação de uma trilha de áudio (etapa 5).
+enum class InputKind : std::uint8_t {
+  None,
+  Audio,  // canais da entrada do dispositivo
+  Midi,   // teclado do computador e MIDI externo, para o instrumento da trilha
+};
+const char* inputKindName(InputKind kind) noexcept;
+
+struct TrackInput {
+  InputKind kind = InputKind::None;
+  int channel = 0;      // Audio: primeiro canal da entrada (0..)
+  bool stereo = false;  // Audio: channel e channel + 1
+
+  friend bool operator==(const TrackInput&, const TrackInput&) = default;
+};
+
 struct Track {
   Id id = kNoId;
   TrackKind kind = TrackKind::Audio;
@@ -170,6 +212,9 @@ struct Track {
   Id output = kNoId;  // kNoId = master
   std::vector<Send> sends;
   std::vector<AutomationLane> automation;
+  TrackInput input;
+  bool armed = false;    // grava ao gravar
+  bool monitor = false;  // a entrada passa pela trilha (com a latência informada)
 
   friend bool operator==(const Track&, const Track&) = default;
 };
@@ -224,6 +269,11 @@ struct TempoMap {
   friend bool operator==(const TempoMap&, const TempoMap&) = default;
 };
 
+// O instante que fica na mesma posição musical (semínimas) quando o mapa
+// `from` vira `to`. Erro de no máximo 1 flick (a conta passa por semínimas
+// em double).
+Flicks remapTime(const TempoMap& from, const TempoMap& to, Flicks time) noexcept;
+
 struct ProjectSettings {
   int sampleRate = 48000;
   Rational frameRate{30, 1};
@@ -236,7 +286,9 @@ struct ProjectSettings {
 
 struct Project {
   // 2: controladores MIDI nos slots de plugin ("midi"; etapa 3, D-052).
-  static constexpr int kFormat = 2;
+  // 3: clips MIDI, entrada e armar das trilhas, modos de gravação da
+  //    automação (etapa 5).
+  static constexpr int kFormat = 3;
 
   ProjectSettings settings;
   std::vector<Media> media;
@@ -288,5 +340,18 @@ double fadeOutGain(const Fade& fade, Flicks remaining) noexcept;
 
 // Valor de uma faixa de automação em `time` (pontos ordenados).
 double automationValue(const AutomationLane& lane, Flicks time) noexcept;
+double automationValue(std::span<const AutomationPoint> points, Flicks time) noexcept;
+
+// Gravação de automação: `recorded` (ordenados, dentro de [from, to])
+// substitui a curva antiga entre from e to. Antes de from e depois de
+// to + glide a curva antiga fica igual; em from a curva antiga vai até o
+// primeiro valor gravado (degrau) e de to a to + glide ela volta em rampa.
+std::vector<AutomationPoint> overwriteAutomation(std::span<const AutomationPoint> old, Flicks from,
+                                                 Flicks to,
+                                                 std::span<const AutomationPoint> recorded,
+                                                 Flicks glide);
+// Tira os pontos que uma reta entre os vizinhos já dá (diferença <= tolerance).
+std::vector<AutomationPoint> thinAutomation(std::span<const AutomationPoint> points,
+                                            double tolerance);
 
 }  // namespace naar::model

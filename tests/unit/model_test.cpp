@@ -1,12 +1,15 @@
-// Modelo: edições, desfazer e arquivo .naar (Etapa 2).
+// Modelo: edições, desfazer e arquivo .naar (etapa 2); clips MIDI, mapa de
+// andamento editável e gravação de automação (etapa 5).
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <random>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -98,6 +101,18 @@ std::vector<Id> allClips(const Project& p) {
   return out;
 }
 
+std::vector<Id> midiClips(const Project& p) {
+  std::vector<Id> out;
+  for (const Track& t : p.tracks) {
+    for (const Clip& c : t.clips) {
+      if (c.kind == ClipKind::Midi) {
+        out.push_back(c.id);
+      }
+    }
+  }
+  return out;
+}
+
 std::vector<Id> tracksOfKind(const Project& p, TrackKind kind) {
   std::vector<Id> out;
   for (const Track& t : p.tracks) {
@@ -119,6 +134,15 @@ struct Fuzzer {
   Flicks time(int maxSeconds) {
     return std::uniform_int_distribution<Flicks>(0, maxSeconds * kSec)(rng);
   }
+  MidiNote randomNote() {
+    MidiNote n;
+    n.start = time(8);
+    n.length = kSec / 16 + time(1);
+    n.key = range(24, 100);
+    n.velocity = range(1, 127);
+    n.channel = range(0, 15);
+    return n;
+  }
 
   // Uma edição aleatória numa transação própria.
   std::unique_ptr<Command> step(Project& p) {
@@ -135,7 +159,7 @@ struct Fuzzer {
       std::sort(some.begin(), some.end());
       some.erase(std::unique(some.begin(), some.end()), some.end());
     }
-    switch (range(0, 22)) {
+    switch (range(0, 30)) {
       case 0:
         edits::addTrack(tx, range(0, 3) == 0 ? TrackKind::Bus : TrackKind::Audio, "Nova",
                         static_cast<std::size_t>(range(0, 10)));
@@ -281,6 +305,113 @@ struct Fuzzer {
           edits::addMidiControl(
               tx, t.id, s.id,
               {range(-1, 15), range(0, 127), static_cast<std::uint32_t>(range(0, 999))});
+        }
+        break;
+      }
+      case 22:
+        if (!audio.empty()) {
+          Clip c;
+          c.kind = ClipKind::Midi;
+          c.start = time(60);
+          c.length = kSec + time(8);
+          c.sourceOffset = time(1);
+          for (int i = range(0, 12); i > 0; --i) {
+            c.notes.push_back(randomNote());
+          }
+          edits::addClip(tx, pick(audio), c);
+        }
+        break;
+      case 23: {
+        const std::vector<Id> midi = midiClips(p);
+        if (midi.empty()) {
+          break;
+        }
+        const Id clip = pick(midi);
+        std::vector<Id> notes;
+        for (const MidiNote& n : p.clip(clip)->notes) {
+          if (range(0, 1) == 1) {
+            notes.push_back(n.id);
+          }
+        }
+        switch (range(0, 6)) {
+          case 0:
+            edits::addNote(tx, clip, randomNote());
+            break;
+          case 1:
+            edits::moveNotes(tx, clip, notes, time(2) - kSec, range(-12, 12));
+            break;
+          case 2:
+            edits::resizeNotes(tx, clip, notes, time(1) - kSec / 2);
+            break;
+          case 3:
+            edits::deleteNotes(tx, clip, notes);
+            break;
+          case 4:
+            edits::setNoteVelocity(tx, clip, notes, range(1, 127));
+            break;
+          case 5:
+            edits::changeNoteVelocity(tx, clip, notes, range(-40, 40));
+            break;
+          default:
+            edits::quantizeNotes(tx, clip, notes, 1.0 / range(1, 8));
+            break;
+        }
+        break;
+      }
+      case 24: {
+        const auto n = static_cast<int>(p.settings.tempo.points.size());
+        edits::setTempoPoint(tx, static_cast<std::size_t>(range(0, n - 1)), 60.0 + range(0, 120),
+                             range(2, 7), range(0, 1) == 1 ? 8 : 4);
+        break;
+      }
+      case 25: {
+        const auto n = static_cast<int>(p.settings.tempo.points.size());
+        if (n > 1 && range(0, 1) == 1) {
+          edits::removeTempoPoint(tx, static_cast<std::size_t>(range(1, n - 1)));
+        } else {
+          edits::addTempoPoint(tx, time(60));
+        }
+        break;
+      }
+      case 26:
+        if (!audio.empty()) {
+          const Id t = pick(audio);
+          edits::setArmed(tx, t, range(0, 1) == 1);
+          edits::setMonitor(tx, t, range(0, 1) == 1);
+          edits::setTrackInput(
+              tx, t, {static_cast<InputKind>(range(0, 2)), range(0, 7), range(0, 1) == 1});
+        }
+        break;
+      case 27: {
+        const Id t = pick(p.tracks).id;
+        const Flicks from = time(30);
+        const Flicks to = from + time(10);
+        std::vector<AutomationPoint> rec;
+        for (Flicks at = from; at <= to; at += kSec / 4 + time(1)) {
+          rec.push_back({at, range(0, 100) / 100.0, CurveShape::Linear});
+        }
+        edits::recordAutomation(
+            tx, t,
+            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume, kNoId, 0},
+            from, to, rec, kSec / 20);
+        break;
+      }
+      case 28: {
+        const Track& t = pick(p.tracks);
+        if (!t.automation.empty()) {
+          edits::setLaneMode(tx, t.id, pick(t.automation).id,
+                             static_cast<AutomationMode>(range(0, 4)));
+        }
+        break;
+      }
+      case 29: {
+        const std::vector<Id> midi = midiClips(p);
+        if (!midi.empty()) {
+          std::vector<MidiNote> notes;
+          for (int i = range(0, 8); i > 0; --i) {
+            notes.push_back(randomNote());
+          }
+          edits::setNotes(tx, pick(midi), std::move(notes));
         }
         break;
       }
@@ -479,7 +610,7 @@ TEST_CASE("arquivos corrompidos são recusados") {
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
   SUBCASE("formato mais novo") {
-    mutate("\"format\": 2", "\"format\": 3");
+    mutate("\"format\": 3", "\"format\": 4");
   }
   SUBCASE("tipo errado") {
     mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
@@ -650,6 +781,16 @@ TEST_CASE("controladores MIDI: mesmo CC e canal troca de parâmetro; outro canal
   CHECK(slot().midi.empty());
 }
 
+// O arquivo como o formato 2 o gravava: sem "input", "armed", "monitor" nas
+// trilhas e sem "kind" nos clips (projeto sem clips MIDI).
+void toFormat2(std::string& j) {
+  j = std::regex_replace(j, std::regex(R"("format": 3)"), R"("format": 2)");
+  j = std::regex_replace(j, std::regex(R"("input":\s*\{[^}]*\},\s*)"), "");
+  j = std::regex_replace(j, std::regex(R"("armed":\s*(true|false),\s*)"), "");
+  j = std::regex_replace(j, std::regex(R"("monitor":\s*(true|false),\s*)"), "");
+  j = std::regex_replace(j, std::regex(R"re("kind":\s*"audio",\s*("media"))re"), "$1");
+}
+
 // Apaga as entradas "midi": [...] dos slots, com a vírgula que vem depois.
 void eraseMidi(std::string& j) {
   for (std::size_t at = j.find("\"midi\": ["); at != std::string::npos;
@@ -666,7 +807,8 @@ TEST_CASE("formato 1 abre como 2: slots sem controladores MIDI") {
       s.midi = {{-1, 1, 5}, {9, 64, 7}};
     }
   }
-  const SerializedProject s2 = serializeProject(p, "C:/proj");
+  SerializedProject s2 = serializeProject(p, "C:/proj");
+  toFormat2(s2.json);
   REQUIRE(s2.json.find("\"format\": 2") != std::string::npos);
   Project loaded;
   std::string error;
@@ -695,4 +837,313 @@ TEST_CASE("formato 1 abre como 2: slots sem controladores MIDI") {
   bad = s2;
   bad.json.replace(bad.json.find("\"controller\": 64"), 16, "\"controller\": 200");
   CHECK_FALSE(parseWithStates(bad, &old, &error));
+}
+// --- Etapa 5 ------------------------------------------------------------------
+
+namespace {
+
+// Compasso (0..) e posição dentro dele, em semínimas.
+struct BarPosition {
+  std::int64_t bar = 0;
+  double beat = 0.0;
+};
+
+BarPosition barPosition(const TempoMap& m, Flicks t) {
+  BarPosition b;
+  const double start = m.barStartQuarters(t, &b.bar);
+  b.beat = m.quartersAt(t) - start;
+  return b;
+}
+
+}  // namespace
+
+TEST_CASE("formato 2 abre como 3: clips de áudio, trilhas sem entrada, automação em leitura") {
+  Project p = makeTestProject();
+  const SerializedProject s3 = serializeProject(p, "C:/proj");
+  REQUIRE(s3.json.find("\"format\": 3") != std::string::npos);
+  SerializedProject s2 = s3;
+  toFormat2(s2.json);
+  REQUIRE(s2.json.find("\"armed\"") == std::string::npos);
+  REQUIRE(s2.json.find("\"input\"") == std::string::npos);
+  Project old;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s2, &old, &error), error);
+  CHECK(old == p);
+
+  // Formato 2 não tem os modos de gravação; formato 3 sem "armed" é inválido.
+  SerializedProject bad = s2;
+  bad.json.replace(bad.json.find("\"mode\": \"read\""), 14, "\"mode\": \"touch\"");
+  CHECK_FALSE(parseWithStates(bad, &old, &error));
+  bad = s3;
+  bad.json = std::regex_replace(bad.json, std::regex(R"("armed":\s*(true|false),\s*)"), "");
+  CHECK_FALSE(parseWithStates(bad, &old, &error));
+}
+
+TEST_CASE("clips MIDI: notas, modos de automação e entrada salvam e abrem iguais") {
+  Project p = makeTestProject();
+  Transaction tx(p, "midi");
+  const Id track = p.tracks[0].id;
+  const Id clip = edits::addMidiClip(tx, track, 2 * kSec, 4 * kSec);
+  REQUIRE(clip != kNoId);
+  edits::addNote(tx, clip, {kNoId, 0, kSec / 2, 60, 100, 0});
+  edits::addNote(tx, clip, {kNoId, kSec, kSec / 4, 64, 1, 15});
+  edits::setTrackInput(tx, track, {InputKind::Audio, 2, true});
+  edits::setArmed(tx, track, true);
+  edits::setMonitor(tx, track, true);
+  const Id lane = edits::ensureLane(tx, track, {AutomationTargetKind::Pan, kNoId, 0});
+  edits::setLaneMode(tx, track, lane, AutomationMode::Latch);
+  // Bus não tem entrada nem arma; trilha de bus não recebe clip MIDI.
+  const Id bus = tracksOfKind(p, TrackKind::Bus)[0];
+  edits::setArmed(tx, bus, true);
+  CHECK_FALSE(p.findTrack(bus)->armed);
+  CHECK(edits::addMidiClip(tx, bus, 0, kSec) == kNoId);
+  tx.finish();
+
+  const SerializedProject s = serializeProject(p, "C:/proj");
+  CHECK(s.json.find("\"kind\": \"midi\"") != std::string::npos);
+  CHECK(s.json.find("\"latch\"") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  CHECK(loaded == p);
+  CHECK(serializeProject(loaded, "C:/proj").json == s.json);
+
+  // Nota fora da faixa, id de nota repetido e clip MIDI com mídia: o arquivo
+  // é recusado. (O projeto estragado direto na memória, sem passar pelas edições.)
+  const auto refused = [&](const char* what, auto&& spoil) {
+    Project bad = p;
+    Id t = kNoId;
+    std::size_t index = 0;
+    REQUIRE(bad.findClip(clip, &t, &index));
+    spoil(bad.findTrack(t)->clips[index]);
+    Project out;
+    CHECK_FALSE_MESSAGE(parseWithStates(serializeProject(bad, "C:/proj"), &out, &error), what);
+  };
+  refused("velocidade 0", [](Clip& c) { c.notes[1].velocity = 0; });
+  refused("tecla 128", [](Clip& c) { c.notes[0].key = 128; });
+  refused("canal 16", [](Clip& c) { c.notes[0].channel = 16; });
+  refused("duração 0", [](Clip& c) { c.notes[0].length = 0; });
+  refused("id repetido", [](Clip& c) { c.notes[1].id = c.notes[0].id; });
+  refused("com mídia", [&](Clip& c) { c.media = p.media[0].id; });
+}
+
+TEST_CASE("editor de notas: desenhar, mover, apagar, velocidade e quantizar; desfaz exato") {
+  Project p = makeEmptyProject();
+  UndoStack undo;
+  const auto edit = [&](auto&& fn) {
+    Transaction tx(p, "notas");
+    fn(tx);
+    if (auto cmd = tx.finish()) {
+      undo.push(std::move(cmd));
+    }
+  };
+  Id track = kNoId;
+  Id clip = kNoId;
+  edit([&](Transaction& tx) {
+    track = edits::addTrack(tx, TrackKind::Audio, "Instrumento", 0);
+    clip = edits::addMidiClip(tx, track, kSec, 8 * kSec);
+  });
+  const Project empty = p;
+  const auto notes = [&]() -> const std::vector<MidiNote>& { return p.clip(clip)->notes; };
+
+  // Desenhar: 120 bpm, semínima = 0,5 s. Notas um pouco fora da grade.
+  Id a = kNoId;
+  Id b = kNoId;
+  Id c = kNoId;
+  edit([&](Transaction& tx) {
+    a = edits::addNote(tx, clip, {kNoId, kSec / 2 + kSec / 50, kSec / 4, 60, 90, 0});
+    b = edits::addNote(tx, clip, {kNoId, kSec - kSec / 40, kSec / 4, 62, 300, 0});
+    c = edits::addNote(tx, clip, {kNoId, 2 * kSec, kSec / 4, 200, 50, 0});
+  });
+  REQUIRE(notes().size() == 3);
+  CHECK(notes()[1].velocity == 127);  // limitada
+  CHECK(notes()[2].key == 127);
+
+  // Mover: o delta vale para todas e nenhuma sai da faixa.
+  const std::vector<Id> ab{a, b};
+  edit([&](Transaction& tx) { edits::moveNotes(tx, clip, ab, -10 * kSec, 100); });
+  for (const MidiNote& n : notes()) {
+    if (n.id == a || n.id == b) {
+      CHECK(n.key <= 127);
+    }
+  }
+  const auto find = [&](Id id) {
+    return *std::find_if(notes().begin(), notes().end(),
+                         [&](const MidiNote& n) { return n.id == id; });
+  };
+  CHECK(find(a).start == 0);  // a era a primeira: chegou à origem
+  CHECK(find(b).start == kSec / 2 - kSec / 50 - kSec / 40);
+  CHECK(find(b).key == 127);  // b (62) limita o delta a +65
+  CHECK(find(a).key == 125);
+
+  // Velocidade: igual para as escolhidas, ou somada.
+  const std::vector<Id> just_c{c};
+  edit([&](Transaction& tx) { edits::setNoteVelocity(tx, clip, just_c, 33); });
+  CHECK(find(c).velocity == 33);
+  edit([&](Transaction& tx) { edits::changeNoteVelocity(tx, clip, ab, -200); });
+  CHECK(find(a).velocity == 1);
+
+  // Quantizar em semicolcheia (1/4 de semínima = 0,125 s): a origem do clip
+  // está em 1 s, que já está na grade.
+  edit([&](Transaction& tx) { edits::quantizeNotes(tx, clip, {}, 0.25); });
+  for (const MidiNote& n : notes()) {
+    const double q = p.settings.tempo.quartersAt(p.clip(clip)->origin() + n.start);
+    CHECK(std::fabs(q * 4.0 - std::round(q * 4.0)) < 1e-9);
+  }
+
+  // Duração mínima.
+  edit([&](Transaction& tx) { edits::resizeNotes(tx, clip, just_c, -10 * kSec); });
+  CHECK(find(c).length == edits::kMinNoteLength);
+
+  // Cortar o clip: as notas da direita vão para a metade da direita.
+  std::vector<Id> right;
+  edit([&](Transaction& tx) {
+    const std::vector<Id> sel{clip};
+    right = edits::splitClips(tx, sel, 2 * kSec);
+  });
+  REQUIRE(right.size() == 1);
+  const Clip* r = p.clip(right[0]);
+  CHECK(r->origin() == p.clip(clip)->origin());
+  for (const MidiNote& n : r->notes) {
+    CHECK(r->origin() + n.start >= 2 * kSec);
+  }
+  CHECK(r->notes.size() + notes().size() == 3);
+
+  // Apagar e desfazer tudo: volta ao clip vazio exato.
+  edit([&](Transaction& tx) { edits::deleteNotes(tx, clip, ab); });
+  while (undo.undoCount() > 1) {
+    undo.undo(p);
+  }
+  CHECK(p == empty);
+}
+
+TEST_CASE(
+    "critério 3: mudança de andamento no meio do projeto mantém as notas MIDI nos compassos "
+    "certos") {
+  Project p = makeEmptyProject();
+  Transaction setup(p, "montagem");
+  const Id track = edits::addTrack(setup, TrackKind::Audio, "Piano", 0);
+  // 4/4 a 120 bpm: compasso = 2 s. Clip do compasso 1 ao 17, aparado no
+  // começo (origem antes do início), com notas em cabeças de compasso,
+  // contratempos e tercinas, atravessando o ponto onde o andamento vai mudar.
+  Clip c;
+  c.kind = ClipKind::Midi;
+  c.start = 2 * kSec;
+  c.sourceOffset = kSec / 2;
+  c.length = 32 * kSec;
+  for (int i = 0; i < 64; ++i) {
+    MidiNote n;
+    const Flicks bar = static_cast<Flicks>(i / 4) * 2 * kSec;
+    const Flicks within = (i % 4 == 0)   ? 0
+                          : (i % 4 == 1) ? kSec / 4              // colcheia
+                          : (i % 4 == 2) ? kSec / 3              // tercina
+                                         : 2 * kSec - kSec / 8;  // última fusa
+    n.start = kSec / 2 + bar + within;
+    n.length = kSec / 3;
+    n.key = 36 + i;
+    c.notes.push_back(n);
+  }
+  const Id clip = edits::addClip(setup, track, c);
+  // Um clip de áudio de controle: fica no mesmo instante.
+  Clip audio;
+  audio.media = edits::addMedia(setup, testMedia("C:/a.wav", 60 * kSec));
+  audio.start = 4 * kSec;
+  audio.length = 10 * kSec;
+  const Id audioClip = edits::addClip(setup, track, audio);
+  setup.finish();
+
+  const TempoMap before = p.settings.tempo;
+  const Clip original = *p.clip(clip);
+  std::vector<BarPosition> where;
+  std::vector<double> lengths;
+  for (const MidiNote& n : original.notes) {
+    where.push_back(barPosition(before, original.origin() + n.start));
+    lengths.push_back(before.quartersAt(original.origin() + n.end()) -
+                      before.quartersAt(original.origin() + n.start));
+  }
+  const BarPosition clipStart = barPosition(before, original.start);
+  const BarPosition clipEnd = barPosition(before, original.end());
+
+  UndoStack undo;
+  {
+    // Andamento novo no compasso 9 (no meio do clip), depois o do começo também.
+    Transaction tx(p, "andamento");
+    const std::size_t i = edits::addTempoPoint(tx, before.barStart(9));
+    edits::setTempoPoint(tx, i, 87.5, 4, 4);
+    edits::setTempoPoint(tx, 0, 133.0, 4, 4);
+    undo.push(tx.finish());
+  }
+  const TempoMap& after = p.settings.tempo;
+  REQUIRE(after.points.size() == 2);
+  std::int64_t pointBar = 0;
+  after.barStartQuarters(after.points[1].time, &pointBar);
+  CHECK(pointBar == 9);  // o ponto continua na cabeça do compasso 9
+
+  const Clip& moved = *p.clip(clip);
+  CHECK(moved.start != original.start);  // o clip andou no tempo...
+  REQUIRE(moved.notes.size() == original.notes.size());
+  for (std::size_t k = 0; k < moved.notes.size(); ++k) {
+    const MidiNote& n = moved.notes[k];
+    REQUIRE(n.id == original.notes[k].id);
+    const BarPosition now = barPosition(after, moved.origin() + n.start);
+    // ...mas cada nota fica no mesmo compasso, no mesmo tempo dele.
+    CHECK_MESSAGE(now.bar == where[k].bar, "nota " << k);
+    CHECK_MESSAGE(std::fabs(now.beat - where[k].beat) < 1e-6, "nota " << k);
+    const double len =
+        after.quartersAt(moved.origin() + n.end()) - after.quartersAt(moved.origin() + n.start);
+    CHECK(std::fabs(len - lengths[k]) < 1e-6);
+  }
+  CHECK(barPosition(after, moved.start).bar == clipStart.bar);
+  CHECK(std::fabs(barPosition(after, moved.start).beat - clipStart.beat) < 1e-6);
+  CHECK(barPosition(after, moved.end()).bar == clipEnd.bar);
+  CHECK(std::fabs(barPosition(after, moved.end()).beat - clipEnd.beat) < 1e-6);
+  CHECK(p.clip(audioClip)->start == 4 * kSec);
+
+  // Tirar o ponto do meio: as notas seguem nos compassos; desfazer volta exato.
+  {
+    Transaction tx(p, "tirar andamento");
+    edits::removeTempoPoint(tx, 1);
+    undo.push(tx.finish());
+  }
+  for (std::size_t k = 0; k < p.clip(clip)->notes.size(); ++k) {
+    const Clip& now = *p.clip(clip);
+    const BarPosition b = barPosition(p.settings.tempo, now.origin() + now.notes[k].start);
+    CHECK(b.bar == where[k].bar);
+    CHECK(std::fabs(b.beat - where[k].beat) < 1e-6);
+  }
+  undo.undo(p);
+  undo.undo(p);
+  CHECK(p.settings.tempo == before);
+  CHECK(*p.clip(clip) == original);
+}
+
+TEST_CASE("gravação de automação: sobrescreve só o trecho, volta em rampa e afina os pontos") {
+  const std::vector<AutomationPoint> old{{0, 0.2, CurveShape::Linear},
+                                         {10 * kSec, 0.8, CurveShape::Linear}};
+  std::vector<AutomationPoint> rec;
+  for (int i = 0; i <= 40; ++i) {
+    rec.push_back({2 * kSec + i * kSec / 20, 0.5, CurveShape::Linear});  // 2 s a 4 s, 0,5
+  }
+  const auto out = overwriteAutomation(old, 2 * kSec, 4 * kSec, rec, kSec / 2);
+  CHECK(automationValue(out, kSec) == doctest::Approx(0.26));     // curva antiga
+  CHECK(automationValue(out, 3 * kSec) == doctest::Approx(0.5));  // gravado
+  CHECK(automationValue(out, 4 * kSec + kSec / 4) ==
+        doctest::Approx((0.5 + automationValue(old, 4 * kSec + kSec / 2)) / 2));  // rampa
+  CHECK(automationValue(out, 6 * kSec) == doctest::Approx(automationValue(old, 6 * kSec)));
+  CHECK(std::is_sorted(
+      out.begin(), out.end(),
+      [](const AutomationPoint& a, const AutomationPoint& b) { return a.time < b.time; }));
+
+  // Afinar: a reta constante de 41 pontos vira 2, o resto fica.
+  const auto thin = thinAutomation(out, 1e-4);
+  CHECK(thin.size() < out.size());
+  CHECK(thin.size() <= 7);
+  for (Flicks t = 0; t <= 12 * kSec; t += kSec / 10) {
+    CHECK(automationValue(thin, t) == doctest::Approx(automationValue(out, t)).epsilon(1e-3));
+  }
+
+  // Faixa vazia: fica só o gravado (o último valor vale depois do fim).
+  const auto fresh = overwriteAutomation({}, 2 * kSec, 4 * kSec, rec, kSec / 2);
+  CHECK(fresh.size() == rec.size());
+  CHECK(automationValue(fresh, 9 * kSec) == doctest::Approx(0.5));
 }

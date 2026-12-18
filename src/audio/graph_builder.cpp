@@ -213,9 +213,9 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
       node->inserts.push_back(ins);
     }
 
-    // Automação em leitura.
+    // Automação: fora da gravação, escrita, toque e trava tocam como leitura.
     for (const model::AutomationLane& lane : t.automation) {
-      if (lane.mode != model::AutomationMode::Read || lane.points.empty()) {
+      if (lane.mode == model::AutomationMode::Off || lane.points.empty()) {
         continue;
       }
       CompiledLane cl;

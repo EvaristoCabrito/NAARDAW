@@ -54,6 +54,36 @@ const char* trackKindName(TrackKind kind) noexcept {
   return "audio";
 }
 
+const char* inputKindName(InputKind kind) noexcept {
+  switch (kind) {
+    case InputKind::Audio:
+      return "audio";
+    case InputKind::Midi:
+      return "midi";
+    case InputKind::None:
+      break;
+  }
+  return "none";
+}
+
+namespace {
+constexpr const char* kModeNames[] = {"off", "read", "write", "touch", "latch"};
+}  // namespace
+
+const char* automationModeName(AutomationMode mode) noexcept {
+  return kModeNames[static_cast<int>(mode)];
+}
+
+bool parseAutomationMode(const char* name, AutomationMode* out) noexcept {
+  for (int i = 0; i < 5; ++i) {
+    if (name != nullptr && std::strcmp(name, kModeNames[i]) == 0) {
+      *out = static_cast<AutomationMode>(i);
+      return true;
+    }
+  }
+  return false;
+}
+
 const MediaStream* Media::audioStream(int n) const noexcept {
   int seen = 0;
   for (const MediaStream& s : streams) {
@@ -74,6 +104,10 @@ namespace {
 double quartersPerBar(const TempoPoint& p) noexcept {
   return static_cast<double>(p.numerator) * 4.0 / static_cast<double>(std::max(p.denominator, 1));
 }
+
+// Folga ao decidir em que compasso um instante cai: o instante que volta de
+// semínimas para flicks erra até 1 flick (remapTime).
+constexpr double kBarEpsilon = 1e-6;
 
 double segmentQuarters(const TempoPoint& p, Flicks dt) noexcept {
   return static_cast<double>(dt) / static_cast<double>(kFlicksPerSecond) * p.bpm / 60.0;
@@ -126,13 +160,13 @@ double TempoMap::barStartQuarters(Flicks time, std::int64_t* barIndex) const noe
     const bool last = i + 1 == points.size();
     const double segment = last ? 0.0 : segmentQuarters(p, points[i + 1].time - p.time);
     if (last || q + segment > target) {
-      const auto k = static_cast<std::int64_t>(std::floor((target - q) / qpb + 1e-9));
+      const auto k = static_cast<std::int64_t>(std::floor((target - q) / qpb + kBarEpsilon));
       if (barIndex != nullptr) {
         *barIndex = bar + std::max<std::int64_t>(k, 0);
       }
       return q + static_cast<double>(std::max<std::int64_t>(k, 0)) * qpb;
     }
-    bar += static_cast<std::int64_t>(std::ceil(segment / qpb - 1e-9));
+    bar += static_cast<std::int64_t>(std::ceil(segment / qpb - kBarEpsilon));
     q += segment;
   }
   return 0.0;
@@ -146,7 +180,7 @@ Flicks TempoMap::barStart(std::int64_t barIndex) const noexcept {
     const double qpb = quartersPerBar(p);
     const bool last = i + 1 == points.size();
     const double segment = last ? 0.0 : segmentQuarters(p, points[i + 1].time - p.time);
-    const auto bars = last ? 0 : static_cast<std::int64_t>(std::ceil(segment / qpb - 1e-9));
+    const auto bars = last ? 0 : static_cast<std::int64_t>(std::ceil(segment / qpb - kBarEpsilon));
     if (last || bar + bars > barIndex) {
       return timeAtQuarters(q + static_cast<double>(barIndex - bar) * qpb);
     }
@@ -154,6 +188,10 @@ Flicks TempoMap::barStart(std::int64_t barIndex) const noexcept {
     q += segment;
   }
   return 0;
+}
+
+Flicks remapTime(const TempoMap& from, const TempoMap& to, Flicks time) noexcept {
+  return to.timeAtQuarters(from.quartersAt(time));
 }
 
 // --- Projeto ----------------------------------------------------------------
@@ -297,7 +335,10 @@ double fadeOutGain(const Fade& fade, Flicks remaining) noexcept {
 }
 
 double automationValue(const AutomationLane& lane, Flicks time) noexcept {
-  const auto& pts = lane.points;
+  return automationValue(lane.points, time);
+}
+
+double automationValue(std::span<const AutomationPoint> pts, Flicks time) noexcept {
   if (pts.empty()) {
     return 0.0;
   }
@@ -316,6 +357,98 @@ double automationValue(const AutomationLane& lane, Flicks time) noexcept {
   }
   const double x = static_cast<double>(time - a.time) / static_cast<double>(b.time - a.time);
   return a.value + (b.value - a.value) * curveValue(a.curve, x);
+}
+
+std::vector<AutomationPoint> overwriteAutomation(std::span<const AutomationPoint> old, Flicks from,
+                                                 Flicks to,
+                                                 std::span<const AutomationPoint> recorded,
+                                                 Flicks glide) {
+  to = std::max(to, from);
+  glide = std::max<Flicks>(glide, 0);
+  std::vector<AutomationPoint> out;
+  out.reserve(old.size() + recorded.size() + 2);
+  for (const AutomationPoint& p : old) {
+    if (p.time < from) {
+      out.push_back(p);
+    }
+  }
+  if (!old.empty()) {
+    out.push_back(AutomationPoint{from, automationValue(old, from), CurveShape::Linear});
+  }
+  for (AutomationPoint p : recorded) {
+    p.time = std::clamp(p.time, from, to);
+    p.value = std::clamp(p.value, 0.0, 1.0);
+    p.curve = CurveShape::Linear;
+    out.push_back(p);
+  }
+  if (!old.empty()) {
+    const Flicks back = to + glide;
+    out.push_back(AutomationPoint{back, automationValue(old, back), CurveShape::Linear});
+    for (const AutomationPoint& p : old) {
+      if (p.time > back) {
+        out.push_back(p);
+      }
+    }
+  }
+  std::stable_sort(out.begin(), out.end(), [](const AutomationPoint& a, const AutomationPoint& b) {
+    return a.time < b.time;
+  });
+  return out;
+}
+
+std::vector<AutomationPoint> thinAutomation(std::span<const AutomationPoint> points,
+                                            double tolerance) {
+  const std::size_t n = points.size();
+  if (n < 3) {
+    return {points.begin(), points.end()};
+  }
+  // Douglas-Peucker sem recursão, na vertical (o tempo não tem erro).
+  std::vector<char> keep(n, 0);
+  keep.front() = 1;
+  keep.back() = 1;
+  std::vector<std::pair<std::size_t, std::size_t>> stack{{0, n - 1}};
+  while (!stack.empty()) {
+    const auto [a, b] = stack.back();
+    stack.pop_back();
+    if (b <= a + 1) {
+      continue;
+    }
+    const AutomationPoint& pa = points[a];
+    const AutomationPoint& pb = points[b];
+    std::size_t worst = 0;
+    double worstError = -1.0;
+    for (std::size_t i = a + 1; i < b; ++i) {
+      double error = 0.0;
+      // Curva que não é reta, degrau ou ponto no mesmo instante: fica.
+      if (points[i].curve != CurveShape::Linear || pa.time == pb.time ||
+          points[i].time == points[i - 1].time || points[i].time == points[i + 1].time) {
+        error = 2.0;
+      } else {
+        const double x =
+            static_cast<double>(points[i].time - pa.time) / static_cast<double>(pb.time - pa.time);
+        error = std::fabs(points[i].value - (pa.value + (pb.value - pa.value) * x));
+      }
+      if (error > worstError) {
+        worstError = error;
+        worst = i;
+      }
+    }
+    if (pa.curve != CurveShape::Linear) {
+      worstError = 2.0;  // o segmento a..b deixaria de seguir a curva de a
+    }
+    if (worstError > tolerance) {
+      keep[worst] = 1;
+      stack.emplace_back(a, worst);
+      stack.emplace_back(worst, b);
+    }
+  }
+  std::vector<AutomationPoint> out;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (keep[i] != 0) {
+      out.push_back(points[i]);
+    }
+  }
+  return out;
 }
 
 }  // namespace naar::model
