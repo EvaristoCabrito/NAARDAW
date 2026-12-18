@@ -1,0 +1,13 @@
+#pragma once
+
+// Nome, empresa e versão do NAAR. O CMake gera este arquivo a partir de
+// src/core/naar_version.h.in, com a versão do project() do CMakeLists.txt da
+// raiz. O código e as informações de versão dos .exe (app/version_info.rc) usam
+// os mesmos valores.
+
+#define NAAR_PRODUCT_NAME "NAAR DAW"
+#define NAAR_COMPANY_NAME "Unlimited Data Games"
+#define NAAR_VERSION "@PROJECT_VERSION@"
+#define NAAR_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define NAAR_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define NAAR_VERSION_PATCH @PROJECT_VERSION_PATCH@

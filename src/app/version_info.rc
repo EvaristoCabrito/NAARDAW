@@ -1,0 +1,47 @@
+// Informações de versão dos executáveis do NAAR (Propriedades > Detalhes no
+// Explorer e a descrição no Gerenciador de Tarefas). NAAR_RC_FILE, definido em
+// src/CMakeLists.txt, escolhe a descrição de cada executável.
+
+#include <winver.h>
+
+#include "naar_version.h"
+
+#if NAAR_RC_FILE == 1
+#define NAAR_FILE_DESCRIPTION NAAR_PRODUCT_NAME
+#define NAAR_FILE_NAME "naar.exe"
+#elif NAAR_RC_FILE == 2
+#define NAAR_FILE_DESCRIPTION "NAAR DAW - varredura de plugins"
+#define NAAR_FILE_NAME "naar-scan.exe"
+#elif NAAR_RC_FILE == 3
+#define NAAR_FILE_DESCRIPTION "NAAR DAW - plugin isolado"
+#define NAAR_FILE_NAME "naar-plughost.exe"
+#else
+#error "NAAR_RC_FILE precisa ser 1, 2 ou 3"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION NAAR_VERSION_MAJOR, NAAR_VERSION_MINOR, NAAR_VERSION_PATCH, 0
+PRODUCTVERSION NAAR_VERSION_MAJOR, NAAR_VERSION_MINOR, NAAR_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", NAAR_COMPANY_NAME
+      VALUE "FileDescription", NAAR_FILE_DESCRIPTION
+      VALUE "FileVersion", NAAR_VERSION
+      VALUE "OriginalFilename", NAAR_FILE_NAME
+      VALUE "ProductName", NAAR_PRODUCT_NAME
+      VALUE "ProductVersion", NAAR_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END

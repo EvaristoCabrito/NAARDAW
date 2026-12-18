@@ -206,6 +206,7 @@ class Studio {
   std::vector<SessionRecord> crashed_;
   bool askRecover_ = false;
   bool askOffline_ = false;
+  bool askAbout_ = false;
   std::string message_;  // caixa de aviso
 
   // Teclado musical.

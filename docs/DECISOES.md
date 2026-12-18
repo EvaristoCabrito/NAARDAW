@@ -524,3 +524,17 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
   - todo módulo na lista de bloqueio da varredura, mesmo sem a marca.
 - Ligar ou desligar "Isolado" pode ser desfeito. O plugin abre de novo do outro jeito, com o estado de agora.
 - Queda: o slot fica mudo e mostra "plugin caiu" no Inspetor, no Mixer e no cabeçalho da trilha. "Recarregar" abre o plugin de novo (isolado, se era) com o último estado salvo no projeto.
+
+### D-064 · Versão 0.1.0 e créditos
+
+A especificação só numera a versão 1.0, na etapa 10. Com as etapas 0 a 4 prontas, o usuário pediu que o estado atual se chamasse versão 0.1, com o crédito "NAAR DAW by Unlimited Data Games".
+
+- A versão fica no `project()` do `CMakeLists.txt` da raiz: 0.1.0. O CMake gera o `naar_version.h` a partir de `src/core/naar_version.h.in`, com o nome do produto (NAAR DAW), a empresa (Unlimited Data Games) e a versão.
+- O mesmo cabeçalho alimenta:
+  - o Sobre (Ajuda > Sobre o NAAR DAW), que mostra "NAAR DAW by Unlimited Data Games" e a versão;
+  - o título da janela;
+  - o log de abertura;
+  - o nome, o fabricante e a versão que os hosts VST3 e CLAP informam aos plugins (o CLAP antes dizia "0.4", escrito à mão);
+  - as informações de versão de `naar.exe`, `naar-scan.exe` e `naar-plughost.exe` (`src/app/version_info.rc`), que aparecem nas propriedades do arquivo e no Gerenciador de Tarefas.
+- `tests/unit/version_test.cpp` confere o texto dos créditos e as informações de versão dos três executáveis.
+- A pasta de dados continua `%LOCALAPPDATA%\NAAR`, e o formato `.naar` não muda.

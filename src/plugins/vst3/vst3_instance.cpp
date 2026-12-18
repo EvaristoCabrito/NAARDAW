@@ -43,6 +43,7 @@
 #include "core/log.h"
 #include "core/log_codes.h"
 #include "core/spsc_queue.h"
+#include "naar_version.h"
 #include "plugins/guarded_call.h"
 #include "plugins/vst3/vst3_param_changes.h"
 
@@ -80,7 +81,7 @@ std::string crashText(std::uint32_t code) {
 class NaarHostApplication final : public HostApplication {
  public:
   tresult PLUGIN_API getName(String128 name) override {
-    const char16_t text[] = u"NAAR";
+    const char16_t text[] = u"" NAAR_PRODUCT_NAME;
     std::memcpy(name, text, sizeof(text));
     return kResultTrue;
   }

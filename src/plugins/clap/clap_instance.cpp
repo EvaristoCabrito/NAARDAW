@@ -36,6 +36,7 @@
 #include "core/log.h"
 #include "core/log_codes.h"
 #include "core/spsc_queue.h"
+#include "naar_version.h"
 #include "plugins/guarded_call.h"
 
 namespace naar::plugins::clap {
@@ -236,10 +237,10 @@ class ClapInstance final : public IPluginInstance {
     mainThread_ = GetCurrentThreadId();
     host_.clap_version = CLAP_VERSION;
     host_.host_data = this;
-    host_.name = "NAAR";
-    host_.vendor = "NAAR";
+    host_.name = NAAR_PRODUCT_NAME;
+    host_.vendor = NAAR_COMPANY_NAME;
     host_.url = "https://github.com/EvaristoCabrito/NAARDAW";
-    host_.version = "0.4";
+    host_.version = NAAR_VERSION;
     host_.get_extension = &ClapInstance::hostGetExtension;
     host_.request_restart = [](const clap_host_t* h) { self(h)->restartRequested_ = true; };
     host_.request_process = [](const clap_host_t*) {};

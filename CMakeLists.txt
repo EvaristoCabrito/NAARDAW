@@ -8,7 +8,7 @@ if(NAAR_PROFILE)
   list(APPEND VCPKG_MANIFEST_FEATURES "profile")
 endif()
 
-project(naar VERSION 0.0.0 DESCRIPTION "DAW e editor de vídeo" LANGUAGES CXX)
+project(naar VERSION 0.1.0 DESCRIPTION "DAW e editor de vídeo" LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "A etapa atual só compila com MSVC 2022 (seção 2 da espec).")

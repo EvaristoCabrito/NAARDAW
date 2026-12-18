@@ -19,6 +19,7 @@
 #include "platform/win/file_dialog.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
+#include "naar_version.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "sandbox/sandboxed_instance.h"
 #include "ui/computer_keyboard.h"
@@ -513,11 +514,12 @@ bool Studio::confirmClose() {
 }
 
 std::wstring Studio::windowTitle() const {
+  std::wstring product = platform::fromUtf8(NAAR_PRODUCT_NAME);
   if (session_ == nullptr) {
-    return L"NAAR";
+    return product;
   }
-  return platform::fromUtf8(session_->displayName()) + (session_->dirty() ? L"*" : L"") +
-         L" — NAAR";
+  return platform::fromUtf8(session_->displayName()) + (session_->dirty() ? L"*" : L"") + L" — " +
+         product;
 }
 
 void Studio::runDeferred() {
@@ -820,6 +822,12 @@ void Studio::drawMenu() {
     }
     ImGui::EndMenu();
   }
+  if (ImGui::BeginMenu("Ajuda")) {
+    if (ImGui::MenuItem("Sobre o " NAAR_PRODUCT_NAME)) {
+      askAbout_ = true;
+    }
+    ImGui::EndMenu();
+  }
   ImGui::EndMainMenuBar();
 }
 
@@ -995,6 +1003,10 @@ void Studio::drawModals() {
     ImGui::OpenPopup("Mídia offline");
     askOffline_ = false;
   }
+  if (askAbout_) {
+    ImGui::OpenPopup("Sobre o " NAAR_PRODUCT_NAME);
+    askAbout_ = false;
+  }
   if (!message_.empty() && !ImGui::IsPopupOpen("Aviso")) {
     ImGui::OpenPopup("Aviso");
   }
@@ -1052,6 +1064,17 @@ void Studio::drawModals() {
       ImGui::PopID();
     }
     if (offline.empty() || ImGui::Button("Continuar sem eles")) {
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopupModal("Sobre o " NAAR_PRODUCT_NAME, nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(NAAR_PRODUCT_NAME " by " NAAR_COMPANY_NAME);
+    ImGui::TextUnformatted("Versão " NAAR_VERSION);
+    ImGui::TextDisabled("DAW e editor de vídeo para Windows.");
+    if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

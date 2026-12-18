@@ -9,6 +9,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "naar_version.h"
 #include "platform/win/crash.h"
 #include "platform/win/main_window.h"
 #include "platform/win/paths.h"
@@ -119,8 +120,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   naar::log::Config logConfig;
   logConfig.dir = dataDir / L"logs";
   naar::log::start(logConfig);
-  naar::log::info("NAAR {} iniciando ({:.1f} ms desde a criação do processo)", NAAR_VERSION,
-                  naar::platform::msSinceProcessStart());
+  naar::log::info(NAAR_PRODUCT_NAME " {} iniciando ({:.1f} ms desde a criação do processo)",
+                  NAAR_VERSION, naar::platform::msSinceProcessStart());
   if (!options.unknown.empty()) {
     naar::log::warn("Argumentos ignorados: {}", naar::platform::toUtf8(options.unknown));
   }

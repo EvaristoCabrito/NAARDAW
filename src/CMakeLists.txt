@@ -6,12 +6,23 @@ add_library(naar_core STATIC
   core/rt_check.h core/rt_check.cpp
   core/mutex.h
   core/profile.h)
-target_include_directories(naar_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(naar_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_BINARY_DIR}/generated)
 naar_target_defaults(naar_core)
 naar_no_rtti(naar_core)
 if(NAAR_PROFILE)
   target_link_libraries(naar_core PUBLIC Tracy::TracyClient)
 endif()
+
+# Nome, empresa e versão (do project() da raiz), para o código e os .rc.
+configure_file(core/naar_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/naar_version.h @ONLY)
+
+# Informações de versão de um executável: 1 naar.exe, 2 naar-scan.exe,
+# 3 naar-plughost.exe (app/version_info.rc).
+function(naar_version_info target kind)
+  target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app/version_info.rc)
+  target_compile_definitions(${target} PRIVATE NAAR_RC_FILE=${kind})
+endfunction()
 
 # Substituição de operator new/delete do verificador da thread de áudio.
 # OBJECT: os objetos entram direto em cada executável, antes da CRT.
@@ -82,6 +93,7 @@ naar_target_defaults(naar_scanner)
 add_executable(naar-scan scanner/scan_main.cpp)
 target_link_libraries(naar-scan PRIVATE naar_scanner naar_plugins naar_platform)
 naar_target_defaults(naar-scan)
+naar_version_info(naar-scan 2)
 
 # --- sandbox: plugins isolados em naar-plughost.exe (seção 6) ---------------
 # Janela do editor de um plugin: usada pelo NAAR e pelo naar-plughost.exe.
@@ -100,6 +112,7 @@ add_executable(naar-plughost sandbox/plughost_main.cpp app/naar.manifest)
 target_link_libraries(naar-plughost PRIVATE naar_sandbox naar_plugin_window naar_plugins
   naar_platform avrt ole32)
 naar_target_defaults(naar-plughost)
+naar_version_info(naar-plughost 3)
 
 # --- audio: motor, grafo, streaming de disco e leitura de mídia -------------
 add_library(naar_audio STATIC
@@ -155,7 +168,7 @@ target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui 
   imgui::imgui dwmapi)
 # naar-scan.exe e naar-plughost.exe ficam ao lado de naar.exe (mesma pasta de saída).
 add_dependencies(naar naar-scan naar-plughost)
-target_compile_definitions(naar PRIVATE NAAR_VERSION="${PROJECT_VERSION}")
+naar_version_info(naar 1)
 # dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
 # (MMCSS), winmm.dll (entradas MIDI) e ksuser.dll (Kernel Streaming) só quando
 # o áudio liga.

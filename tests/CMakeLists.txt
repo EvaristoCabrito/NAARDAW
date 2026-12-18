@@ -18,10 +18,18 @@ add_executable(naar_unit_tests
   unit/model_test.cpp
   unit/engine_test.cpp
   unit/shortcuts_test.cpp
-  unit/audio_controller_test.cpp)
+  unit/audio_controller_test.cpp
+  unit/version_test.cpp)
 target_link_libraries(naar_unit_tests PRIVATE naar_rtcheck naar_core naar_platform naar_plugins
   naar_scanner naar_audio naar_studio naar_test_support vst3::pluginterfaces doctest::doctest)
 naar_target_defaults(naar_unit_tests)
+# Os executáveis cujas informações de versão o version_test.cpp confere.
+target_compile_definitions(naar_unit_tests PRIVATE
+  NAAR_EXE_PATH="$<TARGET_FILE:naar>"
+  NAAR_SCAN_EXE_PATH="$<TARGET_FILE:naar-scan>"
+  NAAR_PLUGHOST_EXE_PATH="$<TARGET_FILE:naar-plughost>")
+target_link_libraries(naar_unit_tests PRIVATE version)
+add_dependencies(naar_unit_tests naar naar-scan naar-plughost)
 add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)
 
 # --- Testes de integração: o naar.exe de verdade ----------------------------

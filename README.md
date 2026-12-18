@@ -1,6 +1,8 @@
-# NAAR
+# NAAR DAW
 
-DAW e editor de vídeo leve para Windows. Especificação: [docs/ESPEC.md](docs/ESPEC.md).
+NAAR DAW by Unlimited Data Games. DAW e editor de vídeo leve para Windows. Especificação: [docs/ESPEC.md](docs/ESPEC.md).
+
+Versão 0.1.0: etapas 0 a 4 da especificação (fundação; áudio e VST3; timeline de áudio e mixer; dispositivos e MIDI externo; CLAP e isolamento de plugins). Gravação, MIDI e automação vêm na etapa 5, e o vídeo na etapa 6.
 
 ## Compilar
 
