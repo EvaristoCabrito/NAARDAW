@@ -12,7 +12,8 @@ namespace naar::audio {
 namespace {
 
 constexpr std::uint32_t kParamsPerInsert = 512;
-constexpr std::uint32_t kLiveEvents = 512;  // por callback (e por bloco)
+constexpr std::uint32_t kLiveEvents = 512;   // por callback (e por bloco)
+constexpr std::uint32_t kNodeEvents = 1024;  // por bloco: clips + ao vivo
 constexpr std::size_t kLiveParams = 256;
 
 struct Edge {
@@ -242,9 +243,45 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
       node->lanes.push_back(std::move(cl));
     }
 
-    // Clips.
+    // Notas dos clips MIDI, para os instrumentos da cadeia.
+    const bool hasInstrument = std::any_of(node->inserts.begin(), node->inserts.end(),
+                                           [](const InsertSlot& s) { return s.instrument; });
+    if (hasInstrument) {
+      node->eventStorage.assign(kNodeEvents, plugins::PluginEvent{});
+      node->events.data = node->eventStorage.data();
+      node->events.capacity = kNodeEvents;
+      for (const model::Clip& c : t.clips) {
+        if (c.kind != model::ClipKind::Midi) {
+          continue;
+        }
+        // Toca a nota que começa dentro do clip; solta no fim dela ou do clip.
+        for (const model::MidiNote& note : c.notes) {
+          const Flicks at = c.origin() + note.start;
+          if (at < c.start || at >= c.end()) {
+            continue;
+          }
+          const std::int64_t on = flicksToSamples(at, rate);
+          const std::int64_t off =
+              std::max(flicksToSamples(std::min(at + note.length, c.end()), rate), on + 1);
+          const auto ch = static_cast<std::uint8_t>(note.channel);
+          const auto key = static_cast<std::uint8_t>(note.key);
+          node->noteEvents.push_back(
+              {on, true, ch, key, static_cast<float>(note.velocity) / 127.0f});
+          node->noteEvents.push_back({off, false, ch, key, 0.0f});
+        }
+      }
+      std::stable_sort(node->noteEvents.begin(), node->noteEvents.end(),
+                       [](const ClipNoteEvent& a, const ClipNoteEvent& b) {
+                         return a.t != b.t ? a.t < b.t : (!a.on && b.on);
+                       });
+    }
+
+    // Clips de áudio.
     if (t.kind == model::TrackKind::Audio && in.streamer != nullptr) {
       for (const model::Clip& c : t.clips) {
+        if (c.kind != model::ClipKind::Audio) {
+          continue;
+        }
         const model::Media* m = p.findMedia(c.media);
         if (m == nullptr || (in.mediaOnline && !in.mediaOnline(c.media))) {
           continue;

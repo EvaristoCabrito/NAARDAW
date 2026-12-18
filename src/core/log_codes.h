@@ -13,7 +13,11 @@ inline constexpr std::uint32_t kCodeAudioTimeout = 1001;
 inline constexpr std::uint32_t kCodePluginCrashed = 1002;
 // Plugin devolveu NaN ou infinito; a saída do bloco foi zerada. a: canal.
 inline constexpr std::uint32_t kCodePluginNonFinite = 1003;
-// Fila de parâmetros ou eventos cheia; o item foi descartado. a: id.
+// Fila de parâmetros ou eventos cheia; o item foi descartado. a: id. b: a
+// fila (0 parâmetros dentro do plugin, 1 eventos dentro do plugin, 2
+// parâmetros da interface, 3 eventos ao vivo, 4 automação, 5 e 6
+// controladores MIDI, 7 grafos aposentados, 8 eventos do instrumento de uma
+// trilha).
 inline constexpr std::uint32_t kCodeQueueFull = 1004;
 
 }  // namespace naar::log

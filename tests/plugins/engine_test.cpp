@@ -1,5 +1,6 @@
 // Motor com plugins VST3 de verdade: compensação de latência, saída inválida,
-// teclado do computador, troca de grafo e MIDI externo (etapa 3).
+// teclado do computador, troca de grafo e MIDI externo (etapa 3); clips MIDI
+// (etapa 5).
 
 #include <doctest/doctest.h>
 
@@ -383,4 +384,114 @@ TEST_CASE("MIDI externo: CC mapeado vira parâmetro no ponto certo, não chega c
   rig.run();
   CHECK(rig.engine.currentGraph()->liveParamCount == 2);
   CHECK(rig.run() >= 0);  // ganho de volta a 1
+}
+namespace {
+
+// Começos de som: amostra diferente de zero depois de pelo menos `gap`
+// amostras de silêncio.
+std::vector<std::size_t> onsets(const Stereo& s, std::size_t gap) {
+  std::vector<std::size_t> out;
+  std::size_t quiet = gap;
+  for (std::size_t i = 0; i < s.left.size(); ++i) {
+    if (s.left[i] != 0.0f) {
+      if (quiet >= gap) {
+        out.push_back(i);
+      }
+      quiet = 0;
+    } else {
+      ++quiet;
+    }
+  }
+  return out;
+}
+
+Id addMidiClip(PluginFixture& f, Id track, Flicks length, const std::vector<MidiNote>& notes) {
+  Transaction tx(f.project, "clip MIDI");
+  Clip c;
+  c.kind = ClipKind::Midi;
+  c.length = length;
+  c.notes = notes;
+  return edits::addClip(tx, track, c);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "critério 3, no motor: com o andamento mudando no meio, cada nota MIDI toca na amostra do "
+    "seu lugar no compasso") {
+  PluginFixture f;
+  const Id t = instrumentTrack(f);
+  // 120 bpm: semínima = 0,5 s. Uma nota curta a cada semínima, por 6 compassos.
+  constexpr Flicks kQuarter = kFlicksPerSecond / 2;
+  std::vector<MidiNote> notes;
+  notes.reserve(24);
+  for (int i = 0; i < 24; ++i) {
+    notes.push_back({kNoId, i * kQuarter, kQuarter / 4, 48 + i, 100, 0});
+  }
+  const Id clip = addMidiClip(f, t, 24 * kQuarter, notes);
+  const auto quartersOf = [&] {
+    std::vector<double> q;
+    const Clip& c = *f.project.clip(clip);
+    q.reserve(c.notes.size());
+    for (const MidiNote& n : c.notes) {
+      q.push_back(f.project.settings.tempo.quartersAt(c.origin() + n.start));
+    }
+    return q;
+  };
+  const std::vector<double> before = quartersOf();
+  {
+    // Compasso 3 em diante a 90 bpm; o começo a 150.
+    Transaction tx(f.project, "andamento");
+    const std::size_t i = edits::addTempoPoint(tx, f.project.settings.tempo.barStart(3));
+    edits::setTempoPoint(tx, i, 90.0, 4, 4);
+    edits::setTempoPoint(tx, 0, 150.0, 4, 4);
+  }
+  const std::vector<double> after = quartersOf();
+  REQUIRE(after.size() == before.size());
+  for (std::size_t i = 0; i < after.size(); ++i) {
+    CHECK(after[i] == doctest::Approx(before[i]).epsilon(1e-9));
+  }
+
+  const TempoMap& tempo = f.project.settings.tempo;
+  const auto expected = [&](std::size_t i) {
+    return flicksToSamples(tempo.timeAtQuarters(static_cast<double>(i)), kRate);
+  };
+  const auto frames = static_cast<std::size_t>(expected(24) + kRate / 2);
+  const Stereo out = render(f.project, frames, f.options());
+  const std::vector<std::size_t> found = onsets(out, 64);
+  REQUIRE(found.size() == 24);
+  for (std::size_t i = 0; i < found.size(); ++i) {
+    CAPTURE(i);
+    CHECK(static_cast<std::int64_t>(found[i]) == expected(i));
+  }
+}
+
+TEST_CASE("clips MIDI: a nota que atravessa a volta do loop é solta na volta; desligado sem som") {
+  PluginFixture f;
+  const Id t = instrumentTrack(f);
+  // Loop de 1 s; a nota começa em 0,75 s e duraria 0,5 s.
+  addMidiClip(f, t, 2 * kFlicksPerSecond,
+              {{kNoId, kFlicksPerSecond * 3 / 4, kFlicksPerSecond / 2, 60, 100, 0}});
+  RenderOptions o = f.options();
+  o.loop = {true, 0, kRate};
+  const Stereo out = render(f.project, std::size_t{2} * kRate, o);
+  const auto from = static_cast<std::size_t>(kRate * 3 / 4);
+  CHECK(out.left[from] != 0.0f);
+  // Depois da volta (1 s), silêncio até a nota tocar de novo (1,75 s).
+  float after = 0.0f;
+  for (std::size_t i = kRate + kBlock; i < static_cast<std::size_t>(kRate) + from; ++i) {
+    after = std::max(after, std::fabs(out.left[i]));
+  }
+  CHECK(after == 0.0f);
+  CHECK(out.left[static_cast<std::size_t>(kRate) + from] != 0.0f);
+
+  // Instrumento sem clip: nenhum som; trilha sem instrumento ignora as notas.
+  PluginFixture g;
+  Id plain = kNoId;
+  {
+    Transaction tx(g.project, "trilha");
+    plain = edits::addTrack(tx, TrackKind::Audio, "Sem instrumento", 0);
+  }
+  addMidiClip(g, plain, kFlicksPerSecond, {{kNoId, 0, kFlicksPerSecond / 2, 60, 100, 0}});
+  CHECK(peak(render(g.project, kRate, g.options())) == 0.0f);
 }

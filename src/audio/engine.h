@@ -157,6 +157,10 @@ class Engine final : public platform::IAudioCallback {
                     std::int64_t now) noexcept;
   void runGraph(CompiledGraph& g, std::uint32_t frames) noexcept;
   void readClips(Node& node) noexcept;
+  // Eventos do bloco para os instrumentos: notas dos clips (soltando o que
+  // ficou soando se o tempo pulou, parou ou o grafo mudou) e, na trilha do
+  // teclado, os eventos ao vivo. Ordenados por deslocamento.
+  void gatherEvents(Node& node) noexcept;
   void runInserts(Node& node) noexcept;
   void mixInputs(Node& node) noexcept;
   void applyFader(Node& node) noexcept;

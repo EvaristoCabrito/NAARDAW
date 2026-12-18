@@ -6,6 +6,7 @@
 // suavizados, linhas de atraso, medidores) fica nos nós e só a thread de
 // áudio (ou o worker que processa o nó) escreve.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -101,6 +102,44 @@ struct CompiledLane {
   double valueAt(std::int64_t t) const noexcept;
 };
 
+// Nota de um clip MIDI já no tempo da timeline (etapa 5). No mesmo instante,
+// os soltar vêm antes dos tocar (a mesma tecla repetida toca de novo).
+struct ClipNoteEvent {
+  std::int64_t t = 0;  // amostras
+  bool on = false;
+  std::uint8_t channel = 0;
+  std::uint8_t key = 0;
+  float velocity = 0.0f;
+};
+
+// Teclas soando num instrumento por causa dos clips: 16 canais x 128.
+struct SoundingNotes {
+  std::array<std::uint64_t, 32> bits{};
+
+  static std::size_t word(int channel, int key) noexcept {
+    return static_cast<std::size_t>(channel * 2 + key / 64);
+  }
+  static std::uint64_t bit(int key) noexcept { return std::uint64_t{1} << (key % 64); }
+  bool test(int channel, int key) const noexcept {
+    return (bits[word(channel, key)] & bit(key)) != 0;
+  }
+  void set(int channel, int key, bool on) noexcept {
+    if (on) {
+      bits[word(channel, key)] |= bit(key);
+    } else {
+      bits[word(channel, key)] &= ~bit(key);
+    }
+  }
+  bool any() const noexcept {
+    for (const std::uint64_t w : bits) {
+      if (w != 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
 struct Node {
   NodeKind kind = NodeKind::Track;
   std::uint64_t trackId = 0;
@@ -121,6 +160,16 @@ struct Node {
   bool audible = true;    // mudo/solo resolvidos na compilação
   bool needsPre = false;  // algum envio pré-fader lê daqui
   bool receivesKeyboard = false;
+
+  // MIDI para os instrumentos da cadeia (etapa 5): notas dos clips, e os
+  // eventos deste bloco (clips + ao vivo, por deslocamento). Sem instrumento
+  // na cadeia, events.capacity == 0.
+  std::vector<ClipNoteEvent> noteEvents;  // por t
+  std::vector<plugins::PluginEvent> eventStorage;
+  plugins::EventBuffer events;
+  SoundingNotes sounding;         // estado da thread de áudio
+  std::int64_t nextNotePos = -1;  // onde o próximo bloco começa se o tempo não pular
+  bool releaseSounding = false;   // grafo novo: soltar o que o anterior deixou soando
 
   std::uint32_t chainLatency = 0;
   std::uint32_t inLatency = 0;
@@ -157,7 +206,7 @@ struct CompiledGraph {
   // Eventos ao vivo (teclado do computador e MIDI externo) do callback em
   // curso, por deslocamento desde o início dele; e os que caem no bloco
   // processado agora (deslocamento desde o início do bloco). Só a trilha
-  // marcada (receivesKeyboard) recebe.
+  // marcada (receivesKeyboard) recebe, junto com as notas dos clips dela.
   plugins::EventBuffer liveEvents;
   plugins::EventBuffer blockEvents;
   std::vector<CompiledMidiControl> midiControls;

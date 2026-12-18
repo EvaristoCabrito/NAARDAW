@@ -273,7 +273,22 @@ void Engine::applyCommands() noexcept {
   while (commands_.tryPop(c)) {
     switch (c.type) {
       case Command::Type::Graph: {
-        CompiledGraph* old = current_.exchange(c.graph, std::memory_order_acq_rel);
+        CompiledGraph* old = current_.load(std::memory_order_relaxed);
+        if (old != nullptr) {
+          // As teclas que os clips deixaram soando passam para o nó novo da
+          // mesma trilha, que as solta no primeiro bloco.
+          for (const auto& prev : old->nodes) {
+            if (!prev->sounding.any()) {
+              continue;
+            }
+            if (Node* next = c.graph->findNode(prev->trackId);
+                next != nullptr && next->events.capacity > 0) {
+              next->sounding = prev->sounding;
+              next->releaseSounding = true;
+            }
+          }
+        }
+        current_.store(c.graph, std::memory_order_release);
         if (old != nullptr && !retired_.tryPush(old)) {
           // A interface não recolheu os anteriores: o grafo vaza em vez de
           // ser destruído na thread de áudio.
@@ -688,8 +703,78 @@ void Engine::emitAutomation(Node& node) noexcept {
   }
 }
 
+void Engine::gatherEvents(Node& node) noexcept {
+  using T = plugins::PluginEvent::Type;
+  if (node.events.capacity == 0) {
+    return;
+  }
+  node.events.clear();
+  const auto push = [&](const plugins::PluginEvent& e) {
+    if (!node.events.push(e)) {
+      log::code(log::kCodeQueueFull, e.data1, 8);
+    }
+  };
+  const std::int64_t pos = blockPos_;
+  const auto n = static_cast<std::int64_t>(blockFrames_);
+  // Tempo pulou (posicionar, volta do loop), parou ou o grafo mudou: solta.
+  if (node.sounding.any() && (!rolling_ || node.releaseSounding || pos != node.nextNotePos)) {
+    for (int ch = 0; ch < 16; ++ch) {
+      for (int key = 0; key < 128; ++key) {
+        if (node.sounding.test(ch, key)) {
+          push({T::NoteOff, static_cast<std::uint8_t>(ch), static_cast<std::uint8_t>(key), 0, 0.0f,
+                -1});
+        }
+      }
+    }
+    node.sounding = SoundingNotes{};
+  }
+  node.releaseSounding = false;
+  if (rolling_ && !node.noteEvents.empty()) {
+    // Primeiro evento em pos ou depois (busca binária, sem alocar).
+    std::size_t lo = 0;
+    std::size_t hi = node.noteEvents.size();
+    while (lo < hi) {
+      const std::size_t mid = (lo + hi) / 2;
+      if (node.noteEvents[mid].t < pos) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (std::size_t i = lo; i < node.noteEvents.size() && node.noteEvents[i].t < pos + n; ++i) {
+      const ClipNoteEvent& e = node.noteEvents[i];
+      const auto offset = static_cast<std::int32_t>(e.t - pos);
+      if (e.on) {
+        push({T::NoteOn, e.channel, e.key, offset, e.velocity, -1});
+        node.sounding.set(e.channel, e.key, true);
+      } else if (node.sounding.test(e.channel, e.key)) {
+        // Só solta o que tocou (a nota que começou antes de posicionar fica muda).
+        push({T::NoteOff, e.channel, e.key, offset, 0.0f, -1});
+        node.sounding.set(e.channel, e.key, false);
+      }
+    }
+  }
+  node.nextNotePos = rolling_ ? pos + n : -1;
+  if (node.receivesKeyboard) {
+    CompiledGraph* g = current_.load(std::memory_order_relaxed);
+    for (std::uint32_t i = 0; i < g->blockEvents.count; ++i) {
+      push(g->blockEvents.data[i]);
+    }
+    // Junta as duas listas por deslocamento (estável; poucas por bloco).
+    plugins::PluginEvent* e = node.events.data;
+    for (std::uint32_t i = 1; i < node.events.count; ++i) {
+      const plugins::PluginEvent x = e[i];
+      std::uint32_t j = i;
+      while (j > 0 && e[j - 1].sampleOffset > x.sampleOffset) {
+        e[j] = e[j - 1];
+        --j;
+      }
+      e[j] = x;
+    }
+  }
+}
+
 void Engine::runInserts(Node& node) noexcept {
-  CompiledGraph* g = current_.load(std::memory_order_relaxed);
   emitAutomation(node);
   const auto n = static_cast<int>(blockFrames_);
   for (InsertSlot& ins : node.inserts) {
@@ -699,7 +784,7 @@ void Engine::runInserts(Node& node) noexcept {
     b.outputs = node.scratch;
     b.numOutputChannels = 2;
     b.numFrames = n;
-    b.inEvents = node.receivesKeyboard && ins.instrument ? &g->blockEvents : nullptr;
+    b.inEvents = ins.instrument && node.events.capacity > 0 ? &node.events : nullptr;
     b.inParams = &ins.params;
     b.transport = &transport_;
     ins.plugin->process(b);
@@ -784,9 +869,9 @@ void Engine::processNode(Node& node) noexcept {
   } else {
     mixInputs(node);
   }
-  CompiledGraph* g = current_.load(std::memory_order_relaxed);
-  const bool inputActive = peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f ||
-                           (node.receivesKeyboard && g->blockEvents.count > 0);
+  gatherEvents(node);
+  const bool inputActive =
+      peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f || node.events.count > 0;
   if (inputActive) {
     node.silentSamples = 0;
     node.suspended = false;
