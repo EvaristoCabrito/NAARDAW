@@ -66,6 +66,10 @@ class IPluginInstance {
   // setParam(), para "aprender" um controlador MIDI: (contagem << 32) | id;
   // 0 = nenhum ainda. Qualquer thread.
   virtual std::uint64_t lastEdit() const = 0;
+  // O plugin pediu para ser processado (CLAP request_process/request_flush,
+  // por exemplo uma edição no editor): o motor acorda a trilha que dormia em
+  // silêncio. Qualquer thread; devolve o pedido e o zera.
+  virtual bool takeProcessRequest() noexcept { return false; }
 
   // Aplica na interface o que veio do processador (parâmetros de saída) e
   // atende pedidos pendentes do plugin. Chamar periodicamente na thread da

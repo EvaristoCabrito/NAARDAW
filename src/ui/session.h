@@ -127,6 +127,19 @@ class Session {
   // Done: a calibração medida (já aplicada ao motor).
   std::int64_t calibrationValue() const { return calibrationValue_; }
 
+  // --- Automação (etapa 5) ---------------------------------------------------
+  // Faixas em Write, Touch ou Latch gravam enquanto o transporte anda (D-071).
+  // A interface chama automationTouch a cada quadro em que o controle está
+  // pego, com o valor normalizado (0..1); sem toque por um instante, ele é
+  // solto. Parâmetros de plugin são vistos sozinhos (lastEdit do plugin).
+  // Parar grava tudo num passo de desfazer ("Gravar automação").
+  void automationTouch(model::Id track, const model::AutomationTarget& target, double value);
+  void automationRelease(model::Id track, const model::AutomationTarget& target);
+  // O alvo está sendo escrito: o controle não muda o valor fixo da trilha.
+  bool automationWriting(model::Id track, const model::AutomationTarget& target) const;
+  // Volta à curva antiga depois do trecho gravado.
+  static constexpr Flicks kAutomationGlide = kFlicksPerSecond / 10;
+
   // Trilha que recebe o teclado do computador (instrumentos).
   model::Id keyboardTrack() const { return keyboardTrack_; }
   void setKeyboardTrack(model::Id track);
@@ -212,6 +225,16 @@ class Session {
   // Gravação: espera o motor soltar a sessão e põe os clips.
   bool finishRecording(bool wait);
   void checkCalibration();
+  // Clips MIDI das notas gravadas (dentro da transação "Gravar").
+  void addRecordedMidi(model::Transaction& tx, std::vector<model::Id>& clips);
+  // Automação: começa no play, anda no tick, grava no stop.
+  struct AutoWriter;
+  void startAutomation();
+  void stepAutomation();
+  void finishAutomation();
+  double staticValue(const AutoWriter& w);
+  void touchWriter(AutoWriter& w, double value, Flicks at);
+  void releaseWriter(AutoWriter& w, Flicks at);
 
   std::filesystem::path dataDir_;
   HWND owner_;
@@ -244,7 +267,31 @@ class Session {
   Loop loop_;
   model::Id keyboardTrack_ = model::kNoId;
   audio::Recorder recorder_;
-  bool recordStopping_ = false;  // pediu ao motor para soltar a sessão
+  bool recordStopping_ = false;        // pediu ao motor para soltar a sessão
+  std::vector<model::Id> midiTracks_;  // armadas com entrada MIDI
+  std::vector<audio::RecordedMidi> midiEvents_;
+  Flicks recordFrom_ = 0;
+  struct AutoWriter {
+    model::Id track = model::kNoId;
+    model::AutomationTarget target;
+    model::AutomationMode mode = model::AutomationMode::Read;
+    bool touched = false;
+    bool writing = false;
+    std::chrono::steady_clock::time_point touchedAt;
+    std::uint64_t lastEdit = 0;  // plugin: último lastEdit() visto
+    double value = 0.0;          // valor tocado (ou o último)
+    bool hasValue = false;
+    Flicks from = 0;      // começo do trecho em curso
+    Flicks lastStep = 0;  // posição do tick anterior
+    std::vector<model::AutomationPoint> points;
+    struct Segment {
+      Flicks from = 0;
+      Flicks to = 0;
+      std::vector<model::AutomationPoint> points;
+    };
+    std::vector<Segment> segments;
+  };
+  std::vector<AutoWriter> writers_;
   int inputChannels_ = 0;
   std::vector<model::Id> lastRecorded_;
   std::unique_ptr<audio::CalibrationRun> calibrationRun_;

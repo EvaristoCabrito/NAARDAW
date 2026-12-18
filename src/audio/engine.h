@@ -43,7 +43,8 @@ struct EngineCommand {
     Param,
     Record,
     StopRecord,
-    Calibrate
+    Calibrate,
+    HoldLane
   };
   Type type = Type::None;
   CompiledGraph* graph = nullptr;
@@ -56,6 +57,10 @@ struct EngineCommand {
   std::uint64_t send = 0;
   ParamKind param = ParamKind::Volume;
   float value = 0.0f;
+  // HoldLane: o alvo da faixa (track, kind, send = slot, paramId) e se segura.
+  model::AutomationTargetKind laneKind = model::AutomationTargetKind::Volume;
+  std::uint32_t paramId = 0;
+  bool hold = false;
 };
 struct EngineNote {
   bool on = false;
@@ -98,6 +103,13 @@ class Engine final : public platform::IAudioCallback {
   void play();
   void stop();
   void setMetronome(bool on) noexcept { metronome_.store(on, std::memory_order_relaxed); }
+  // Gravação de automação: a faixa segurada não toca (o controle ao vivo vale).
+  void holdLane(std::uint64_t track, const model::AutomationTarget& target, bool hold);
+  // Latência da saída do dispositivo (amostras): a gravação MIDI põe a nota
+  // onde o músico ouvia a timeline ao tocar.
+  void setOutputLatency(std::int64_t samples) noexcept {
+    outputLatency_.store(samples, std::memory_order_relaxed);
+  }
   bool metronome() const noexcept { return metronome_.load(std::memory_order_relaxed); }
 
   // Fader, pan e nível de envio sem recompilar (seção 3, item 5).
@@ -191,6 +203,8 @@ class Engine final : public platform::IAudioCallback {
   bool uiOwnsCommands() const;
   void applyCommands() noexcept;
   void applyParam(const Command& c) noexcept;
+  void applyHold(const Command& c) noexcept;
+  void recordMidi(const CompiledGraph& g) noexcept;
   // live: eventos ao vivo deste callback (now = seu início); false no render offline.
   void processBlock(const platform::AudioInputBlock& input, float* const* outputs,
                     std::uint32_t channels, std::uint32_t frames, bool live,
@@ -210,7 +224,8 @@ class Engine final : public platform::IAudioCallback {
   void applyFader(Node& node) noexcept;
   void collectLive(CompiledGraph* g, std::uint32_t frames, std::int64_t now) noexcept;
   void sliceLive(CompiledGraph& g, std::uint32_t from, std::uint32_t len) noexcept;
-  void emitAutomation(Node& node) noexcept;
+  // Manda a automação dos parâmetros de plugin; true se mandou algum valor.
+  bool emitAutomation(Node& node) noexcept;
   void fillTransport(const CompiledGraph& g) noexcept;
   void renderMetronome(float* const* outputs, std::uint32_t channels,
                        std::uint32_t frames) noexcept;
@@ -255,6 +270,8 @@ class Engine final : public platform::IAudioCallback {
   std::atomic<RecordSession*> finishedRecord_{nullptr};
   std::atomic<std::int64_t> inputCalibration_{0};
   std::atomic<std::int64_t> roundTrip_{-1};
+  std::atomic<std::int64_t> outputLatency_{0};
+  std::uint32_t callbackFrames_ = 0;  // amostras do callback atual (MIDI ao vivo)
   // Metrônomo.
   int clickRemaining_ = 0;
   double clickPhase_ = 0.0;

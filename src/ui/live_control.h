@@ -14,7 +14,8 @@
 
 namespace naar::ui {
 
-enum class LiveEdit : std::uint8_t { None, Changed, Committed };
+// Held: o controle está pego, sem mudar neste quadro (gravação de automação).
+enum class LiveEdit : std::uint8_t { None, Changed, Committed, Held };
 
 // widget(label, float*) desenha o controle e devolve true se mudou.
 template <typename Widget>
@@ -33,15 +34,37 @@ LiveEdit liveControl(const char* label, float modelValue, float* value, Widget&&
   if (ImGui::IsItemDeactivatedAfterEdit()) {
     return LiveEdit::Committed;
   }
-  return changed ? LiveEdit::Changed : LiveEdit::None;
+  if (changed) {
+    return LiveEdit::Changed;
+  }
+  return active ? LiveEdit::Held : LiveEdit::None;
+}
+
+// Gravação de automação: o controle pego escreve na faixa do alvo enquanto o
+// transporte anda. true se a faixa está sendo escrita (o valor fixo da
+// trilha não muda ao soltar).
+inline bool touchAutomation(Session& s, model::Id track, model::AutomationTargetKind kind,
+                            LiveEdit e, double normalized) {
+  const model::AutomationTarget target{kind, model::kNoId, 0};
+  if (e == LiveEdit::Changed || e == LiveEdit::Held) {
+    s.automationTouch(track, target, normalized);
+  }
+  const bool writing = s.automationWriting(track, target);
+  if (e == LiveEdit::Committed && writing) {
+    s.automationTouch(track, target, normalized);
+    s.automationRelease(track, target);
+  }
+  return writing;
 }
 
 // Volume de uma trilha: fader no espaço normalizado (lei do fader do modelo).
 inline void applyVolume(Session& s, model::Id track, LiveEdit e, float normalized) {
   const float db = model::normalizedToVolume(normalized);
+  const bool writing =
+      touchAutomation(s, track, model::AutomationTargetKind::Volume, e, normalized);
   if (e == LiveEdit::Changed) {
     s.engine().setParam(track, audio::ParamKind::Volume, model::dbToGain(db));
-  } else if (e == LiveEdit::Committed) {
+  } else if (e == LiveEdit::Committed && !writing) {
     s.edit("Volume", [&](model::Transaction& tx) {
       if (model::Track* t = tx.track(track)) {
         t->volumeDb = db;
@@ -51,9 +74,11 @@ inline void applyVolume(Session& s, model::Id track, LiveEdit e, float normalize
 }
 
 inline void applyPan(Session& s, model::Id track, LiveEdit e, float pan) {
+  const bool writing =
+      touchAutomation(s, track, model::AutomationTargetKind::Pan, e, model::panToNormalized(pan));
   if (e == LiveEdit::Changed) {
     s.engine().setParam(track, audio::ParamKind::Pan, pan);
-  } else if (e == LiveEdit::Committed) {
+  } else if (e == LiveEdit::Committed && !writing) {
     s.edit("Pan", [&](model::Transaction& tx) {
       if (model::Track* t = tx.track(track)) {
         t->pan = pan;

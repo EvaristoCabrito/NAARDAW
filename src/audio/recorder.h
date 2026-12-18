@@ -69,9 +69,13 @@ class Recorder {
 
   // Cria os arquivos e as filas (ringSeconds de áudio cada) e liga a thread
   // do disco. Thread da interface, antes de entregar session() ao motor.
-  bool begin(std::vector<Take> takes, int sampleRate, double ringSeconds, std::string* error);
+  // midi: grava também as notas ao vivo (pode não haver trilha de áudio).
+  bool begin(std::vector<Take> takes, int sampleRate, double ringSeconds, bool midi,
+             std::string* error);
   bool active() const { return session_ != nullptr; }
   RecordSession* session() { return session_.get(); }
+  // Thread da interface: passa as notas gravadas até agora para out.
+  void drainMidi(std::vector<RecordedMidi>& out);
 
   // Depois que o motor soltou a sessão: grava o que falta e fecha os
   // arquivos. Sem amostras gravadas, apaga os arquivos e devolve vazio.
@@ -80,10 +84,11 @@ class Recorder {
   // Telemetria da gravação em curso ou, depois de finish(), da última.
   struct Stats {
     std::uint64_t frames = 0;
-    std::uint64_t overflows = 0;    // fila cheia: amostras perdidas
-    std::uint64_t writeErrors = 0;  // o disco recusou a escrita
-    std::uint64_t inputGaps = 0;    // a entrada faltou (silêncio no lugar)
-    double peakFill = 0.0;          // maior ocupação de uma fila (fração)
+    std::uint64_t overflows = 0;      // fila cheia: amostras perdidas
+    std::uint64_t writeErrors = 0;    // o disco recusou a escrita
+    std::uint64_t inputGaps = 0;      // a entrada faltou (silêncio no lugar)
+    double peakFill = 0.0;            // maior ocupação de uma fila (fração)
+    std::uint64_t midiOverflows = 0;  // notas perdidas (fila MIDI cheia)
     std::uint64_t diskFailures() const { return overflows + writeErrors; }
   };
   Stats stats() const;

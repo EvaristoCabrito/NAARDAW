@@ -244,6 +244,9 @@ void InspectorView::inputPanel(Session& s, const model::Track& t) {
   // Com o áudio parado a lista vai até 2 canais; a entrada real pode ter mais.
   const int channels = std::max(s.inputChannels(), 2);
   const auto label = [](const model::TrackInput& in) {
+    if (in.kind == model::InputKind::Midi) {
+      return std::string("MIDI (teclado e controladores)");
+    }
     if (in.kind != model::InputKind::Audio) {
       return std::string("Nenhuma");
     }
@@ -256,8 +259,12 @@ void InspectorView::inputPanel(Session& s, const model::Track& t) {
            [&](model::Transaction& tx) { model::edits::setTrackInput(tx, id, in); });
   };
   if (ImGui::BeginCombo("Fonte##entrada", label(t.input).c_str())) {
-    if (ImGui::Selectable("Nenhuma", t.input.kind != model::InputKind::Audio)) {
+    if (ImGui::Selectable("Nenhuma", t.input.kind == model::InputKind::None)) {
       choose({});
+    }
+    const model::TrackInput midi{model::InputKind::Midi, 0, false};
+    if (ImGui::Selectable(label(midi).c_str(), t.input.kind == model::InputKind::Midi)) {
+      choose(midi);
     }
     for (int c = 0; c + 1 < channels; c += 2) {
       const model::TrackInput in{model::InputKind::Audio, c, true};
@@ -282,7 +289,9 @@ void InspectorView::inputPanel(Session& s, const model::Track& t) {
   if (ImGui::Checkbox("Monitorar (I)", &monitor)) {
     actions::toggleMonitor(s, id);
   }
-  if (s.inputChannels() == 0) {
+  if (t.input.kind == model::InputKind::Midi) {
+    ImGui::TextDisabled("Grava as notas tocadas num clip MIDI.");
+  } else if (s.inputChannels() == 0) {
     ImGui::TextDisabled("Escolha a entrada no painel Áudio.");
   }
 }
@@ -467,19 +476,30 @@ void InspectorView::sendsPanel(Session& s, const model::Track& t) {
 
 void InspectorView::automationPanel(Session& s, EditorState& e, const model::Track& t) {
   const Id id = t.id;
-  ImGui::SeparatorText("Automação (leitura)");
+  ImGui::SeparatorText("Automação");
+  // Os modos na ordem de model::AutomationMode.
+  constexpr const char* kModes[] = {"Desligada", "Ler", "Escrever", "Toque", "Trava"};
   for (const model::AutomationLane& lane : t.automation) {
     const Id lid = lane.id;
     ImGui::PushID(static_cast<int>(lid));
-    bool read = lane.mode == model::AutomationMode::Read;
-    if (ImGui::Checkbox("##ler", &read)) {
-      const model::AutomationMode mode =
-          read ? model::AutomationMode::Read : model::AutomationMode::Off;
-      s.edit("Modo da automação",
-             [&](model::Transaction& tx) { edits::setLaneMode(tx, id, lid, mode); });
+    const auto modeIndex = static_cast<std::size_t>(lane.mode);
+    ImGui::SetNextItemWidth(92.0f * ImGui::GetFontSize() / 16.0f);
+    if (ImGui::BeginCombo("##modo", kModes[modeIndex])) {
+      for (std::size_t m = 0; m < std::size(kModes); ++m) {
+        if (ImGui::Selectable(kModes[m], m == modeIndex)) {
+          const auto mode = static_cast<model::AutomationMode>(m);
+          s.edit("Modo da automação",
+                 [&](model::Transaction& tx) { edits::setLaneMode(tx, id, lid, mode); });
+        }
+      }
+      ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Ler (ligado) ou ignorar (desligado)");
+      ImGui::SetTooltip(
+          "Ler: toca a curva. Escrever: grava do play ao stop.\n"
+          "Toque: grava enquanto o controle está pego e volta à curva ao soltar.\n"
+          "Trava: grava do primeiro toque até o stop. Gravando: %s",
+          s.automationWriting(id, lane.target) ? "sim" : "não");
     }
     ImGui::SameLine();
     const bool editing = e.autoTrack == id && e.autoTarget == lane.target;

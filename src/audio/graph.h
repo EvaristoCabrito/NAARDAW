@@ -89,8 +89,11 @@ struct LiveParam {
 
 struct CompiledLane {
   model::AutomationTargetKind kind = model::AutomationTargetKind::Volume;
-  int insert = -1;  // PluginParam: índice em inserts
+  int insert = -1;         // PluginParam: índice em inserts
+  std::uint64_t slot = 0;  // PluginParam: o slot (model::Id)
   std::uint32_t param = 0;
+  // Sendo gravada (etapa 5): não toca; o valor ao vivo do controle vale.
+  bool held = false;
   struct Point {
     std::int64_t t = 0;  // amostras
     double value = 0.0;

@@ -252,6 +252,9 @@ bool PlugHost::handle(Op op, Reader& in, Writer& out) {
       out.u32(listener_.take());
       out.u32(instance_->latencySamples());
       out.u32(instance_->tailSamples());
+      // Thread da interface do plughost: o motor dele só processa quando o
+      // pai manda um bloco, então o pedido vai ao pai.
+      out.u8(instance_->takeProcessRequest() ? 1 : 0);
       writeValues(out, false);
       return true;
     }

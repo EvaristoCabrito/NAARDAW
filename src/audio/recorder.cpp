@@ -142,13 +142,14 @@ Recorder::~Recorder() {
   }
 }
 
-bool Recorder::begin(std::vector<Take> takes, int sampleRate, double ringSeconds,
+bool Recorder::begin(std::vector<Take> takes, int sampleRate, double ringSeconds, bool midi,
                      std::string* error) {
-  if (active() || takes.empty()) {
-    *error = takes.empty() ? "nenhuma trilha armada" : "já está gravando";
+  if (active() || (takes.empty() && !midi)) {
+    *error = active() ? "já está gravando" : "nenhuma trilha armada";
     return false;
   }
   auto session = std::make_unique<RecordSession>();
+  session->recordMidi = midi;
   std::vector<std::unique_ptr<WavWriter>> writers;
   for (const Take& t : takes) {
     std::error_code ec;
@@ -174,6 +175,16 @@ bool Recorder::begin(std::vector<Take> takes, int sampleRate, double ringSeconds
   writeErrors_.store(0);
   thread_ = std::thread([this] { run(); });
   return true;
+}
+
+void Recorder::drainMidi(std::vector<RecordedMidi>& out) {
+  if (session_ == nullptr) {
+    return;
+  }
+  RecordedMidi m;
+  while (session_->midi.tryPop(m)) {
+    out.push_back(m);
+  }
 }
 
 bool Recorder::drain() {
@@ -250,6 +261,7 @@ Recorder::Stats Recorder::stats() const {
   s.overflows = session_->overflows.load(std::memory_order_relaxed);
   s.writeErrors = writeErrors_.load(std::memory_order_relaxed);
   s.inputGaps = session_->inputGaps.load(std::memory_order_relaxed);
+  s.midiOverflows = session_->midiOverflows.load(std::memory_order_relaxed);
   for (const RecordTake& t : session_->takes) {
     s.peakFill = std::max(
         s.peakFill, static_cast<double>(t.ring->peak()) / static_cast<double>(t.ring->capacity()));

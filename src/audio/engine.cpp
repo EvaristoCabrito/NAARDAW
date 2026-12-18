@@ -228,6 +228,22 @@ void Engine::setParam(std::uint64_t track, ParamKind kind, float value, std::uin
   }
 }
 
+void Engine::holdLane(std::uint64_t track, const model::AutomationTarget& target, bool hold) {
+  Command c;
+  c.type = Command::Type::HoldLane;
+  c.track = track;
+  c.laneKind = target.kind;
+  c.send = target.slot;
+  c.paramId = target.param;
+  c.hold = hold;
+  if (!commands_.tryPush(c)) {
+    log::code(log::kCodeQueueFull, 0, 9);
+  }
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
 void Engine::startRecording(RecordSession* session) {
   Command c;
   c.type = Command::Type::Record;
@@ -297,6 +313,23 @@ void Engine::applyParam(const Command& c) noexcept {
   }
 }
 
+void Engine::applyHold(const Command& c) noexcept {
+  CompiledGraph* g = current_.load(std::memory_order_relaxed);
+  Node* n = g != nullptr ? g->findNode(c.track) : nullptr;
+  if (n == nullptr) {
+    return;
+  }
+  for (CompiledLane& lane : n->lanes) {
+    const bool same =
+        lane.kind == c.laneKind && (c.laneKind != model::AutomationTargetKind::PluginParam ||
+                                    (lane.slot == c.send && lane.param == c.paramId));
+    if (same) {
+      lane.held = c.hold;
+      lane.lastSent = -1.0;  // ao soltar, a curva volta a mandar o valor
+    }
+  }
+}
+
 void Engine::applyCommands() noexcept {
   Command c;
   while (commands_.tryPop(c)) {
@@ -345,6 +378,9 @@ void Engine::applyCommands() noexcept {
         break;
       case Command::Type::Param:
         applyParam(c);
+        break;
+      case Command::Type::HoldLane:
+        applyHold(c);
         break;
       case Command::Type::Record:
         if (recording_ != nullptr) {
@@ -615,6 +651,7 @@ void Engine::processBlock(const platform::AudioInputBlock& input, float* const* 
   }
   playing_.store(wantPlay_, std::memory_order_relaxed);
   waiting_.store(wantPlay_ && !rolling_, std::memory_order_relaxed);
+  callbackFrames_ = frames;
   if (live) {
     collectLive(g, frames, now);
   } else if (g != nullptr) {
@@ -642,6 +679,7 @@ void Engine::processBlock(const platform::AudioInputBlock& input, float* const* 
     }
     if (g != nullptr && !g->nodes.empty()) {
       sliceLive(*g, done, len);
+      recordMidi(*g);
       fillTransport(*g);
       runGraph(*g, len);
       Node& m = g->master();
@@ -725,15 +763,16 @@ void Engine::mixInputs(Node& node) noexcept {
   }
 }
 
-void Engine::emitAutomation(Node& node) noexcept {
+bool Engine::emitAutomation(Node& node) noexcept {
   if (!rolling_) {
-    return;
+    return false;
   }
+  bool sent = false;
   const std::int64_t pos = blockPos_;
   const auto n = static_cast<std::int64_t>(blockFrames_);
   for (CompiledLane& lane : node.lanes) {
     if (lane.kind != model::AutomationTargetKind::PluginParam || lane.insert < 0 ||
-        lane.points.empty()) {
+        lane.points.empty() || lane.held) {
       continue;
     }
     plugins::ParamChangeBuffer& out = node.inserts[static_cast<std::size_t>(lane.insert)].params;
@@ -745,6 +784,7 @@ void Engine::emitAutomation(Node& node) noexcept {
         log::code(log::kCodeQueueFull, lane.param, 4);
       }
       lane.lastSent = v;
+      sent = true;
     };
     push(0, lane.valueAt(pos));
     // Pontos dentro do bloco, com deslocamento exato; curvas não lineares em
@@ -770,6 +810,7 @@ void Engine::emitAutomation(Node& node) noexcept {
     }
     push(n - 1, lane.valueAt(pos + n - 1));
   }
+  return sent;
 }
 
 void Engine::gatherEvents(Node& node) noexcept {
@@ -844,7 +885,6 @@ void Engine::gatherEvents(Node& node) noexcept {
 }
 
 void Engine::runInserts(Node& node) noexcept {
-  emitAutomation(node);
   const auto n = static_cast<int>(blockFrames_);
   for (InsertSlot& ins : node.inserts) {
     plugins::ProcessBlock b;
@@ -877,25 +917,22 @@ void Engine::runInserts(Node& node) noexcept {
 void Engine::applyFader(Node& node) noexcept {
   const auto n = static_cast<int>(blockFrames_);
   const std::int64_t pos = blockPos_;
-  const bool automated =
-      rolling_ &&
-      ((node.volumeLane >= 0 &&
-        !node.lanes[static_cast<std::size_t>(node.volumeLane)].points.empty()) ||
-       (node.panLane >= 0 && !node.lanes[static_cast<std::size_t>(node.panLane)].points.empty()));
+  // Faixa que toca: tem pontos e não está sendo gravada (segurada).
+  const auto plays = [&](int lane) {
+    return lane >= 0 && !node.lanes[static_cast<std::size_t>(lane)].points.empty() &&
+           !node.lanes[static_cast<std::size_t>(lane)].held;
+  };
+  const bool automated = rolling_ && (plays(node.volumeLane) || plays(node.panLane));
   const auto gainsAt = [&](std::int64_t t, float* gl, float* gr) {
     float vol = node.volume;
     float pan = node.pan;
-    if (automated && node.volumeLane >= 0) {
+    if (automated && plays(node.volumeLane)) {
       const CompiledLane& l = node.lanes[static_cast<std::size_t>(node.volumeLane)];
-      if (!l.points.empty()) {
-        vol = model::dbToGain(model::normalizedToVolume(l.valueAt(t)));
-      }
+      vol = model::dbToGain(model::normalizedToVolume(l.valueAt(t)));
     }
-    if (automated && node.panLane >= 0) {
+    if (automated && plays(node.panLane)) {
       const CompiledLane& l = node.lanes[static_cast<std::size_t>(node.panLane)];
-      if (!l.points.empty()) {
-        pan = model::normalizedToPan(l.valueAt(t));
-      }
+      pan = model::normalizedToPan(l.valueAt(t));
     }
     float l = 1.0f;
     float r = 1.0f;
@@ -937,6 +974,34 @@ void Engine::monitorInput(Node& node) noexcept {
   for (std::uint32_t i = 0; i < blockFrames_; ++i) {
     node.buf[0][i] += l[i];
     node.buf[1][i] += r[i];
+  }
+}
+
+void Engine::recordMidi(const CompiledGraph& g) noexcept {
+  RecordSession* r = recording_;
+  if (r == nullptr || !r->recordMidi || !rolling_) {
+    return;
+  }
+  using T = plugins::PluginEvent::Type;
+  // A nota toca no bloco seguinte ao que ela chegou (collectLive) e sai pela
+  // latência do PDC e da saída: o músico ouvia a timeline essa soma antes.
+  const std::int64_t heard = static_cast<std::int64_t>(callbackFrames_) +
+                             static_cast<std::int64_t>(g.totalLatency) +
+                             outputLatency_.load(std::memory_order_relaxed);
+  for (std::uint32_t i = 0; i < g.blockEvents.count; ++i) {
+    const plugins::PluginEvent& e = g.blockEvents.data[i];
+    if (e.type != T::NoteOn && e.type != T::NoteOff) {
+      continue;
+    }
+    RecordedMidi m;
+    m.pos = blockPos_ + e.sampleOffset - heard;
+    m.channel = e.channel;
+    m.key = e.data1;
+    m.on = e.type == T::NoteOn;
+    m.velocity = e.value;
+    if (!r->midi.tryPush(m)) {
+      r->midiOverflows.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 }
 
@@ -1040,8 +1105,19 @@ void Engine::processNode(Node& node) noexcept {
     mixInputs(node);
   }
   gatherEvents(node);
-  const bool inputActive =
+  bool inputActive =
       peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f || node.events.count > 0;
+  for (const InsertSlot& ins : node.inserts) {
+    // O plugin pediu para rodar (uma edição no editor dele, por exemplo).
+    if (ins.plugin->takeProcessRequest()) {
+      inputActive = true;
+    }
+  }
+  // A automação que mudou acorda a trilha: o plugin segue a curva (e o
+  // editor dele mostra) mesmo sem som passando.
+  if (emitAutomation(node)) {
+    inputActive = true;
+  }
   if (inputActive) {
     node.silentSamples = 0;
     node.suspended = false;

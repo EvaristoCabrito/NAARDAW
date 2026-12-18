@@ -243,7 +243,7 @@ class ClapInstance final : public IPluginInstance {
     host_.version = NAAR_VERSION;
     host_.get_extension = &ClapInstance::hostGetExtension;
     host_.request_restart = [](const clap_host_t* h) { self(h)->restartRequested_ = true; };
-    host_.request_process = [](const clap_host_t*) {};
+    host_.request_process = [](const clap_host_t* h) { self(h)->processRequested_ = true; };
     host_.request_callback = [](const clap_host_t* h) { self(h)->requestCallback(); };
     hubWindow();
     hub().instances.push_back(this);
@@ -273,6 +273,9 @@ class ClapInstance final : public IPluginInstance {
   std::string paramText(std::uint32_t id, double value) const override;
   void setParam(std::uint32_t id, double value) override;
   std::uint64_t lastEdit() const override { return lastEdit_.load(std::memory_order_relaxed); }
+  bool takeProcessRequest() noexcept override {
+    return processRequested_.exchange(false, std::memory_order_relaxed);
+  }
   bool idle() override;
 
   std::vector<std::uint8_t> saveState() override;
@@ -468,6 +471,7 @@ class ClapInstance final : public IPluginInstance {
   std::atomic<bool> callbackRequested_{false};
   std::atomic<bool> restartRequested_{false};
   std::atomic<bool> flushRequested_{false};
+  std::atomic<bool> processRequested_{false};
   std::atomic<bool> paramsRescan_{false};
   std::atomic<bool> portsRescan_{false};
   std::atomic<std::uint64_t> pendingResize_{0};  // (largura << 32) | altura; 0 = nenhum
@@ -518,6 +522,7 @@ const void* ClapInstance::hostGetExtension(const clap_host_t* h, const char* id)
       [](const clap_host_t*, clap_id, clap_param_clear_flags) {},
       [](const clap_host_t* host) {
         self(host)->flushRequested_ = true;
+        self(host)->processRequested_ = true;
         self(host)->requestCallback();
       }};
   static const clap_host_state_t state{[](const clap_host_t*) {}};

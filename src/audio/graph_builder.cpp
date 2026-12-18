@@ -176,7 +176,10 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
     model::panGains(t.pan, &l, &r);
     node->appliedL = node->audible ? node->volume * l : 0.0f;
     node->appliedR = node->audible ? node->volume * r : 0.0f;
-    node->receivesKeyboard = t.id == in.keyboardTrack;
+    // O teclado vai para a trilha escolhida e para as armadas ou monitoradas
+    // com entrada MIDI.
+    node->receivesKeyboard = t.id == in.keyboardTrack ||
+                             ((t.armed || t.monitor) && t.input.kind == model::InputKind::Midi);
     if (t.monitor && t.input.kind == model::InputKind::Audio) {
       node->inputChannel = t.input.channel;
       node->inputStereo = t.input.stereo;
@@ -235,7 +238,9 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
           continue;  // plugin em bypass ou ausente
         }
         cl.param = lane.target.param;
+        cl.slot = lane.target.slot;
       }
+      cl.held = in.laneHeld && in.laneHeld(t.id, lane.target);
       for (const model::AutomationPoint& pt : lane.points) {
         cl.points.push_back({flicksToSamples(pt.time, rate), pt.value, pt.curve});
       }

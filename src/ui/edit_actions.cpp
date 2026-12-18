@@ -238,16 +238,36 @@ void toggleMute(Session& s, Id track) {
   });
 }
 
+namespace {
+
+// Entrada de uma trilha que ainda não tem: MIDI se ela tem instrumento ou
+// clips MIDI, senão as entradas 1-2 de áudio.
+model::TrackInput defaultInput(Session& s, const model::Track& t) {
+  const bool instrument = std::any_of(t.inserts.begin(), t.inserts.end(),
+                                      [&](const model::PluginSlot& slot) {
+                                        const plugins::IPluginInstance* p = s.instance(slot.id);
+                                        return p != nullptr && p->description().isInstrument;
+                                      }) ||
+                          std::any_of(t.clips.begin(), t.clips.end(), [](const model::Clip& c) {
+                            return c.kind == model::ClipKind::Midi;
+                          });
+  return instrument ? model::TrackInput{model::InputKind::Midi, 0, false}
+                    : model::TrackInput{model::InputKind::Audio, 0, true};
+}
+
+}  // namespace
+
 void toggleArm(Session& s, Id track) {
   const model::Track* t = s.project().findTrack(track);
   if (t == nullptr || t->kind != model::TrackKind::Audio) {
     return;
   }
   const bool arm = !t->armed;
-  const bool needsInput = arm && t->input.kind != model::InputKind::Audio;
+  const bool needsInput = arm && t->input.kind == model::InputKind::None;
+  const model::TrackInput input = defaultInput(s, *t);
   s.edit(arm ? "Armar" : "Desarmar", [&](model::Transaction& tx) {
     if (needsInput) {
-      model::edits::setTrackInput(tx, track, {model::InputKind::Audio, 0, true});
+      model::edits::setTrackInput(tx, track, input);
     }
     model::edits::setArmed(tx, track, arm);
   });
@@ -259,10 +279,11 @@ void toggleMonitor(Session& s, Id track) {
     return;
   }
   const bool on = !t->monitor;
-  const bool needsInput = on && t->input.kind != model::InputKind::Audio;
+  const bool needsInput = on && t->input.kind == model::InputKind::None;
+  const model::TrackInput input = defaultInput(s, *t);
   s.edit("Monitorar", [&](model::Transaction& tx) {
     if (needsInput) {
-      model::edits::setTrackInput(tx, track, {model::InputKind::Audio, 0, true});
+      model::edits::setTrackInput(tx, track, input);
     }
     model::edits::setMonitor(tx, track, on);
   });

@@ -24,6 +24,8 @@ struct GraphBuildInput {
   std::function<bool(model::Id media)> mediaOnline;
   DiskStreamer* streamer = nullptr;  // nullptr: grafo sem clips
   model::Id keyboardTrack = model::kNoId;
+  // Faixas sendo gravadas agora (Engine::holdLane): entram seguradas.
+  std::function<bool(model::Id track, const model::AutomationTarget& target)> laneHeld;
 };
 
 std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& input);

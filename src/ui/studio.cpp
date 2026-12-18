@@ -1021,6 +1021,8 @@ void Studio::syncCalibration() {
   }
   const platform::AudioStreamFormat fmt = dev->format();
   session_->setInputChannels(static_cast<int>(fmt.inputChannels));
+  // A gravação MIDI põe a nota onde se ouvia a timeline: depois da saída.
+  session_->engine().setOutputLatency(dev->latency().outputSamples);
   const std::string key = calibrationKey(settings_.audio, fmt.sampleRate);
   if (calibrating_ && session_->calibrationState() != Session::Calibration::Running) {
     calibrating_ = false;

@@ -96,6 +96,9 @@ class SandboxedInstance final : public plugins::IPluginInstance {
   std::string paramText(std::uint32_t id, double value) const override;
   void setParam(std::uint32_t id, double value) override;
   std::uint64_t lastEdit() const override { return lastEdit_.load(std::memory_order_relaxed); }
+  bool takeProcessRequest() noexcept override {
+    return processRequested_.exchange(false, std::memory_order_relaxed);
+  }
   bool idle() override;
 
   std::vector<std::uint8_t> saveState() override;
@@ -157,6 +160,7 @@ class SandboxedInstance final : public plugins::IPluginInstance {
   std::uint32_t latency_ = 0;
   std::uint32_t tail_ = 0;
   std::atomic<std::uint64_t> lastEdit_{0};  // qualquer thread lê
+  std::atomic<bool> processRequested_{false};
   bool killed_ = false;
   std::uint64_t remoteEdit_ = 0;
   bool editorOpen_ = false;
@@ -561,6 +565,9 @@ bool SandboxedInstance::idle() {
   const std::uint32_t notify = r.u32();
   latency_ = r.u32();
   tail_ = r.u32();
+  if (r.u8() != 0) {
+    processRequested_.store(true, std::memory_order_relaxed);
+  }
   const std::size_t before = values_.size();
   const std::uint32_t changedCount = [&] {
     Reader peek = r;

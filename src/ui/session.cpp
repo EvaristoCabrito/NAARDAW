@@ -414,6 +414,11 @@ void Session::locate(Flicks time) {
     // Pular no meio da gravação termina a gravação.
     stop();
   }
+  // A automação em gravação fecha o trecho antes do salto e abre outro depois.
+  const bool writing = playing_ && !writers_.empty();
+  if (writing) {
+    finishAutomation();
+  }
   cursor_ = std::max<Flicks>(0, time);
   if (!prepared_) {
     located_ = false;
@@ -429,6 +434,9 @@ void Session::locate(Flicks time) {
   disk_.locate(epoch_, at, range);
   engine_.locate(epoch_, at, range);
   located_ = true;
+  if (writing) {
+    startAutomation();
+  }
 }
 
 void Session::relocate() {
@@ -450,6 +458,7 @@ void Session::play() {
   }
   engine_.play();
   playing_ = true;
+  startAutomation();
   if (wake_) {
     wake_();
   }
@@ -466,6 +475,7 @@ void Session::stop() {
   }
   engine_.stop();
   playing_ = false;
+  finishAutomation();
   if (recordStopping_) {
     finishRecording(true);
   }
@@ -521,15 +531,24 @@ bool Session::record(std::string* error) {
     take.file = recordingsFolder() / (safeName(t.name) + L" " + stamp + L".wav");
     takes.push_back(std::move(take));
   }
-  if (takes.empty()) {
-    *error = "arme uma trilha com entrada de áudio (botão R)";
+  midiTracks_.clear();
+  for (const model::Track& t : project_.tracks) {
+    if (t.kind == model::TrackKind::Audio && t.armed && t.input.kind == model::InputKind::Midi) {
+      midiTracks_.push_back(t.id);
+    }
+  }
+  if (takes.empty() && midiTracks_.empty()) {
+    *error = "arme uma trilha com entrada de áudio ou MIDI (botão R)";
     return false;
   }
   const Flicks from = position();
   stop();
-  if (!recorder_.begin(std::move(takes), static_cast<int>(engine_.sampleRate()), 5.0, error)) {
+  if (!recorder_.begin(std::move(takes), static_cast<int>(engine_.sampleRate()), 5.0,
+                       !midiTracks_.empty(), error)) {
     return false;
   }
+  midiEvents_.clear();
+  recordFrom_ = from;
   // Sem loop enquanto grava: a posição só anda para a frente.
   cursor_ = from;
   const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
@@ -558,17 +577,20 @@ bool Session::finishRecording(bool wait) {
     return false;  // tick() tenta de novo
   }
   recordStopping_ = false;
+  recorder_.drainMidi(midiEvents_);
   std::string error;
   const std::vector<audio::Recorder::Result> results = recorder_.finish(&error);
   if (!error.empty()) {
     log::error("Gravação: {}", error);
   }
-  if (results.empty()) {
+  if (results.empty() && midiEvents_.empty()) {
+    lastRecorded_.clear();
     return true;
   }
   const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
   std::vector<Id> clips;
   edit("Gravar", [&](model::Transaction& tx) {
+    addRecordedMidi(tx, clips);
     for (const audio::Recorder::Result& r : results) {
       std::string why;
       const Id media = importMedia(tx, r.file, &why);
@@ -591,6 +613,269 @@ bool Session::finishRecording(bool wait) {
   });
   lastRecorded_ = std::move(clips);
   return true;
+}
+
+void Session::addRecordedMidi(model::Transaction& tx, std::vector<Id>& clips) {
+  if (midiEvents_.empty() || midiTracks_.empty()) {
+    return;
+  }
+  const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
+  const Flicks from = recordFrom_;
+  const Flicks to = std::max(cursor_, from + 1);
+  // Cada nota liga com o próximo soltar da mesma tecla e canal; as que
+  // ficaram presas acabam no stop.
+  struct Open {
+    Flicks start;
+    int velocity;
+  };
+  std::map<int, std::vector<Open>> open;
+  std::vector<model::MidiNote> notes;
+  const auto addNote = [&](Flicks start, Flicks end, int key, int channel, int velocity) {
+    start = std::clamp(start, from, to);
+    end = std::clamp(end, start, to);
+    model::MidiNote n;
+    n.start = start - from;
+    n.length = std::max<Flicks>(end - start, samplesToFlicks(1, rate));
+    n.key = key;
+    n.channel = channel;
+    n.velocity = velocity;
+    notes.push_back(n);
+  };
+  for (const audio::RecordedMidi& m : midiEvents_) {
+    const int slot = m.channel * 128 + m.key;
+    const Flicks t = samplesToFlicks(m.pos, rate);
+    if (m.on) {
+      const int velocity = std::clamp(static_cast<int>(std::lround(m.velocity * 127.0f)), 1, 127);
+      open[slot].push_back({t, velocity});
+    } else if (auto it = open.find(slot); it != open.end() && !it->second.empty()) {
+      const Open o = it->second.front();
+      it->second.erase(it->second.begin());
+      addNote(o.start, t, m.key, m.channel, o.velocity);
+    }
+  }
+  for (const auto& [slot, list] : open) {
+    for (const Open& o : list) {
+      addNote(o.start, to, slot % 128, slot / 128, o.velocity);
+    }
+  }
+  midiEvents_.clear();
+  if (notes.empty()) {
+    return;
+  }
+  for (const Id track : midiTracks_) {
+    const Id clip = model::edits::addMidiClip(tx, track, from, to - from);
+    if (clip == model::kNoId) {
+      continue;
+    }
+    for (const model::MidiNote& n : notes) {
+      model::edits::addNote(tx, clip, n);
+    }
+    clips.push_back(clip);
+  }
+}
+
+// --- Gravação de automação -----------------------------------------------------
+
+namespace {
+
+// Sem toque por este tempo, o controle foi solto. Os parâmetros de plugin só
+// avisam quando mudam (lastEdit), então esperam mais.
+constexpr auto kTouchTimeout = std::chrono::milliseconds(150);
+constexpr auto kPluginTouchTimeout = std::chrono::milliseconds(400);
+
+}  // namespace
+
+void Session::startAutomation() {
+  writers_.clear();
+  const Flicks at = cursor_;
+  for (const model::Track* t : allTracks(project_)) {
+    for (const model::AutomationLane& lane : t->automation) {
+      if (lane.mode != model::AutomationMode::Write && lane.mode != model::AutomationMode::Touch &&
+          lane.mode != model::AutomationMode::Latch) {
+        continue;
+      }
+      AutoWriter w;
+      w.track = t->id;
+      w.target = lane.target;
+      w.mode = lane.mode;
+      if (lane.target.kind == model::AutomationTargetKind::PluginParam) {
+        plugins::IPluginInstance* p = instance(lane.target.slot);
+        w.lastEdit = p != nullptr ? p->lastEdit() : 0;
+      }
+      writers_.push_back(std::move(w));
+    }
+  }
+  // Write grava do play ao stop, com o valor do controle.
+  for (AutoWriter& w : writers_) {
+    if (w.mode == model::AutomationMode::Write) {
+      w.writing = true;
+      w.from = at;
+      w.lastStep = at;
+      w.value = staticValue(w);
+      w.hasValue = true;
+      w.points.push_back({at, w.value, model::CurveShape::Linear});
+      engine_.holdLane(w.track, w.target, true);
+    }
+  }
+}
+
+double Session::staticValue(const AutoWriter& w) {
+  const model::Track* t = project_.findTrack(w.track);
+  switch (w.target.kind) {
+    case model::AutomationTargetKind::Volume:
+      return t != nullptr ? model::volumeToNormalized(t->volumeDb) : 0.0;
+    case model::AutomationTargetKind::Pan:
+      return t != nullptr ? model::panToNormalized(t->pan) : 0.5;
+    case model::AutomationTargetKind::PluginParam: {
+      plugins::IPluginInstance* p = instance(w.target.slot);
+      return p != nullptr ? p->paramValue(w.target.param) : 0.0;
+    }
+  }
+  return 0.0;
+}
+
+void Session::touchWriter(AutoWriter& w, double value, Flicks at) {
+  w.touchedAt = std::chrono::steady_clock::now();
+  w.value = std::clamp(value, 0.0, 1.0);
+  w.hasValue = true;
+  if (!w.touched) {
+    w.touched = true;
+    if (!w.writing) {
+      // Touch e Latch começam a escrever no primeiro toque.
+      w.writing = true;
+      w.from = at;
+      w.lastStep = at;
+      w.points.clear();
+      engine_.holdLane(w.track, w.target, true);
+    }
+  }
+}
+
+void Session::releaseWriter(AutoWriter& w, Flicks at) {
+  if (!w.touched) {
+    return;
+  }
+  w.touched = false;
+  if (w.mode != model::AutomationMode::Touch || !w.writing) {
+    return;  // Write e Latch seguem no último valor até o stop
+  }
+  // Touch: o trecho acaba aqui e a curva antiga volta (rampa de kAutomationGlide).
+  w.points.push_back({std::max(at, w.from), w.value, model::CurveShape::Linear});
+  w.segments.push_back({w.from, std::max(at, w.from), std::move(w.points)});
+  w.points.clear();
+  w.writing = false;
+  engine_.holdLane(w.track, w.target, false);
+}
+
+void Session::automationTouch(Id track, const model::AutomationTarget& target, double value) {
+  if (!playing_) {
+    return;
+  }
+  for (AutoWriter& w : writers_) {
+    if (w.track == track && w.target == target) {
+      touchWriter(w, value, position());
+    }
+  }
+}
+
+void Session::automationRelease(Id track, const model::AutomationTarget& target) {
+  for (AutoWriter& w : writers_) {
+    if (w.track == track && w.target == target) {
+      releaseWriter(w, position());
+    }
+  }
+}
+
+bool Session::automationWriting(Id track, const model::AutomationTarget& target) const {
+  return std::any_of(writers_.begin(), writers_.end(), [&](const AutoWriter& w) {
+    return w.writing && w.track == track && w.target == target;
+  });
+}
+
+void Session::stepAutomation() {
+  const Flicks now = position();
+  const auto clock = std::chrono::steady_clock::now();
+  for (AutoWriter& w : writers_) {
+    const bool plugin = w.target.kind == model::AutomationTargetKind::PluginParam;
+    if (plugin) {
+      // O editor do plugin mexeu no parâmetro: conta como toque.
+      plugins::IPluginInstance* p = instance(w.target.slot);
+      if (p != nullptr) {
+        const std::uint64_t edit = p->lastEdit();
+        if (edit != w.lastEdit) {
+          w.lastEdit = edit;
+          if ((edit & 0xFFFFFFFFull) == w.target.param) {
+            touchWriter(w, p->paramValue(w.target.param), now);
+          }
+        } else if (w.touched) {
+          w.value = p->paramValue(w.target.param);
+        }
+      }
+    }
+    if (w.touched && clock - w.touchedAt > (plugin ? kPluginTouchTimeout : kTouchTimeout)) {
+      releaseWriter(w, now);
+    }
+    if (!w.writing) {
+      continue;
+    }
+    if (loop_.enabled && !w.points.empty() && now < w.points.back().time) {
+      // O loop voltou: fecha o trecho no fim e abre outro do começo.
+      const Flicks end = w.points.back().time;
+      w.segments.push_back({w.from, end, std::move(w.points)});
+      w.points.clear();
+      w.from = now;
+      w.lastStep = now;
+    }
+    // Um ponto quando o valor muda; parado, só o começo e o fim do trecho. O
+    // valor anterior vale até o tick anterior (a rampa dura um tick).
+    if (w.points.empty() || std::abs(w.points.back().value - w.value) > 1e-6) {
+      if (!w.points.empty() && w.points.back().time < w.lastStep && w.lastStep < now) {
+        w.points.push_back({w.lastStep, w.points.back().value, model::CurveShape::Linear});
+      }
+      w.points.push_back({std::max(now, w.from), w.value, model::CurveShape::Linear});
+    }
+    w.lastStep = now;
+  }
+}
+
+void Session::finishAutomation() {
+  if (writers_.empty()) {
+    return;
+  }
+  const Flicks end = cursor_;
+  for (AutoWriter& w : writers_) {
+    if (w.writing) {
+      const Flicks to = std::max(end, w.from);
+      w.points.push_back({to, w.value, model::CurveShape::Linear});
+      w.segments.push_back({w.from, to, std::move(w.points)});
+      w.points.clear();
+      w.writing = false;
+      engine_.holdLane(w.track, w.target, false);
+    }
+  }
+  std::vector<AutoWriter> done = std::move(writers_);
+  writers_.clear();
+  const bool any = std::any_of(done.begin(), done.end(),
+                               [](const AutoWriter& w) { return !w.segments.empty(); });
+  if (!any) {
+    return;
+  }
+  edit("Gravar automação", [&](model::Transaction& tx) {
+    for (AutoWriter& w : done) {
+      for (AutoWriter::Segment& s : w.segments) {
+        // Pontos fora de ordem (o mesmo instante repetido) saem; o último vale.
+        std::vector<model::AutomationPoint> pts;
+        for (const model::AutomationPoint& p : s.points) {
+          if (!pts.empty() && p.time <= pts.back().time) {
+            pts.back().value = p.value;
+            continue;
+          }
+          pts.push_back(p);
+        }
+        model::edits::recordAutomation(tx, w.track, w.target, s.from, s.to, pts, kAutomationGlide);
+      }
+    }
+  });
 }
 
 void Session::startCalibration() {
@@ -917,6 +1202,9 @@ void Session::rebuildGraph() {
   in.mediaOnline = [this](Id media) { return mediaOnline(media); };
   in.streamer = disk_.running() ? &disk_ : nullptr;
   in.keyboardTrack = keyboardTrack_;
+  in.laneHeld = [this](Id track, const model::AutomationTarget& target) {
+    return automationWriting(track, target);
+  };
   engine_.setGraph(audio::buildGraph(in));
   builtRevision_ = undo_.revision();
   graphDirty_ = false;
@@ -1036,6 +1324,13 @@ void Session::autosaveNow() {
 bool Session::tick() {
   bool changed = false;
   if (recordStopping_ && finishRecording(false)) {
+    changed = true;
+  }
+  if (recording() && !recordStopping_) {
+    recorder_.drainMidi(midiEvents_);
+  }
+  if (playing_ && !writers_.empty()) {
+    stepAutomation();
     changed = true;
   }
   if (calibrationState_ == Calibration::Running) {

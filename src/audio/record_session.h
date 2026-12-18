@@ -80,8 +80,22 @@ struct RecordTake {
   int channels() const noexcept { return stereo ? 2 : 1; }
 };
 
+// Nota tocada ao vivo durante a gravação, na posição da timeline que o
+// músico ouvia ao tocar (amostras).
+struct RecordedMidi {
+  std::int64_t pos = 0;
+  std::uint8_t channel = 0;
+  std::uint8_t key = 0;
+  bool on = false;
+  float velocity = 0.0f;
+};
+
 struct RecordSession {
   std::vector<RecordTake> takes;
+  // Gravar também as notas ao vivo (trilhas armadas com entrada MIDI).
+  bool recordMidi = false;
+  SpscQueue<RecordedMidi, 16384> midi;
+  std::atomic<std::uint64_t> midiOverflows{0};
   // Escrito pelo motor na primeira amostra gravada: a posição dela na
   // timeline, em amostras (já descontadas a ida e volta, a calibração e o PDC).
   std::atomic<std::int64_t> start{0};
