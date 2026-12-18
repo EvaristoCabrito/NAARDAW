@@ -130,3 +130,30 @@ build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="terceiros*"
 - Critério 2 (plugin travado isolado): teste `plugins`, casos "critério 2". Tocando, o bloco nunca espera mais que 2 blocos, a outra trilha não muda nenhuma amostra, e o slot cai em 1 s. Exportando, só a trilha do plugin fica muda depois de travar. Também os casos "isolado:" (queda no plughost, processo que fecha) e "sessão:" ("Isolado", "plugin caiu", Recarregar, desfazer, lista de bloqueio) (D-063).
 - Critério 3 (custo): teste `plugins`, caso "critério 3", com os blocos no ritmo do tempo real. Os números vão para `docs/MEDICOES.md`.
 - Editor isolado em janela do plughost com a janela do NAAR como dona: teste "isolado: editor em janela própria".
+
+## Etapa 5 — Gravação, MIDI e automação
+
+Também sem teste à mão. Tudo roda nos testes `unit` e `plugins`; a gravação usa um cabo de loopback simulado, sem dispositivo.
+
+### Automatizado
+
+- Critério 1 (loopback com no máximo 1 amostra de atraso): teste `plugins`, caso "critério 1". O sinal sai, volta pelo cabo simulado 777 amostras depois, com ida e volta informada de 740, PDC de 1000 amostras, calibração, latência mudando no meio e 5 callbacks sem entrada. Cada clique gravado cai na amostra exata (D-069).
+- Critério 1 no dispositivo de verdade, pelo loopback do WASAPI compartilhado (D-069):
+
+```powershell
+$env:NAAR_HARDWARE_TESTS = "1"
+build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="loopback real*"
+```
+
+- Critério 2 (16 trilhas, 30 min, sem falha de disco): teste `plugins`, caso "critério 2: 16 trilhas". No CI roda 60 s a 8 vezes a velocidade. Os 30 minutos em tempo real (D-072), que escrevem uns 22 GB na pasta temporária:
+
+```powershell
+$env:NAAR_RECORD_SECONDS = "1800"
+$env:NAAR_RECORD_SPEED = "1"
+build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="critério 2: 16 trilhas*"
+```
+
+- Critério 3 (andamento mudando mantém o MIDI nos compassos): teste `unit`, caso "critério 3: mudança de andamento no meio do projeto", e teste `plugins`, caso "critério 3, no motor" (D-066).
+- Gravação pela interface (armar, entrada, desfazer "Gravar", pasta `gravacoes`), monitoração e WAV/RF64: teste `plugins`, casos "gravação" e "monitoração".
+- Gravação MIDI e automação Escrever, Toque e Trava (fader, pan e editor do plugin, no processo e isolado): teste `plugins`, arquivo `automation_record_test.cpp` (D-071).
+- Editor de notas e régua de andamento: teste `unit`, casos com o ImGui sem tela.

@@ -538,3 +538,80 @@ A especificação só numera a versão 1.0, na etapa 10. Com as etapas 0 a 4 pro
   - as informações de versão de `naar.exe`, `naar-scan.exe` e `naar-plughost.exe` (`src/app/version_info.rc`), que aparecem nas propriedades do arquivo e no Gerenciador de Tarefas.
 - `tests/unit/version_test.cpp` confere o texto dos créditos e as informações de versão dos três executáveis.
 - A pasta de dados continua `%LOCALAPPDATA%\NAAR`, e o formato `.naar` não muda.
+
+## Etapa 5
+
+### D-065 · Clips MIDI: notas presas à origem do conteúdo
+
+- O clip ganha um tipo (áudio ou MIDI). As notas de um clip MIDI contam o tempo a partir da origem do conteúdo (`Clip::origin()`), como a posição na fonte de um clip de áudio: aparar o começo do clip não move as notas.
+- Cortar um clip MIDI divide as notas entre as duas metades. Uma nota que atravessa o corte fica na metade em que começa.
+- Ganho e fades não valem para clips MIDI (o Inspetor nem os mostra). O volume é o da trilha e o do instrumento.
+- Clip MIDI só existe em trilha de áudio, a que tem a cadeia de inserts onde está o instrumento. O formato do projeto passou a 3, com migração do 2.
+
+### D-066 · Andamento editável: o MIDI segue a música, o áudio segue o relógio
+
+- Mudar, acrescentar ou tirar um ponto do mapa de andamento deixa os pontos seguintes nas mesmas semínimas. Os clips MIDI e as notas também ficam nas mesmas posições musicais (`remapTime`). Os clips de áudio e a automação ficam no mesmo instante, porque o áudio gravado não muda de andamento sozinho.
+- A conta passa por semínimas em `double`. O erro de cada remapeamento é de no máximo 1 flick, verificado nos testes do modelo.
+- Um ponto novo nasce com o andamento e o compasso que já valiam ali, então nada muda de lugar até ele ser editado. Na régua, os pontos são criados no começo de um compasso.
+- O critério 3 é testado no modelo e no motor: com o andamento mudando no meio do projeto, cada nota cai no mesmo compasso e tempo, e o instrumento a recebe na amostra certa.
+
+### D-067 · Notas que já soavam: sem perseguição
+
+- Ao posicionar no meio de uma nota longa, ela não é disparada a partir dali. Só soam as notas que começam depois do ponto de partida. A perseguição de notas ("chase") fica para quando houver pedido.
+- Toda nota que está soando é solta quando o tempo pula (posicionar, volta do loop), quando o transporte para e quando o grafo é trocado. Nenhuma tecla fica presa.
+
+### D-068 · Entrada de áudio só pelo WASAPI, na taxa e no modo da saída
+
+- Nesta etapa a entrada existe só no WASAPI, compartilhado ou exclusivo. O Kernel Streaming WaveRT (D-054) continua só de saída.
+- A entrada abre na mesma taxa de amostragem e no mesmo modo da saída. Se a entrada não aceitar o formato, o motor segue só com a saída e o painel Áudio mostra o motivo.
+- A fonte é escolhida no painel Áudio: nenhuma, um dispositivo de captura ou o loopback da própria saída.
+- Entrada e saída em dispositivos diferentes têm relógios diferentes e derivam com o tempo. Nesta etapa não há reamostragem para compensar. Para gravar sem deriva, use entrada e saída da mesma interface.
+
+### D-069 · Alinhamento da gravação: relógio do dispositivo mais calibração
+
+- O dispositivo mede a ida e volta R pelos carimbos de tempo do QPC: o instante de captura do primeiro pacote e a âncora de saída de `IAudioClock::GetPosition`. R é medida uma vez, quando a fila da entrada enche.
+- A amostra i que chega com o bloco na posição P vai para a posição P + i − (latência total do PDC + R + calibração).
+- A calibração mede o que o relógio não vê (conversores, cabo). O NAAR toca um impulso, procura onde ele volta pela entrada e guarda a diferença por combinação de API, modo, saída, entrada, dispositivo de entrada e taxa. "Calibrar" fica no painel Áudio.
+- Se R muda no meio da gravação (o dispositivo refez a fila), o motor pula ou completa amostras para manter o alinhamento. Callbacks sem entrada viram silêncio e são contados (`inputGaps`).
+- Limite encontrado no WASAPI compartilhado em loopback: dentro de um mesmo início do dispositivo, os carimbos de entrada e saída concordam em ±1 amostra, e a calibração deixa o erro em 0 amostra. A cada novo início, porém, o Windows desloca o conteúdo do loopback em 0 ou cerca de 36 a 43 amostras (0,75 a 0,9 ms a 48 kHz), e nenhum relógio ou posição revela esse deslocamento. Depois de reiniciar o dispositivo, o erro medido foi de 42 amostras.
+- Por isso o critério 1 é cumprido dentro do mesmo início do dispositivo. O teste com hardware (`NAAR_HARDWARE_TESTS=1`) exige erro ≤ 1 amostra nas tomadas do mesmo início e aceita até 1 ms depois de reiniciar. A dica do botão Calibrar diz para calibrar de novo depois de trocar ou reiniciar o dispositivo.
+- O critério 1 completo, com o cabo simulado, é testado sem hardware: atraso real de 777 amostras, ida e volta informada de 740, PDC de 1000 amostras, latência mudando 100 amostras no meio da tomada e 5 callbacks sem entrada. Todos os cliques caem na amostra exata.
+
+### D-070 · Gravação de áudio: arquivos, loop, monitoração e metrônomo
+
+- Cada trilha armada com entrada de áudio grava um WAV float de 32 bits, que vira RF64 acima de 4 GiB. O arquivo fica em `<Projeto>_dados/gravacoes`, ou em `gravacoes` na pasta de dados se o projeto ainda não foi salvo. O nome é o da trilha, mais data e hora.
+- A thread de áudio só copia para filas de 5 s por trilha. Uma thread própria escreve no disco. Fila cheia ou erro de escrita é contado e mostrado (`diskFailures`), nunca bloqueia o áudio.
+- O loop fica desligado durante a gravação, sem tomadas por volta nesta etapa.
+- Parar põe os clips gravados nas trilhas num único passo de desfazer, "Gravar". A parte gravada antes do zero da timeline (latências) é cortada pelo começo do clip.
+- A entrada monitorada passa pela trilha e pelo PDC como qualquer som. A latência que se ouve (ida e volta, calibração e PDC) aparece no painel Áudio.
+- O metrônomo toca na posição da timeline compensada pelo PDC, para casar com o que sai das trilhas.
+
+### D-071 · Gravação de MIDI e de automação
+
+MIDI:
+- As notas do teclado do computador e do MIDI externo vão para as trilhas armadas ou monitoradas com entrada MIDI, além da trilha do teclado. Armar uma trilha com instrumento ou clips MIDI escolhe a entrada MIDI sozinho.
+- Gravando, cada nota vai para a posição que o músico ouvia quando tocou: o bloco seguinte ao da chegada, menos o PDC e a latência de saída do dispositivo.
+- Parar cria, em cada trilha armada com entrada MIDI, um clip do começo ao fim da gravação, no mesmo passo "Gravar" do áudio. Cada nota liga com o próximo soltar da mesma tecla e canal. Nota que ficou presa termina no stop.
+- Só as notas são gravadas. Controladores, pitch bend e pressão tocam ao vivo mas não entram no clip, porque o clip MIDI desta etapa só guarda notas.
+
+Automação:
+- Escrever, Toque e Trava gravam enquanto o transporte anda. Parados, tocam como Ler.
+  - Escrever grava do play ao stop. Começa no valor fixo do controle (o da trilha ou o atual do plugin).
+  - Toque grava enquanto o controle está pego e volta à curva antiga ao soltar.
+  - Trava grava do primeiro toque até o stop, no último valor depois de soltar.
+- O toque é o fader ou o pan pego na interface: o controle avisa a cada quadro enquanto está pego, e soltar o mouse solta. Nos parâmetros de plugin, o toque é a edição no editor do próprio plugin, vista pelo `lastEdit` que os três hosts (VST3, CLAP e o isolado) já informam. Sem edição por 400 ms, o parâmetro é dado como solto.
+- A faixa sendo escrita fica segurada no motor: não toca, e o valor ao vivo do controle vale. Soltar o fader enquanto escreve não muda o valor fixo da trilha.
+- Os pontos entram só quando o valor muda. O valor anterior vale até o quadro anterior, então a rampa entre dois valores dura um quadro da interface.
+- Parar grava tudo num passo de desfazer, "Gravar automação". O trecho gravado substitui a curva antiga e, no fim, ela volta em rampa de 100 ms. Posicionar no meio da escrita fecha o trecho e abre outro. Na volta do loop, o trecho também é fechado e outro é aberto do começo.
+
+### D-072 · Critério 2 em 30 minutos fica fora do CI
+
+- O teste do critério 2 grava 16 trilhas estéreo e confere cada amostra dos arquivos. No CI ele roda 60 s de áudio a 8 vezes a velocidade real, o que já força a thread de disco 8 vezes mais que o normal.
+- Os 30 minutos em tempo real (`NAAR_RECORD_SECONDS=1800`, `NAAR_RECORD_SPEED=1`) escrevem uns 22 GB e rodam na máquina de referência. O resultado está no MEDICOES.
+
+### D-073 · Trilha que dorme: o que acorda
+
+O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam em silêncio por um tempo (etapa 3). Nesta etapa apareceram três casos em que ela dormia cedo demais:
+- Um plugin com latência ainda guarda o som que entrou. O silêncio exigido agora soma a latência da cadeia à maior cauda. Antes, um clique isolado saía no lugar errado ou sumia.
+- A automação de parâmetro não chegava ao plugin com a trilha dormindo: o editor não mostrava a curva, e ela só era mandada quando o som voltava. Agora um valor novo da automação acorda a trilha, como já acontecia com os controladores MIDI.
+- O plugin CLAP que pede para rodar (`request_process` ou `request_flush`, por exemplo depois de uma edição no próprio editor) era ignorado com o plugin ativo. Agora o pedido acorda a trilha. No plugin isolado, o plughost repassa o pedido na passada de manutenção.
