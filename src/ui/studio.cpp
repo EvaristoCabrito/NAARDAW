@@ -660,6 +660,7 @@ void Studio::setupLayout(unsigned dockspace) {
   ImGui::DockBuilderDockWindow("Inspetor", right);
   ImGui::DockBuilderDockWindow("Áudio", right);
   ImGui::DockBuilderDockWindow("Mixer", bottom);
+  ImGui::DockBuilderDockWindow("Notas", bottom);
   ImGui::DockBuilderDockWindow("Timeline", center);
   ImGui::DockBuilderFinish(dockspace);
 }
@@ -696,6 +697,17 @@ void Studio::draw(unsigned dockspace) {
   }
   if (showMixer_) {
     mixer_.draw(*session_, editor_, &showMixer_);
+  }
+  if (editor_.showNotes) {
+    // Dois cliques num clip MIDI: mostra e põe na frente.
+    editor_.showNotes = false;
+    showNotes_ = true;
+    ImGui::SetWindowFocus("Notas");
+  }
+  if (showNotes_) {
+    notes_.draw(*session_, editor_, &showNotes_);
+  } else {
+    editor_.notesFocused = false;
   }
   if (showAudio_) {
     drawAudio();
@@ -809,6 +821,7 @@ void Studio::drawMenu() {
     ImGui::MenuItem("Timeline", nullptr, &showTimeline_);
     ImGui::MenuItem("Inspetor", nullptr, &showInspector_);
     ImGui::MenuItem("Mixer", nullptr, &showMixer_);
+    ImGui::MenuItem("Notas", nullptr, &showNotes_);
     ImGui::MenuItem("Áudio", nullptr, &showAudio_);
     ImGui::MenuItem(actionInfo(Action::MusicalKeyboard).label,
                     shortcuts_.label(Action::MusicalKeyboard).c_str(), &musicalKeyboard_);

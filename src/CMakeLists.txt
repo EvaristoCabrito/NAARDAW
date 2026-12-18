@@ -148,6 +148,7 @@ add_library(naar_studio STATIC
   ui/timeline.h ui/timeline.cpp
   ui/live_control.h
   ui/mixer.h ui/mixer.cpp
+  ui/note_editor.h ui/note_editor.cpp
   ui/inspector.h ui/inspector.cpp
   ui/browser.h ui/browser.cpp
   ui/transport_bar.h ui/transport_bar.cpp

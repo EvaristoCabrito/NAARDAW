@@ -143,9 +143,10 @@ TimelineView::Hit TimelineView::hitClip(const Session& s, ImVec2 p) const {
     const float localY = p.y - row.y;
     const float fi = xAt(c.start + c.fadeIn.length);
     const float fo = xAt(c.end() - c.fadeOut.length);
-    if (localY < 12.0f * k && std::fabs(p.x - fi) < edge && x1 - x0 > 2 * edge) {
+    const bool fades = c.kind == model::ClipKind::Audio && localY < 12.0f * k;
+    if (fades && std::fabs(p.x - fi) < edge && x1 - x0 > 2 * edge) {
       h.zone = Zone::FadeIn;
-    } else if (localY < 12.0f * k && std::fabs(p.x - fo) < edge && x1 - x0 > 2 * edge) {
+    } else if (fades && std::fabs(p.x - fo) < edge && x1 - x0 > 2 * edge) {
       h.zone = Zone::FadeOut;
     } else if (p.x - x0 < edge && x1 - x0 > 3 * edge) {
       h.zone = Zone::TrimStart;
@@ -342,12 +343,34 @@ void TimelineView::drawRuler(Session& s, EditorState& e, ImDrawList* dl) {
   if (ImGui::IsItemHovered()) {
     wheel(s);
   }
-  if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+  // Marcador de andamento sob o mouse (metade de baixo da régua).
+  const model::TempoMap& tempoMap = s.project().settings.tempo;
+  int marker = -1;
+  if (io.MousePos.y > a.y + (b.y - a.y) * 0.45f) {
+    for (int i = 0; i < static_cast<int>(tempoMap.points.size()); ++i) {
+      if (std::fabs(xAt(tempoMap.points[static_cast<std::size_t>(i)].time) - io.MousePos.x) <
+          6.0f * k) {
+        marker = i;
+      }
+    }
+  }
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && marker >= 0) {
+    const model::TempoPoint& tp = tempoMap.points[static_cast<std::size_t>(marker)];
+    tempoIndex_ = marker;
+    tempoTime_ = tp.time;
+    tempoBpm_ = tp.bpm;
+    tempoNum_ = tp.numerator;
+    tempoDen_ = tp.denominator;
+    openTempo_ = true;
+  } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
     rulerLoopDrag_ = io.KeyShift;
     loopFrom_ = snap(s, e, timeAt(io.MousePos.x));
     if (!rulerLoopDrag_) {
       s.locate(loopFrom_);
     }
+  }
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+    tempoTime_ = std::max<Flicks>(0, timeAt(io.MousePos.x));
   }
   if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
     const Flicks t = snap(s, e, timeAt(io.MousePos.x));
@@ -375,8 +398,22 @@ void TimelineView::drawRuler(Session& s, EditorState& e, ImDrawList* dl) {
     if (ImGui::MenuItem("Limpar loop")) {
       s.setLoop({});
     }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Andamento e compasso aqui...")) {
+      const model::TempoPoint& tp = tempoMap.at(tempoTime_);
+      tempoIndex_ = -1;
+      tempoBpm_ = tp.bpm;
+      tempoNum_ = tp.numerator;
+      tempoDen_ = tp.denominator;
+      openTempo_ = true;
+    }
     ImGui::EndPopup();
   }
+  if (openTempo_) {
+    ImGui::OpenPopup("tempo");
+    openTempo_ = false;
+  }
+  tempoPopup(s);
 
   dl->PushClipRect(a, b, true);
   dl->AddRectFilled(a, b, IM_COL32(34, 34, 40, 255));
@@ -404,10 +441,82 @@ void TimelineView::drawRuler(Session& s, EditorState& e, ImDrawList* dl) {
     const std::string label = std::to_string(n + 1);
     dl->AddText(ImVec2(x + 3.0f * k, a.y + 2.0f * k), IM_COL32(190, 190, 200, 255), label.c_str());
   }
+  // Pontos do mapa de andamento: marcador e "120 4/4".
+  for (const model::TempoPoint& tp : tempo.points) {
+    const float x = xAt(tp.time);
+    if (x < a.x - 200.0f * k || x > b.x) {
+      continue;
+    }
+    const float y = a.y + (b.y - a.y) * 0.5f;
+    dl->AddTriangleFilled(ImVec2(x, y), ImVec2(x + 7.0f * k, y + 4.0f * k), ImVec2(x, b.y - 1.0f),
+                          IM_COL32(240, 170, 70, 255));
+    const std::string label =
+        std::format("{:g} {}/{}", std::round(tp.bpm * 100.0) / 100.0, tp.numerator, tp.denominator);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.85f, ImVec2(x + 9.0f * k, y),
+                IM_COL32(240, 190, 120, 255), label.c_str());
+  }
   const float px = xAt(s.position());
   dl->AddTriangleFilled(ImVec2(px - 5 * k, b.y - 9 * k), ImVec2(px + 5 * k, b.y - 9 * k),
                         ImVec2(px, b.y), IM_COL32(255, 80, 70, 255));
   dl->PopClipRect();
+}
+
+void TimelineView::tempoPopup(Session& s) {
+  if (!ImGui::BeginPopup("tempo")) {
+    return;
+  }
+  const float k = scale();
+  const model::TempoMap& tempo = s.project().settings.tempo;
+  std::int64_t bar = 0;
+  tempo.barStartQuarters(tempoTime_, &bar);
+  if (tempoIndex_ == 0) {
+    ImGui::TextUnformatted("Andamento do começo");
+  } else {
+    ImGui::Text("Compasso %lld", static_cast<long long>(bar + 1));
+  }
+  ImGui::SetNextItemWidth(110.0f * k);
+  ImGui::InputDouble("BPM", &tempoBpm_, 1.0, 10.0, "%.2f");
+  tempoBpm_ = std::clamp(tempoBpm_, edits::kMinBpm, edits::kMaxBpm);
+  ImGui::SetNextItemWidth(110.0f * k);
+  ImGui::InputInt("Tempos", &tempoNum_);
+  tempoNum_ = std::clamp(tempoNum_, 1, 64);
+  ImGui::SetNextItemWidth(110.0f * k);
+  const std::string den = std::to_string(tempoDen_);
+  if (ImGui::BeginCombo("Figura", den.c_str())) {
+    for (const int d : {1, 2, 4, 8, 16, 32}) {
+      if (ImGui::Selectable(std::to_string(d).c_str(), d == tempoDen_)) {
+        tempoDen_ = d;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::TextDisabled("Os clips MIDI acompanham o andamento; o áudio fica no lugar.");
+  if (ImGui::Button("Aplicar")) {
+    const double bpm = tempoBpm_;
+    const int num = tempoNum_;
+    const int dn = tempoDen_;
+    if (tempoIndex_ >= 0) {
+      const auto index = static_cast<std::size_t>(tempoIndex_);
+      s.edit("Andamento",
+             [&](model::Transaction& tx) { edits::setTempoPoint(tx, index, bpm, num, dn); });
+    } else {
+      actions::setTempoAt(s, tempoTime_, bpm, num, dn);
+    }
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  if (tempoIndex_ > 0 && ImGui::Button("Apagar ponto")) {
+    const auto index = static_cast<std::size_t>(tempoIndex_);
+    s.edit("Apagar andamento", [&](model::Transaction& tx) { edits::removeTempoPoint(tx, index); });
+    ImGui::CloseCurrentPopup();
+  }
+  if (tempoIndex_ > 0) {
+    ImGui::SameLine();
+  }
+  if (ImGui::Button("Cancelar")) {
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 void TimelineView::drawHeaders(Session& s, EditorState& e) {
@@ -639,18 +748,29 @@ void TimelineView::drawClip(Session& s, EditorState& e, ImDrawList* dl, const mo
   const ImVec2 a(xAt(start), rowY + 2.0f * k);
   const ImVec2 b(std::max(xAt(start + length), a.x + 2.0f), rowY + th - 3.0f * k);
   const bool sel = e.isSelected(c.id);
-  const bool online = s.mediaOnline(c.media);
+  const bool midi = c.kind == model::ClipKind::Midi;
+  const bool online = midi || s.mediaOnline(c.media);
   if (ghost) {
     dl->AddRectFilled(a, b, IM_COL32(120, 180, 255, 40), 3.0f * k);
     dl->AddRect(a, b, IM_COL32(150, 200, 255, 220), 3.0f * k, 0, 1.5f * k);
     return;
   }
   const ImU32 fill = !online ? IM_COL32(90, 40, 40, 255)
+                     : midi  ? (sel ? IM_COL32(96, 82, 140, 255) : IM_COL32(70, 60, 108, 255))
                      : sel   ? IM_COL32(58, 110, 120, 255)
                              : IM_COL32(44, 82, 92, 255);
   dl->AddRectFilled(a, b, fill, 3.0f * k);
   const float titleH = ImGui::GetTextLineHeight() + 2.0f * k;
   dl->PushClipRect(a, b, true);
+  if (midi) {
+    const std::string title = std::format("MIDI  {} notas", c.notes.size());
+    dl->AddText(ImVec2(a.x + 4.0f * k, a.y + 1.0f), IM_COL32(235, 230, 245, 255), title.c_str());
+    drawMidi(dl, c, ImVec2(a.x, a.y + titleH), b, start);
+    dl->PopClipRect();
+    dl->AddRect(a, b, sel ? IM_COL32(210, 190, 250, 255) : IM_COL32(26, 22, 40, 255), 3.0f * k, 0,
+                sel ? 1.5f * k : 1.0f);
+    return;
+  }
   std::string title = mediaName(s.project(), c.media);
   if (c.gainDb != 0.0f) {
     title += "  " + formatDb(c.gainDb);
@@ -752,6 +872,34 @@ void TimelineView::drawWaveform(Session& s, ImDrawList* dl, const model::Clip& c
       dl->AddLine(ImVec2(x, top), ImVec2(x, std::max(bottom, top + 1.0f)),
                   IM_COL32(150, 215, 225, 220));
     }
+  }
+}
+
+void TimelineView::drawMidi(ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b,
+                            Flicks start) {
+  if (c.notes.empty() || b.y - a.y < 4.0f) {
+    return;
+  }
+  int lo = 127;
+  int hi = 0;
+  for (const model::MidiNote& n : c.notes) {
+    lo = std::min(lo, n.key);
+    hi = std::max(hi, n.key);
+  }
+  lo -= 2;
+  hi += 2;
+  const float rowH = (b.y - a.y - 2.0f) / static_cast<float>(hi - lo + 1);
+  // `start` é o início desenhado (durante o aparar): a origem anda junto.
+  const Flicks origin = c.origin() + (start - c.start);
+  for (const model::MidiNote& n : c.notes) {
+    const float x0 = std::max(xAt(origin + n.start), a.x);
+    const float x1 = std::min(xAt(origin + n.end()), b.x);
+    if (x1 < a.x || x0 > b.x) {
+      continue;
+    }
+    const float y = b.y - 1.0f - static_cast<float>(n.key - lo + 1) * rowH;
+    dl->AddRectFilled(ImVec2(x0, y), ImVec2(std::max(x1, x0 + 1.0f), y + std::max(rowH, 1.5f)),
+                      IM_COL32(225, 215, 250, 230));
   }
 }
 
@@ -947,6 +1095,11 @@ void TimelineView::handleLanes(Session& s, EditorState& e) {
       }
       e.selectedTrack = h.track;
       s.setKeyboardTrack(h.track);
+      const model::Clip* hc = s.project().clip(h.clip);
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hc != nullptr &&
+          hc->kind == model::ClipKind::Midi) {
+        e.openNotes(h.clip);
+      }
     } else if (pressTrack_ != kNoId) {
       e.selectedTrack = pressTrack_;
     }
@@ -1037,8 +1190,12 @@ void TimelineView::handleLanes(Session& s, EditorState& e) {
       menuClip_ = h.clip;
       ImGui::OpenPopup("clip_menu");
     } else {
+      menuTrack_ = ri >= 0 && rows_[static_cast<std::size_t>(ri)].audio
+                       ? rows_[static_cast<std::size_t>(ri)].track
+                       : kNoId;
+      menuTime_ = snap(s, e, timeAt(m.x));
       if (!s.playing()) {
-        s.locate(snap(s, e, timeAt(m.x)));
+        s.locate(menuTime_);
       }
       ImGui::OpenPopup("lane_menu");
     }
@@ -1220,6 +1377,9 @@ void TimelineView::laneMenu(Session& s, EditorState& e) {
   }
   if (ImGui::MenuItem("Colar aqui", nullptr, false, !e.clipboard.empty())) {
     actions::paste(s, e);
+  }
+  if (ImGui::MenuItem("Novo clip MIDI aqui", nullptr, false, menuTrack_ != kNoId)) {
+    actions::addMidiClip(s, e, menuTrack_, menuTime_, 4);
   }
   if (ImGui::MenuItem("Nova trilha de áudio")) {
     actions::addTrack(s, e, model::TrackKind::Audio);

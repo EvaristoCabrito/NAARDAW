@@ -16,6 +16,7 @@ add_executable(naar_unit_tests
   unit/audio_test.cpp
   unit/plugins_test.cpp
   unit/model_test.cpp
+  unit/note_editor_test.cpp
   unit/engine_test.cpp
   unit/shortcuts_test.cpp
   unit/audio_controller_test.cpp

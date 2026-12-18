@@ -22,6 +22,14 @@ void copySelection(Session& s, EditorState& e);
 void paste(Session& s, EditorState& e);
 void duplicateSelection(Session& s, EditorState& e);
 void selectAll(Session& s, EditorState& e);
+// Com o editor de notas em foco, apagar e selecionar tudo valem para as notas.
+void deleteNotes(Session& s, EditorState& e);
+void quantizeNotes(Session& s, EditorState& e, double gridQuarters);
+// Clip MIDI vazio de `bars` compassos na trilha (de áudio), a partir do
+// compasso que contém `at`. Abre no editor de notas.
+model::Id addMidiClip(Session& s, EditorState& e, model::Id track, Flicks at, int bars);
+// Ponto de andamento no compasso que contém `at` (ou o ponto que já está lá).
+void setTempoAt(Session& s, Flicks at, double bpm, int numerator, int denominator);
 void linkSelection(Session& s, EditorState& e);
 void unlinkSelection(Session& s, EditorState& e);
 

@@ -4,6 +4,7 @@
 
 #include <format>
 
+#include "model/edits.h"
 #include "ui/live_control.h"
 
 namespace naar::ui {
@@ -80,8 +81,10 @@ void TransportBar::draw(Session& s, EditorState& e, const TransportStatus& st) {
         return ImGui::DragFloat(l, v, 0.1f, 20.0f, 400.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       });
   if (le == LiveEdit::Committed) {
+    const int num = tp.numerator;
+    const int den = tp.denominator;
     s.edit("Andamento", [&](model::Transaction& tx) {
-      tx.settings().tempo.points.front().bpm = static_cast<double>(bpm);
+      model::edits::setTempoPoint(tx, 0, static_cast<double>(bpm), num, den);
     });
   }
   ImGui::SameLine();
@@ -94,9 +97,9 @@ void TransportBar::draw(Session& s, EditorState& e, const TransportStatus& st) {
       if (ImGui::Selectable(label.c_str(), sg[0] == tp.numerator && sg[1] == tp.denominator)) {
         const int num = sg[0];
         const int den = sg[1];
+        const double bpmNow = tp.bpm;
         s.edit("Compasso", [&](model::Transaction& tx) {
-          tx.settings().tempo.points.front().numerator = num;
-          tx.settings().tempo.points.front().denominator = den;
+          model::edits::setTempoPoint(tx, 0, bpmNow, num, den);
         });
       }
     }

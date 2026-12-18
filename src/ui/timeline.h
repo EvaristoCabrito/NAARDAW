@@ -73,6 +73,7 @@ class TimelineView {
                 Flicks start, Flicks length, bool ghost);
   void drawWaveform(Session& s, ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b,
                     Flicks start);
+  void drawMidi(ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b, Flicks start);
   void drawAutomation(Session& s, const EditorState& e, ImDrawList* dl);
   void drawScrollbar(Session& s);
   void handleLanes(Session& s, EditorState& e);
@@ -115,8 +116,19 @@ class TimelineView {
   std::vector<model::AutomationPoint> autoPoints_;
   int autoPoint_ = -1;
 
+  // Andamento: ponto em edição (-1: novo em tempoTime_) e os valores.
+  void tempoPopup(Session& s);
+  int tempoIndex_ = -1;
+  Flicks tempoTime_ = 0;
+  double tempoBpm_ = 120.0;
+  int tempoNum_ = 4;
+  int tempoDen_ = 4;
+  bool openTempo_ = false;
+
   // Menu de contexto e renomear.
   model::Id menuClip_ = model::kNoId;
+  model::Id menuTrack_ = model::kNoId;  // trilha e instante do menu da área vazia
+  Flicks menuTime_ = 0;
   model::Id renameTrack_ = model::kNoId;
   char renameBuf_[128] = {};
 };

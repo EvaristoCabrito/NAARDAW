@@ -25,6 +25,7 @@
 #include "ui/editor_state.h"
 #include "ui/inspector.h"
 #include "ui/mixer.h"
+#include "ui/note_editor.h"
 #include "ui/project_io.h"
 #include "ui/session.h"
 #include "ui/settings.h"
@@ -191,6 +192,7 @@ class Studio {
   BrowserView browser_;
   TimelineView timeline_;
   MixerView mixer_;
+  NoteEditorView notes_;
   InspectorView inspector_;
   TransportBar transport_;
   std::vector<std::function<void()>> deferred_;
@@ -201,6 +203,7 @@ class Studio {
   bool showTimeline_ = true;
   bool showInspector_ = true;
   bool showMixer_ = true;
+  bool showNotes_ = false;
   bool showAudio_ = false;
   bool layoutDone_ = false;
   std::vector<SessionRecord> crashed_;

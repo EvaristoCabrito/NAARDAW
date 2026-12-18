@@ -27,6 +27,20 @@ struct EditorState {
   // Faixa de automação em edição na timeline (kNoId: nenhuma).
   model::Id autoTrack = model::kNoId;
   model::AutomationTarget autoTarget;
+  // Editor de notas (etapa 5): o clip MIDI aberto, as notas escolhidas e se
+  // a janela dele tem o foco (aí apagar e selecionar tudo valem para as notas).
+  model::Id noteClip = model::kNoId;
+  std::vector<model::Id> selectedNotes;
+  bool notesFocused = false;
+  bool showNotes = false;  // pedido para mostrar e focar a janela das notas
+
+  void openNotes(model::Id clip) {
+    if (noteClip != clip) {
+      selectedNotes.clear();
+    }
+    noteClip = clip;
+    showNotes = true;
+  }
   std::string status;  // última mensagem para a barra de status
 
   bool isSelected(model::Id clip) const {
@@ -56,6 +70,16 @@ struct EditorState {
     }
     if (autoTrack != model::kNoId && project.findTrack(autoTrack) == nullptr) {
       autoTrack = model::kNoId;
+    }
+    const model::Clip* notes = project.clip(noteClip);
+    if (notes == nullptr || notes->kind != model::ClipKind::Midi) {
+      noteClip = model::kNoId;
+      selectedNotes.clear();
+    } else {
+      std::erase_if(selectedNotes, [&](model::Id id) {
+        return std::none_of(notes->notes.begin(), notes->notes.end(),
+                            [&](const model::MidiNote& n) { return n.id == id; });
+      });
     }
   }
 };

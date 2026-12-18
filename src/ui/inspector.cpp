@@ -129,6 +129,15 @@ void InspectorView::clipPanel(Session& s, EditorState& e) {
   if (c->linkGroup != kNoId) {
     ImGui::TextDisabled("Vinculado (grupo %llu)", static_cast<unsigned long long>(c->linkGroup));
   }
+  if (c->kind == model::ClipKind::Midi) {
+    // Ganho e fades não valem para clip MIDI: o volume é o da trilha e a
+    // velocidade de cada nota.
+    ImGui::Text("Clip MIDI · %zu notas", c->notes.size());
+    if (ImGui::Button("Abrir no editor de notas")) {
+      e.openNotes(c->id);
+    }
+    return;
+  }
 
   // Ganho (vale para toda a seleção; grava ao soltar).
   float gain = 0.0f;

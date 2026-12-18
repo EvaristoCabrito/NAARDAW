@@ -72,6 +72,10 @@ void splitAtCursor(Session& s, EditorState& e) {
 }
 
 void deleteSelection(Session& s, EditorState& e) {
+  if (e.notesFocused && e.noteClip != kNoId) {
+    deleteNotes(s, e);
+    return;
+  }
   if (e.selectedClips.empty()) {
     return;
   }
@@ -121,12 +125,70 @@ void duplicateSelection(Session& s, EditorState& e) {
 }
 
 void selectAll(Session& s, EditorState& e) {
+  if (e.notesFocused && e.noteClip != kNoId) {
+    e.selectedNotes.clear();
+    if (const model::Clip* c = s.project().clip(e.noteClip)) {
+      for (const model::MidiNote& n : c->notes) {
+        e.selectedNotes.push_back(n.id);
+      }
+    }
+    return;
+  }
   e.selectedClips.clear();
   for (const model::Track& t : s.project().tracks) {
     for (const model::Clip& c : t.clips) {
       e.selectedClips.push_back(c.id);
     }
   }
+}
+
+void deleteNotes(Session& s, EditorState& e) {
+  if (e.selectedNotes.empty()) {
+    return;
+  }
+  const Id clip = e.noteClip;
+  const std::vector<Id> sel = e.selectedNotes;
+  s.edit("Apagar notas", [&](model::Transaction& tx) { edits::deleteNotes(tx, clip, sel); });
+  e.prune(s.project());
+}
+
+void quantizeNotes(Session& s, EditorState& e, double gridQuarters) {
+  const Id clip = e.noteClip;
+  const std::vector<Id> sel = e.selectedNotes;  // vazia: todas
+  s.edit("Quantizar",
+         [&](model::Transaction& tx) { edits::quantizeNotes(tx, clip, sel, gridQuarters); });
+}
+
+Id addMidiClip(Session& s, EditorState& e, Id track, Flicks at, int bars) {
+  if (!isAudioTrack(s.project(), track)) {
+    return kNoId;
+  }
+  const model::TempoMap& tempo = s.project().settings.tempo;
+  std::int64_t bar = 0;
+  tempo.barStartQuarters(std::max<Flicks>(0, at), &bar);
+  const Flicks start = tempo.barStart(bar);
+  const Flicks end = tempo.barStart(bar + std::max(bars, 1));
+  Id clip = kNoId;
+  s.edit("Novo clip MIDI",
+         [&](model::Transaction& tx) { clip = edits::addMidiClip(tx, track, start, end - start); });
+  if (clip != kNoId) {
+    e.selectedClips = {clip};
+    e.selectedTrack = track;
+    e.noteClip = clip;
+    e.selectedNotes.clear();
+  }
+  return clip;
+}
+
+void setTempoAt(Session& s, Flicks at, double bpm, int numerator, int denominator) {
+  const model::TempoMap& tempo = s.project().settings.tempo;
+  std::int64_t bar = 0;
+  tempo.barStartQuarters(std::max<Flicks>(0, at), &bar);
+  const Flicks start = tempo.barStart(bar);
+  s.edit("Andamento", [&](model::Transaction& tx) {
+    const std::size_t i = edits::addTempoPoint(tx, start);
+    edits::setTempoPoint(tx, i, bpm, numerator, denominator);
+  });
 }
 
 void linkSelection(Session& s, EditorState& e) {
