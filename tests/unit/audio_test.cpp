@@ -110,6 +110,12 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   s.extraClapFolders = {"D:\\CLAP ã"};
   s.audio.api = platform::AudioApi::KernelStreaming;
   s.disabledMidiInputs = {"Teclado ç", "Teclado ç (2)"};
+  s.audio.input = platform::InputSource::Device;
+  s.audio.inputDeviceId = L"{0.0.1.00000000}.{entrada-ç}";
+  const std::string key = ui::calibrationKey(s.audio, 96000);
+  s.setCalibration(key, 37);
+  s.setCalibration("outra", -5);
+  s.setCalibration(key, 41);  // a mesma chave substitui
   const std::string json = ui::serializeSettings(s);
 
   ui::Settings back;
@@ -122,6 +128,17 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   CHECK(back.extraClapFolders == s.extraClapFolders);
   CHECK(back.audio.api == platform::AudioApi::KernelStreaming);
   CHECK(back.disabledMidiInputs == s.disabledMidiInputs);
+  CHECK(back.audio.input == platform::InputSource::Device);
+  CHECK(back.audio.inputDeviceId == s.audio.inputDeviceId);
+  REQUIRE(back.inputCalibrations.size() == 2);
+  REQUIRE(back.findCalibration(key) != nullptr);
+  CHECK(back.findCalibration(key)->samples == 41);
+  CHECK(back.findCalibration("outra")->samples == -5);
+  // A chave muda com a taxa, a fonte e o dispositivo de entrada.
+  CHECK(ui::calibrationKey(s.audio, 48000) != key);
+  platform::AudioDeviceConfig loop = s.audio;
+  loop.input = platform::InputSource::Loopback;
+  CHECK(ui::calibrationKey(loop, 96000) != key);
 
   ui::Settings withBom;
   REQUIRE(ui::parseSettings("\xEF\xBB\xBF" + json, withBom));
@@ -136,4 +153,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   // Arquivo da etapa 2 (sem "api" nem "midi"): WASAPI, todas as entradas ligadas.
   CHECK(bad.audio.api == platform::AudioApi::Wasapi);
   CHECK(bad.disabledMidiInputs.empty());
+  // Arquivo da etapa 4 (sem entrada): nenhuma entrada, sem calibração.
+  CHECK(bad.audio.input == platform::InputSource::None);
+  CHECK(bad.inputCalibrations.empty());
 }

@@ -38,6 +38,30 @@ void TransportBar::draw(Session& s, EditorState& e, const TransportStatus& st) {
     }
   }
   ImGui::SameLine();
+  const bool recording = s.recording();
+  ImGui::PushStyleColor(ImGuiCol_Button,
+                        recording ? IM_COL32(200, 40, 40, 255) : IM_COL32(110, 40, 40, 255));
+  if (ImGui::Button(recording ? "Gravando" : "Gravar", ImVec2(70.0f * k, 0))) {
+    if (recording) {
+      s.stop();
+    } else if (s.record(&recordError_)) {
+      recordError_.clear();
+    }
+  }
+  ImGui::PopStyleColor();
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s", recordError_.empty()
+                                ? "Grava nas trilhas armadas (R) a partir do cursor"
+                                : recordError_.c_str());
+  }
+  if (!recordError_.empty() && !recording) {
+    ImGui::SameLine();
+    ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.4f, 1), "!");
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s", recordError_.c_str());
+    }
+  }
+  ImGui::SameLine();
   Session::Loop loop = s.loop();
   const bool canLoop = loop.end > loop.start;
   if (loop.enabled) {

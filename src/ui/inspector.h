@@ -31,6 +31,7 @@ class InspectorView {
   void clipPanel(Session& s, EditorState& e);
   void trackPanel(Session& s, EditorState& e,
                   const std::vector<plugins::PluginDescription>& plugins);
+  void inputPanel(Session& s, const model::Track& t);
   void insertsPanel(Session& s, const model::Track& t,
                     const std::vector<plugins::PluginDescription>& plugins);
   void sendsPanel(Session& s, const model::Track& t);

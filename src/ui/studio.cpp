@@ -578,6 +578,7 @@ bool Studio::idle() {
     changed |= session_->tick();
   }
   changed |= pollDevice();
+  syncCalibration();
   if (audioRunning()) {
     changed = true;  // medidores
   }
@@ -927,6 +928,44 @@ void Studio::drawAudio() {
     }
     ImGui::EndCombo();
   }
+  ImGui::SeparatorText("Entrada");
+  constexpr platform::InputSource kSources[] = {
+      platform::InputSource::None, platform::InputSource::Device, platform::InputSource::Loopback};
+  constexpr const char* kSourceNames[] = {"Nenhuma", "Dispositivo de entrada",
+                                          "Loopback (o que toca na saída)"};
+  const auto sourceIndex = static_cast<std::size_t>(edited_.audio.input);
+  if (ImGui::BeginCombo("Fonte", kSourceNames[sourceIndex])) {
+    for (std::size_t i = 0; i < std::size(kSources); ++i) {
+      if (ImGui::Selectable(kSourceNames[i], i == sourceIndex)) {
+        edited_.audio.input = kSources[i];
+      }
+    }
+    ImGui::EndCombo();
+  }
+  if (edited_.audio.input == platform::InputSource::Device) {
+    std::string inName =
+        edited_.audio.inputDeviceId.empty() ? "Padrão do sistema" : "Dispositivo salvo";
+    for (const platform::AudioDeviceInfo& d : inputDevices_) {
+      if (d.id == edited_.audio.inputDeviceId) {
+        inName = d.name;
+      }
+    }
+    if (ImGui::BeginCombo("Entrada", inName.c_str())) {
+      if (inputDevices_.empty()) {
+        ensureOle();
+        inputDevices_ = platform::listInputDevices();
+      }
+      if (ImGui::Selectable("Padrão do sistema", edited_.audio.inputDeviceId.empty())) {
+        edited_.audio.inputDeviceId.clear();
+      }
+      for (const platform::AudioDeviceInfo& d : inputDevices_) {
+        if (ImGui::Selectable(d.name.c_str(), d.id == edited_.audio.inputDeviceId)) {
+          edited_.audio.inputDeviceId = d.id;
+        }
+      }
+      ImGui::EndCombo();
+    }
+  }
   if (ImGui::Button("Aplicar")) {
     settings_.audio = edited_.audio;
     saveSettings(dataDir_ / L"settings.json", settings_);
@@ -963,11 +1002,106 @@ void Studio::drawAudio() {
     if (p.reconnects > 0) {
       ImGui::TextDisabled("Reconectado %d vez(es) nesta sessão", p.reconnects);
     }
+    drawInput();
   } else {
     ImGui::TextDisabled("Parado. Liga sozinho ao tocar ou ao carregar um plugin.");
   }
   drawMidi();
   ImGui::End();
+}
+
+void Studio::syncCalibration() {
+  platform::IAudioDevice* dev = device();
+  if (session_ == nullptr || dev == nullptr || !dev->isOpen()) {
+    appliedCalibration_.clear();
+    if (session_ != nullptr) {
+      session_->setInputChannels(0);
+    }
+    return;
+  }
+  const platform::AudioStreamFormat fmt = dev->format();
+  session_->setInputChannels(static_cast<int>(fmt.inputChannels));
+  const std::string key = calibrationKey(settings_.audio, fmt.sampleRate);
+  if (calibrating_ && session_->calibrationState() != Session::Calibration::Running) {
+    calibrating_ = false;
+    if (session_->calibrationState() == Session::Calibration::Done) {
+      settings_.setCalibration(key, session_->calibrationValue());
+      edited_.inputCalibrations = settings_.inputCalibrations;
+      saveSettings(dataDir_ / L"settings.json", settings_);
+      appliedCalibration_ = key;  // o motor já usa o valor medido
+    }
+  }
+  if (key != appliedCalibration_) {
+    const Settings::InputCalibration* c = settings_.findCalibration(key);
+    session_->setInputCalibration(c != nullptr ? c->samples : 0);
+    appliedCalibration_ = key;
+  }
+}
+
+void Studio::drawInput() {
+  platform::IAudioDevice* dev = device();
+  const platform::AudioStreamFormat fmt = dev->format();
+  if (fmt.inputChannels == 0) {
+    if (!fmt.inputError.empty()) {
+      ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), "Entrada: %s", fmt.inputError.c_str());
+    }
+    return;
+  }
+  const double rate = fmt.sampleRate > 0 ? static_cast<double>(fmt.sampleRate) : 48000.0;
+  const platform::AudioLatency lat = dev->latency();
+  ImGui::Text("Entrada: %s · %u canais · latência informada %.2f ms", fmt.inputName.c_str(),
+              fmt.inputChannels, lat.inputMs);
+  const std::int64_t trip = session_->engine().inputRoundTrip();
+  const std::int64_t cal = session_->engine().inputCalibration();
+  if (trip >= 0) {
+    // A monitoração ouve a entrada com esta latência (ida e volta + PDC).
+    const audio::CompiledGraph* g = session_->engine().currentGraph();
+    const std::int64_t pdc = g != nullptr ? static_cast<std::int64_t>(g->totalLatency) : 0;
+    ImGui::Text("Monitoração: %.2f ms (ida e volta %lld + calibração %lld + PDC %lld amostras)",
+                static_cast<double>(trip + cal + pdc) * 1000.0 / rate, static_cast<long long>(trip),
+                static_cast<long long>(cal), static_cast<long long>(pdc));
+  } else {
+    ImGui::TextDisabled("Medindo a ida e volta da entrada...");
+  }
+  const bool busy = session_->calibrationState() == Session::Calibration::Running;
+  ImGui::BeginDisabled(busy || trip < 0);
+  if (ImGui::Button("Calibrar")) {
+    calibrating_ = true;
+    session_->startCalibration();
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip(
+        "Ligue a saída na entrada com um cabo (ou use o loopback) e clique.\n"
+        "Toca um clique curto e mede onde ele volta: a gravação cai na amostra certa.\n"
+        "O WASAPI compartilhado pode mudar o atraso ao religar: calibre de novo.");
+  }
+  ImGui::SameLine();
+  switch (session_->calibrationState()) {
+    case Session::Calibration::Running:
+      ImGui::TextDisabled("Medindo...");
+      break;
+    case Session::Calibration::Done:
+      ImGui::Text("Calibrado: %lld amostras", static_cast<long long>(cal));
+      break;
+    case Session::Calibration::Failed:
+      ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1),
+                         "O clique não voltou pela entrada. Confira o cabo e o volume.");
+      break;
+    case Session::Calibration::Idle:
+      ImGui::TextDisabled(
+          settings_.findCalibration(calibrationKey(settings_.audio, fmt.sampleRate)) != nullptr
+              ? "Calibração salva: %lld amostras"
+              : "Sem calibração para este dispositivo",
+          static_cast<long long>(cal));
+      break;
+  }
+  if (session_->recording()) {
+    const audio::Recorder::Stats st = session_->recordStats();
+    ImGui::Text("Gravando: %.1f s · fila %.0f%% · falhas de disco %llu",
+                static_cast<double>(st.frames) / rate, st.peakFill * 100.0,
+                static_cast<unsigned long long>(st.diskFailures()));
+  }
 }
 
 void Studio::drawMidi() {

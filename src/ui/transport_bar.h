@@ -20,6 +20,9 @@ struct TransportStatus {
 class TransportBar {
  public:
   void draw(Session& s, EditorState& e, const TransportStatus& status);
+
+ private:
+  std::string recordError_;  // por que a última gravação não começou
 };
 
 }  // namespace naar::ui

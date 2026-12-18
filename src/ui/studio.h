@@ -142,6 +142,10 @@ class Studio {
   // Entradas MIDI: abre as ligadas que existirem (com o áudio ligado).
   void openMidi();
   void drawMidi();
+  // Entrada de áudio: aplica a calibração salva para a configuração aberta e
+  // salva a que acabou de ser medida.
+  void syncCalibration();
+  void drawInput();
   // Projeto.
   bool confirmDiscard();
   void newProject();
@@ -182,6 +186,9 @@ class Studio {
   std::atomic<bool> devicesChanged_{false};
   bool audioWanted_ = false;
   std::vector<platform::AudioDeviceInfo> devices_;
+  std::vector<platform::AudioDeviceInfo> inputDevices_;  // lida ao abrir a caixa
+  std::string appliedCalibration_;                       // chave da calibração aplicada ao motor
+  bool calibrating_ = false;
   platform::MidiInputs midi_;
   std::vector<platform::MidiInputInfo> midiList_;  // lida ao abrir e a cada WM_DEVICECHANGE
   std::vector<std::string> midiErrors_;

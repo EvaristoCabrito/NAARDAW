@@ -2,6 +2,7 @@
 
 // Configurações do programa em %LOCALAPPDATA%\NAAR\settings.json.
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -22,7 +23,20 @@ struct Settings {
   // Entradas MIDI desligadas (ids de platform::listMidiInputs()). As outras
   // abrem com o áudio, inclusive as que forem ligadas depois.
   std::vector<std::string> disabledMidiInputs;
+  // Calibração da entrada (D-069): a latência que o relógio não vê, por
+  // combinação de saída, entrada, modo e taxa (calibrationKey).
+  struct InputCalibration {
+    std::string key;
+    std::int64_t samples = 0;
+  };
+  std::vector<InputCalibration> inputCalibrations;
+
+  const InputCalibration* findCalibration(const std::string& key) const;
+  void setCalibration(const std::string& key, std::int64_t samples);
 };
+
+// A chave da calibração para esta configuração e taxa.
+std::string calibrationKey(const platform::AudioDeviceConfig& config, std::uint32_t sampleRate);
 
 std::string serializeSettings(const Settings& settings);
 // Campos ausentes ou inválidos ficam com o valor padrão.

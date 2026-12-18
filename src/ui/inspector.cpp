@@ -10,6 +10,7 @@
 #include <string>
 
 #include "platform/win/paths.h"
+#include "ui/edit_actions.h"
 #include "ui/live_control.h"
 
 namespace naar::ui {
@@ -227,12 +228,63 @@ void InspectorView::trackPanel(Session& s, EditorState& e,
   const Session::Meter m = s.meter(id);
   ImGui::Text("Pico E %s · D %s", formatDb(model::gainToDb(m.left)).c_str(),
               formatDb(model::gainToDb(m.right)).c_str());
+  if (t.kind == model::TrackKind::Audio) {
+    inputPanel(s, t);
+  }
   insertsPanel(s, t, plugins);
   midiPanel(s, t);
   if (!master) {
     sendsPanel(s, t);
   }
   automationPanel(s, e, t);
+}
+
+void InspectorView::inputPanel(Session& s, const model::Track& t) {
+  ImGui::SeparatorText("Entrada");
+  // Com o áudio parado a lista vai até 2 canais; a entrada real pode ter mais.
+  const int channels = std::max(s.inputChannels(), 2);
+  const auto label = [](const model::TrackInput& in) {
+    if (in.kind != model::InputKind::Audio) {
+      return std::string("Nenhuma");
+    }
+    return in.stereo ? std::format("Entradas {}-{} (estéreo)", in.channel + 1, in.channel + 2)
+                     : std::format("Entrada {} (mono)", in.channel + 1);
+  };
+  const Id id = t.id;
+  const auto choose = [&](model::TrackInput in) {
+    s.edit("Entrada da trilha",
+           [&](model::Transaction& tx) { model::edits::setTrackInput(tx, id, in); });
+  };
+  if (ImGui::BeginCombo("Fonte##entrada", label(t.input).c_str())) {
+    if (ImGui::Selectable("Nenhuma", t.input.kind != model::InputKind::Audio)) {
+      choose({});
+    }
+    for (int c = 0; c + 1 < channels; c += 2) {
+      const model::TrackInput in{model::InputKind::Audio, c, true};
+      if (ImGui::Selectable(label(in).c_str(), t.input == in)) {
+        choose(in);
+      }
+    }
+    for (int c = 0; c < channels; ++c) {
+      const model::TrackInput in{model::InputKind::Audio, c, false};
+      if (ImGui::Selectable(label(in).c_str(), t.input == in)) {
+        choose(in);
+      }
+    }
+    ImGui::EndCombo();
+  }
+  bool armed = t.armed;
+  if (ImGui::Checkbox("Armada (R)", &armed)) {
+    actions::toggleArm(s, id);
+  }
+  ImGui::SameLine();
+  bool monitor = t.monitor;
+  if (ImGui::Checkbox("Monitorar (I)", &monitor)) {
+    actions::toggleMonitor(s, id);
+  }
+  if (s.inputChannels() == 0) {
+    ImGui::TextDisabled("Escolha a entrada no painel Áudio.");
+  }
 }
 
 void InspectorView::insertsPanel(Session& s, const model::Track& t,

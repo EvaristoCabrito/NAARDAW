@@ -632,7 +632,8 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
                   IM_COL32(240, 120, 100, 255), "plugin caiu");
     }
     const float bw = ImGui::GetFrameHeight();
-    float bx = hMax.x - 3 * (bw + 2 * k) - 4 * k;
+    const bool audioTrack = t->kind == model::TrackKind::Audio;
+    float bx = hMax.x - static_cast<float>(audioTrack ? 5 : 3) * (bw + 2 * k) - 4 * k;
     const auto toggle = [&](const char* label, bool on, ImU32 color) {
       ImGui::SetCursorScreenPos(ImVec2(bx, r.y + 4 * k + ImGui::GetTextLineHeight()));
       if (on) {
@@ -663,6 +664,21 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Editar automação");
+    }
+    if (audioTrack) {
+      if (toggle("R", t->armed, IM_COL32(200, 50, 50, 255))) {
+        actions::toggleArm(s, t->id);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Armar para gravar (entrada %d%s)", t->input.channel + 1,
+                          t->input.stereo ? std::format("-{}", t->input.channel + 2).c_str() : "");
+      }
+      if (toggle("I", t->monitor, IM_COL32(60, 160, 120, 255))) {
+        actions::toggleMonitor(s, t->id);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Monitorar a entrada (ouvir enquanto toca ou grava)");
+      }
     }
     if (e.autoTrack == t->id && th > 2.6f * ImGui::GetFrameHeight()) {
       ImGui::SetCursorScreenPos(

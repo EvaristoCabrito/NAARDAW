@@ -4,6 +4,7 @@
 #include <yyjson.h>
 
 #include <cstdlib>
+#include <format>
 #include <memory>
 
 #include "platform/win/files.h"
@@ -40,6 +41,15 @@ std::string serializeSettings(const Settings& s) {
                          s.audio.mode == platform::ShareMode::Exclusive ? "exclusive" : "shared");
   yyjson_mut_obj_add_uint(doc, audio, "sampleRate", s.audio.sampleRate);
   yyjson_mut_obj_add_uint(doc, audio, "blockSize", s.audio.blockSize);
+  yyjson_mut_obj_add_str(doc, audio, "input", platform::inputSourceName(s.audio.input));
+  const std::string inputDevice = platform::toUtf8(s.audio.inputDeviceId);
+  yyjson_mut_obj_add_strcpy(doc, audio, "inputDevice", inputDevice.c_str());
+  yyjson_mut_val* calibrations = yyjson_mut_obj_add_arr(doc, audio, "inputCalibrations");
+  for (const Settings::InputCalibration& c : s.inputCalibrations) {
+    yyjson_mut_val* item = yyjson_mut_arr_add_obj(doc, calibrations);
+    yyjson_mut_obj_add_strcpy(doc, item, "key", c.key.c_str());
+    yyjson_mut_obj_add_int(doc, item, "samples", c.samples);
+  }
   yyjson_mut_val* folders = yyjson_mut_obj_add_arr(doc, root, "vst3Folders");
   for (const std::string& f : s.extraVst3Folders) {
     yyjson_mut_arr_add_strcpy(doc, folders, f.c_str());
@@ -96,6 +106,29 @@ bool parseSettings(std::string_view json, Settings& out) {
         out.audio.blockSize = static_cast<std::uint32_t>(block);
       }
     }
+    if (const char* input = yyjson_get_str(yyjson_obj_get(audio, "input"))) {
+      for (const platform::InputSource src :
+           {platform::InputSource::None, platform::InputSource::Device,
+            platform::InputSource::Loopback}) {
+        if (std::string_view(input) == platform::inputSourceName(src)) {
+          out.audio.input = src;
+        }
+      }
+    }
+    if (const char* device = yyjson_get_str(yyjson_obj_get(audio, "inputDevice"))) {
+      out.audio.inputDeviceId = widen(device);
+    }
+    out.inputCalibrations.clear();
+    std::size_t ci = 0;
+    std::size_t cn = 0;
+    yyjson_val* c = nullptr;
+    yyjson_arr_foreach(yyjson_obj_get(audio, "inputCalibrations"), ci, cn, c) {
+      const char* key = yyjson_get_str(yyjson_obj_get(c, "key"));
+      yyjson_val* samples = yyjson_obj_get(c, "samples");
+      if (key != nullptr && yyjson_is_int(samples)) {
+        out.inputCalibrations.push_back({key, yyjson_get_sint(samples)});
+      }
+    }
   }
   out.extraVst3Folders.clear();
   std::size_t i = 0;
@@ -131,6 +164,35 @@ bool loadSettings(const std::filesystem::path& file, Settings& out) {
 
 bool saveSettings(const std::filesystem::path& file, const Settings& settings) {
   return platform::writeFileAtomic(file, serializeSettings(settings));
+}
+
+}  // namespace naar::ui
+namespace naar::ui {
+
+const Settings::InputCalibration* Settings::findCalibration(const std::string& key) const {
+  for (const InputCalibration& c : inputCalibrations) {
+    if (c.key == key) {
+      return &c;
+    }
+  }
+  return nullptr;
+}
+
+void Settings::setCalibration(const std::string& key, std::int64_t samples) {
+  for (InputCalibration& c : inputCalibrations) {
+    if (c.key == key) {
+      c.samples = samples;
+      return;
+    }
+  }
+  inputCalibrations.push_back({key, samples});
+}
+
+std::string calibrationKey(const platform::AudioDeviceConfig& config, std::uint32_t sampleRate) {
+  return std::format(
+      "{}|{}|{}|{}|{}|{}", config.api == platform::AudioApi::KernelStreaming ? "ks" : "wasapi",
+      platform::shareModeName(config.mode), platform::toUtf8(config.deviceId),
+      platform::inputSourceName(config.input), platform::toUtf8(config.inputDeviceId), sampleRate);
 }
 
 }  // namespace naar::ui
