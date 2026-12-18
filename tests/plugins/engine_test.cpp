@@ -117,6 +117,31 @@ TEST_CASE("PDC: plugin de 1000 amostras numa trilha fica alinhado com a outra (<
   CHECK(err < 1e-6f);
 }
 
+TEST_CASE("PDC: cliques isolados atravessam o plugin de latência sem a trilha adormecer no meio") {
+  // Entre um clique e outro a trilha fica em silêncio, mas o clique ainda está
+  // na fila do plugin: a trilha só pode parar de processar depois da latência.
+  PluginFixture f;
+  const std::size_t n = std::size_t{kRate} * 2;
+  Stereo src;
+  src.left.assign(n, 0.0f);
+  src.right = src.left;
+  const std::vector<std::size_t> clicks = {4800, 20000, 33333, 60001, 90000};
+  for (const std::size_t c : clicks) {
+    src.left[c] = 0.8f;
+    src.right[c] = 0.8f;
+  }
+  const Id a = f.addTrackWithClip(f.addMedia(src), static_cast<std::int64_t>(n));
+  f.addPlugin(a, "naar-latency");
+  const Stereo out = render(f.project, n + 2000, f.options());
+  std::vector<std::size_t> found;
+  for (std::size_t i = 0; i < out.left.size(); ++i) {
+    if (out.left[i] > 0.4f) {
+      found.push_back(i - 1000);
+    }
+  }
+  CHECK(found == clicks);
+}
+
 TEST_CASE("motor: plugin que devolve NaN tem o bloco zerado, o resto segue") {
   PluginFixture f;
   const std::size_t n = kRate / 4;

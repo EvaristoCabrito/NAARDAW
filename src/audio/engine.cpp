@@ -880,10 +880,12 @@ void Engine::processNode(Node& node) noexcept {
     runInserts(node);
     const bool outputActive = peakOf(node.buf[0], n) > 0.0f || peakOf(node.buf[1], n) > 0.0f;
     if (!inputActive && !outputActive) {
-      // Cauda: entrada e saída em silêncio por mais que a maior cauda.
+      // Cauda: entrada e saída em silêncio por mais que a latência da cadeia
+      // somada à maior cauda (o que entrou ainda pode estar na fila do plugin).
       node.silentSamples += n;
       if (node.maxTail != UINT32_MAX &&
-          node.silentSamples > static_cast<std::int64_t>(node.maxTail) + n) {
+          node.silentSamples > static_cast<std::int64_t>(node.maxTail) +
+                                   static_cast<std::int64_t>(node.chainLatency) + n) {
         node.suspended = true;
       }
     } else if (outputActive) {
