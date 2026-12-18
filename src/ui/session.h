@@ -18,6 +18,7 @@
 
 #include "audio/disk_streamer.h"
 #include "audio/engine.h"
+#include "audio/recorder.h"
 #include "model/project.h"
 #include "model/undo.h"
 #include "plugins/plugin_instance.h"
@@ -102,6 +103,30 @@ class Session {
   void setMetronome(bool on) { engine_.setMetronome(on); }
   bool metronome() const { return engine_.metronome(); }
 
+  // --- Gravação (etapa 5) -------------------------------------------------------
+  // Grava nas trilhas armadas com entrada de áudio, a partir do cursor, sem
+  // loop (D-070). Parar (stop) termina a gravação e põe os clips gravados nas
+  // trilhas num só passo de desfazer ("Gravar").
+  bool record(std::string* error);
+  bool recording() const { return recorder_.active(); }
+  // Canais da entrada do dispositivo aberto (0 sem entrada), para a interface.
+  void setInputChannels(int channels) { inputChannels_ = channels; }
+  int inputChannels() const { return inputChannels_; }
+  audio::Recorder::Stats recordStats() const { return recorder_.stats(); }
+  // Clips da última gravação (vazio se nada foi gravado).
+  const std::vector<model::Id>& lastRecorded() const { return lastRecorded_; }
+  // Onde ficam os arquivos gravados: <Projeto>_dados/gravacoes, ou a pasta
+  // de dados do programa para projetos sem nome.
+  std::filesystem::path recordingsFolder() const;
+  // Latência que o relógio da entrada não vê, em amostras (por dispositivo).
+  void setInputCalibration(std::int64_t samples) { engine_.setInputCalibration(samples); }
+  // Calibração por loopback: toca um impulso e mede onde ele volta.
+  enum class Calibration : std::uint8_t { Idle, Running, Done, Failed };
+  void startCalibration();
+  Calibration calibrationState() const { return calibrationState_; }
+  // Done: a calibração medida (já aplicada ao motor).
+  std::int64_t calibrationValue() const { return calibrationValue_; }
+
   // Trilha que recebe o teclado do computador (instrumentos).
   model::Id keyboardTrack() const { return keyboardTrack_; }
   void setKeyboardTrack(model::Id track);
@@ -184,6 +209,9 @@ class Session {
   std::filesystem::path autosaveFile() const;
   void relocate();
   void checkMedia();
+  // Gravação: espera o motor soltar a sessão e põe os clips.
+  bool finishRecording(bool wait);
+  void checkCalibration();
 
   std::filesystem::path dataDir_;
   HWND owner_;
@@ -215,6 +243,13 @@ class Session {
   Flicks cursor_ = 0;
   Loop loop_;
   model::Id keyboardTrack_ = model::kNoId;
+  audio::Recorder recorder_;
+  bool recordStopping_ = false;  // pediu ao motor para soltar a sessão
+  int inputChannels_ = 0;
+  std::vector<model::Id> lastRecorded_;
+  std::unique_ptr<audio::CalibrationRun> calibrationRun_;
+  Calibration calibrationState_ = Calibration::Idle;
+  std::int64_t calibrationValue_ = 0;
   std::map<model::Id, Meter> meters_;
   std::chrono::steady_clock::time_point metersAt_;
 

@@ -53,6 +53,7 @@ add_library(naar_platform STATIC
   platform/audio_device.h
   platform/win/wasapi/sample_convert.h
   platform/win/wasapi/wasapi_device.cpp
+  platform/win/wasapi/wasapi_capture.h platform/win/wasapi/wasapi_capture.cpp
   platform/win/endpoint.h platform/win/endpoint.cpp
   platform/win/ks/ks_device.cpp
   platform/midi_input.h
@@ -122,6 +123,7 @@ add_library(naar_audio STATIC
   audio/graph.h
   audio/graph_builder.h audio/graph_builder.cpp
   audio/worker_pool.h audio/worker_pool.cpp
+  audio/record_session.h audio/recorder.h audio/recorder.cpp
   audio/engine.h audio/engine.cpp)
 target_include_directories(naar_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_directories(naar_audio PUBLIC ${FFMPEG_LIBRARY_DIRS})

@@ -620,7 +620,7 @@ namespace {
 void pumpSession(ui::Session& s, int blocks) {
   StereoBuffers out(kBlock);
   for (int i = 0; i < blocks; ++i) {
-    s.engine().process(out.ptrs, 2, kBlock);
+    s.engine().process(naar::platform::AudioInputBlock{}, out.ptrs, 2, kBlock);
     s.tick();
   }
 }

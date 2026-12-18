@@ -1,9 +1,10 @@
 #pragma once
 
-// Conversão de canais planares float32 para o formato intercalado do
-// dispositivo. Sem alocação: roda na thread de áudio.
+// Conversão entre canais planares float32 e o formato intercalado do
+// dispositivo, nos dois sentidos. Sem alocação: roda na thread de áudio.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -101,6 +102,58 @@ inline void interleave(const float* const* planar, std::uint32_t sourceChannels,
         }
       }
       out += bps;
+    }
+  }
+}
+
+// src intercalado com deviceChannels canais -> planar[ch][offset + frame],
+// os primeiros `channels` canais. silent: só zeros (pacote marcado silencioso).
+inline void deinterleave(const void* src, std::uint32_t deviceChannels, std::uint32_t frames,
+                         SampleFormat format, bool silent, float* const* planar,
+                         std::uint32_t channels, std::size_t offset) noexcept {
+  const auto* in = static_cast<const std::uint8_t*>(src);
+  const std::uint32_t bps = bytesPerSample(format);
+  for (std::uint32_t f = 0; f < frames; ++f) {
+    for (std::uint32_t c = 0; c < deviceChannels; ++c) {
+      if (c < channels) {
+        float v = 0.0f;
+        if (!silent) {
+          switch (format) {
+            case SampleFormat::Float32:
+              std::memcpy(&v, in, 4);
+              v = (v == v) ? v : 0.0f;
+              break;
+            case SampleFormat::Int32: {
+              std::int32_t s = 0;
+              std::memcpy(&s, in, 4);
+              v = static_cast<float>(static_cast<double>(s) / 2147483648.0);
+              break;
+            }
+            case SampleFormat::Int24In32: {
+              std::int32_t s = 0;
+              std::memcpy(&s, in, 4);
+              v = static_cast<float>(static_cast<double>(s / 256) / 8388608.0);
+              break;
+            }
+            case SampleFormat::Int24: {
+              std::int32_t s = in[0] | (in[1] << 8) | (in[2] << 16);
+              if ((s & 0x800000) != 0) {
+                s -= 0x1000000;
+              }
+              v = static_cast<float>(static_cast<double>(s) / 8388608.0);
+              break;
+            }
+            case SampleFormat::Int16: {
+              std::int16_t s = 0;
+              std::memcpy(&s, in, 2);
+              v = static_cast<float>(static_cast<double>(s) / 32768.0);
+              break;
+            }
+          }
+        }
+        planar[c][offset + f] = v;
+      }
+      in += bps;
     }
   }
 }

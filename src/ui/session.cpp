@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <cwchar>
 #include <set>
 
 #include "audio/graph_builder.h"
@@ -126,7 +127,13 @@ Session::Session(fs::path dataDir, HWND owner, std::function<void()> wake,
 }
 
 Session::~Session() {
-  shutdown();
+  try {
+    shutdown();
+  } catch (...) {
+    // Destrutor não lança. Só falta de memória ao pôr os clips gravados chega
+    // aqui; os arquivos gravados já estão fechados no disco.
+    OutputDebugStringA("NAAR: exceção ao encerrar a sessão\n");
+  }
 }
 
 std::string Session::displayName() const {
@@ -403,6 +410,10 @@ Flicks Session::position() const {
 }
 
 void Session::locate(Flicks time) {
+  if (recording()) {
+    // Pular no meio da gravação termina a gravação.
+    stop();
+  }
   cursor_ = std::max<Flicks>(0, time);
   if (!prepared_) {
     located_ = false;
@@ -449,8 +460,172 @@ void Session::stop() {
     return;
   }
   cursor_ = position();
+  if (recording() && !recordStopping_) {
+    engine_.stopRecording();
+    recordStopping_ = true;
+  }
   engine_.stop();
   playing_ = false;
+  if (recordStopping_) {
+    finishRecording(true);
+  }
+}
+
+fs::path Session::recordingsFolder() const {
+  return (file_.empty() ? dataDir_ : model::projectDataDir(file_)) / L"gravacoes";
+}
+
+namespace {
+
+// Nome de arquivo seguro a partir do nome da trilha.
+std::wstring safeName(const std::string& name) {
+  std::wstring w = platform::fromUtf8(name);
+  for (wchar_t& c : w) {
+    if (c < 32 || std::wcschr(L"<>:\"/\\|?*", c) != nullptr) {
+      c = L'_';
+    }
+  }
+  if (w.empty()) {
+    w = L"Trilha";
+  }
+  return w;
+}
+
+}  // namespace
+
+bool Session::record(std::string* error) {
+  if (recording()) {
+    return true;
+  }
+  if (ensureAudio_ && !ensureAudio_()) {
+    *error = "o áudio não ligou";
+    return false;
+  }
+  if (!prepared_) {
+    *error = "o áudio não está pronto";
+    return false;
+  }
+  SYSTEMTIME st{};
+  GetLocalTime(&st);
+  const std::wstring stamp = std::format(L"{:04}-{:02}-{:02} {:02}-{:02}-{:02}", st.wYear,
+                                         st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+  std::vector<audio::Recorder::Take> takes;
+  for (const model::Track& t : project_.tracks) {
+    if (t.kind != model::TrackKind::Audio || !t.armed || t.input.kind != model::InputKind::Audio) {
+      continue;
+    }
+    audio::Recorder::Take take;
+    take.track = t.id;
+    take.inputChannel = t.input.channel;
+    take.stereo = t.input.stereo;
+    take.file = recordingsFolder() / (safeName(t.name) + L" " + stamp + L".wav");
+    takes.push_back(std::move(take));
+  }
+  if (takes.empty()) {
+    *error = "arme uma trilha com entrada de áudio (botão R)";
+    return false;
+  }
+  const Flicks from = position();
+  stop();
+  if (!recorder_.begin(std::move(takes), static_cast<int>(engine_.sampleRate()), 5.0, error)) {
+    return false;
+  }
+  // Sem loop enquanto grava: a posição só anda para a frente.
+  cursor_ = from;
+  const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
+  ++epoch_;
+  const std::int64_t at = flicksToSamples(cursor_, rate);
+  disk_.locate(epoch_, at, audio::LoopRange{});
+  engine_.locate(epoch_, at, audio::LoopRange{});
+  located_ = true;
+  lastRecorded_.clear();
+  engine_.startRecording(recorder_.session());
+  play();
+  return true;
+}
+
+bool Session::finishRecording(bool wait) {
+  if (!recordStopping_) {
+    return false;
+  }
+  // O motor solta a sessão no próximo callback (ou já soltou, sem áudio).
+  audio::RecordSession* released = engine_.takeFinishedRecording();
+  for (int i = 0; released == nullptr && wait && i < 500; ++i) {
+    Sleep(1);
+    released = engine_.takeFinishedRecording();
+  }
+  if (released == nullptr) {
+    return false;  // tick() tenta de novo
+  }
+  recordStopping_ = false;
+  std::string error;
+  const std::vector<audio::Recorder::Result> results = recorder_.finish(&error);
+  if (!error.empty()) {
+    log::error("Gravação: {}", error);
+  }
+  if (results.empty()) {
+    return true;
+  }
+  const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
+  std::vector<Id> clips;
+  edit("Gravar", [&](model::Transaction& tx) {
+    for (const audio::Recorder::Result& r : results) {
+      std::string why;
+      const Id media = importMedia(tx, r.file, &why);
+      if (media == model::kNoId) {
+        log::error("Gravação {}: {}", utf8(r.file.filename()), why);
+        continue;
+      }
+      model::Clip c;
+      c.media = media;
+      // O começo antes do zero da timeline (latência maior que a posição) fica cortado.
+      const std::int64_t cut = std::max<std::int64_t>(0, -r.start);
+      if (static_cast<std::int64_t>(r.frames) <= cut) {
+        continue;
+      }
+      c.start = samplesToFlicks(r.start + cut, rate);
+      c.sourceOffset = samplesToFlicks(cut, rate);
+      c.length = samplesToFlicks(static_cast<std::int64_t>(r.frames) - cut, rate);
+      clips.push_back(model::edits::addClip(tx, r.track, c));
+    }
+  });
+  lastRecorded_ = std::move(clips);
+  return true;
+}
+
+void Session::startCalibration() {
+  if (calibrationState_ == Calibration::Running || !prepared_) {
+    return;
+  }
+  if (ensureAudio_ && !ensureAudio_()) {
+    calibrationState_ = Calibration::Failed;
+    return;
+  }
+  // Um segundo de entrada depois do impulso.
+  calibrationRun_ =
+      std::make_unique<audio::CalibrationRun>(static_cast<std::size_t>(engine_.sampleRate()));
+  calibrationState_ = Calibration::Running;
+  engine_.calibrate(calibrationRun_.get());
+}
+
+void Session::checkCalibration() {
+  if (calibrationState_ != Calibration::Running || calibrationRun_ == nullptr ||
+      !calibrationRun_->done.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::int64_t value = 0;
+  float peak = 0.0f;
+  if (calibrationRun_->filled == calibrationRun_->buffer.size() &&
+      audio::calibrationResult(*calibrationRun_, &value, &peak)) {
+    calibrationValue_ = value;
+    calibrationState_ = Calibration::Done;
+    engine_.setInputCalibration(value);
+    log::info("Calibração da entrada: {} amostras (pico {:.3f})", value, peak);
+  } else {
+    calibrationState_ = Calibration::Failed;
+    log::warn("Calibração da entrada: o impulso não voltou pela entrada (pico {:.4f})", peak);
+  }
+  calibrationRun_.reset();
 }
 
 void Session::togglePlay() {
@@ -860,6 +1035,13 @@ void Session::autosaveNow() {
 
 bool Session::tick() {
   bool changed = false;
+  if (recordStopping_ && finishRecording(false)) {
+    changed = true;
+  }
+  if (calibrationState_ == Calibration::Running) {
+    checkCalibration();
+    changed = changed || calibrationState_ != Calibration::Running;
+  }
   collectGarbage();
   processPending();
   for (auto& [id, live] : slots_) {
@@ -908,6 +1090,14 @@ unsigned Session::timerIntervalMs() const {
 
 void Session::shutdown() {
   stop();
+  finishRecording(true);
+  if (calibrationRun_ != nullptr) {
+    // Sem áudio o motor já soltou; com áudio, a próxima chamada solta.
+    engine_.calibrate(nullptr);
+    for (int i = 0; i < 500 && !calibrationRun_->done.load(); ++i) {
+      Sleep(1);
+    }
+  }
   for (auto& [id, live] : slots_) {
     live->editor.reset();
   }

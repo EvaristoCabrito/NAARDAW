@@ -24,6 +24,7 @@
 #include "platform/win/endpoint.h"
 #include "platform/win/paths.h"
 #include "platform/win/wasapi/sample_convert.h"
+#include "platform/win/wasapi/wasapi_capture.h"
 
 namespace naar::platform {
 
@@ -33,6 +34,18 @@ const char* shareModeName(ShareMode mode) noexcept {
 
 const char* audioApiName(AudioApi api) noexcept {
   return api == AudioApi::KernelStreaming ? "Kernel Streaming" : "WASAPI";
+}
+
+const char* inputSourceName(InputSource source) noexcept {
+  switch (source) {
+    case InputSource::Device:
+      return "dispositivo";
+    case InputSource::Loopback:
+      return "loopback";
+    case InputSource::None:
+      break;
+  }
+  return "nenhuma";
 }
 
 namespace {
@@ -173,6 +186,8 @@ class WasapiDevice final : public IAudioDevice {
   bool activate(ComPtr<IAudioClient>& client, std::string* error);
   bool initShared(std::string* error);
   bool initExclusive(std::string* error);
+  void openInput();
+  void anchorOutput() noexcept;
   void renderThread();
   bool renderOnce(std::uint32_t frames, std::uint64_t& written);
   bool checkUnderrun(std::uint64_t written);
@@ -206,6 +221,15 @@ class WasapiDevice final : public IAudioDevice {
 
   std::vector<float> planarStorage_;
   std::vector<float*> planar_;
+
+  // Entrada (etapa 5) e a âncora do relógio da saída: a amostra `written`
+  // de número outFrame_ toca em outTime_ (s, QPC).
+  wasapi::Capture input_;
+  std::vector<float> inputStorage_;
+  std::vector<float*> inputPlanar_;
+  bool outAnchored_ = false;
+  double outFrame_ = 0.0;
+  double outTime_ = 0.0;
 
   IAudioCallback* callback_ = nullptr;
   std::thread thread_;
@@ -331,6 +355,7 @@ bool WasapiDevice::open(const AudioDeviceConfig& config, std::string* error) {
   LARGE_INTEGER freq;
   QueryPerformanceFrequency(&freq);
   qpcToSeconds_ = 1.0 / static_cast<double>(freq.QuadPart);
+  openInput();
 
   log::info(
       "WASAPI {}: \"{}\", {} Hz, {} canais, {}, período {} amostras, buffer {}, latência {:.2f} ms",
@@ -486,8 +511,61 @@ bool WasapiDevice::initExclusive(std::string* error) {
   return true;
 }
 
+void WasapiDevice::openInput() {
+  if (config_.input == InputSource::None) {
+    return;
+  }
+  std::string error;
+  bool ok = false;
+  if (config_.input == InputSource::Loopback) {
+    ok = input_.open(device_.get(), true, config_.mode, format_.sampleRate, format_.maxBlock,
+                     &error);
+  } else {
+    ComPtr<IMMDevice> device;
+    const HRESULT hr = findCaptureEndpoint(enumerator_.get(), config_.inputDeviceId, device.put());
+    if (FAILED(hr)) {
+      error = "Entrada: " + hrText(hr);
+    } else {
+      ok = input_.open(device.get(), false, config_.mode, format_.sampleRate, format_.maxBlock,
+                       &error);
+    }
+  }
+  if (!ok) {
+    log::warn("Entrada de áudio não abriu: {}", error);
+    format_.inputError = error;
+    return;
+  }
+  format_.inputChannels = input_.channels();
+  format_.inputName = input_.name();
+  latency_.inputSamples = input_.latencySamples();
+  latency_.inputMs = 1000.0 * latency_.inputSamples / format_.sampleRate;
+  inputStorage_.assign(static_cast<std::size_t>(input_.channels()) * format_.maxBlock, 0.0f);
+  inputPlanar_.resize(input_.channels());
+  for (std::uint32_t c = 0; c < input_.channels(); ++c) {
+    inputPlanar_[c] = inputStorage_.data() + static_cast<std::size_t>(c) * format_.maxBlock;
+  }
+}
+
+// A âncora do relógio da saída: a amostra que o dispositivo toca agora e o
+// instante QPC. Só quando o relógio já andou.
+void WasapiDevice::anchorOutput() noexcept {
+  UINT64 position = 0;
+  UINT64 qpc = 0;
+  if (FAILED(clock_->GetPosition(&position, &qpc)) || position == 0) {
+    return;
+  }
+  const double played =
+      static_cast<double>(position) * format_.sampleRate / static_cast<double>(clockFrequency_);
+  outFrame_ = played - static_cast<double>(clockOffset_);
+  outTime_ = static_cast<double>(qpc) * 1e-7;
+  outAnchored_ = true;
+}
+
 void WasapiDevice::close() {
   stop();
+  input_.close();
+  inputStorage_.clear();
+  inputPlanar_.clear();
   if (session_ && sessionEvents_ != nullptr) {
     session_->UnregisterAudioSessionNotification(sessionEvents_);
   }
@@ -586,7 +664,21 @@ bool WasapiDevice::renderOnce(std::uint32_t frames, std::uint64_t& written) {
     for (std::uint32_t c = 0; c < format_.outputChannels; ++c) {
       std::fill_n(planar_[c], n, 0.0f);
     }
-    callback_->process(planar_.data(), format_.outputChannels, n);
+    platform::AudioInputBlock in;
+    if (input_.isOpen()) {
+      in.channels = inputPlanar_.data();
+      in.count = input_.channels();
+      if (outAnchored_) {
+        const double playTime =
+            outTime_ + (static_cast<double>(written + done) - outFrame_) / format_.sampleRate;
+        in.roundTrip = input_.read(inputPlanar_.data(), n, playTime);
+      } else {
+        for (std::uint32_t c = 0; c < in.count; ++c) {
+          std::fill_n(inputPlanar_[c], n, 0.0f);
+        }
+      }
+    }
+    callback_->process(in, planar_.data(), format_.outputChannels, n);
     wasapi::interleave(planar_.data(), format_.outputChannels, deviceChannels_, n, sampleFormat_,
                        data + static_cast<std::size_t>(done) * bytesPerFrame);
     done += n;
@@ -634,6 +726,10 @@ void WasapiDevice::renderThread() {
 
   bool running = SUCCEEDED(hr);
   bool primed = false;
+  outAnchored_ = false;
+  if (running && input_.isOpen() && !input_.start()) {
+    log::warn("A entrada de áudio não começou");
+  }
   const HANDLE waits[2] = {stopEvent_, audioEvent_};
   {
     // Daqui até o fim do laço o verificador de Debug vigia alocação e lock.
@@ -654,21 +750,34 @@ void WasapiDevice::renderThread() {
       stats_.callbacks.fetch_add(1, std::memory_order_relaxed);
 
       std::uint32_t frames = 0;
+      bool underrun = false;
       if (exclusive) {
         frames = bufferFrames_;
-        if (primed && checkUnderrun(written)) {
-          stats_.underruns.fetch_add(1, std::memory_order_relaxed);
-        }
+        underrun = primed && checkUnderrun(written);
       } else {
         UINT32 padding = 0;
         if (FAILED(client_->GetCurrentPadding(&padding))) {
           raise(DeviceEvent::DeviceLost);
           break;
         }
-        if (primed && padding == 0) {
-          stats_.underruns.fetch_add(1, std::memory_order_relaxed);
-        }
+        underrun = primed && padding == 0;
         frames = bufferFrames_ - padding;
+      }
+      if (underrun) {
+        stats_.underruns.fetch_add(1, std::memory_order_relaxed);
+        // O tempo da saída pulou: âncora e ida e volta de novo.
+        outAnchored_ = false;
+        input_.resync();
+      }
+      if (input_.isOpen()) {
+        if (!input_.poll()) {
+          raise(DeviceEvent::DeviceLost);
+          break;
+        }
+        if (!outAnchored_) {
+          anchorOutput();
+        }
+        stats_.inputDropouts.store(input_.dropouts(), std::memory_order_relaxed);
       }
       const double periodSeconds =
           static_cast<double>(std::max(frames, 1u)) / static_cast<double>(format_.sampleRate);
@@ -683,6 +792,7 @@ void WasapiDevice::renderThread() {
   }
   client_->Stop();
   client_->Reset();
+  input_.stop();
   callback_->audioStopped();
   if (mmcss != nullptr) {
     AvRevertMmThreadCharacteristics(mmcss);
@@ -707,6 +817,39 @@ std::vector<AudioDeviceInfo> listOutputDevices() {
   }
   ComPtr<IMMDeviceCollection> devices;
   if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, devices.put()))) {
+    return result;
+  }
+  UINT count = 0;
+  devices->GetCount(&count);
+  for (UINT i = 0; i < count; ++i) {
+    ComPtr<IMMDevice> device;
+    if (FAILED(devices->Item(i, device.put()))) {
+      continue;
+    }
+    AudioDeviceInfo info;
+    info.id = endpointId(device.get());
+    info.name = friendlyName(device.get());
+    info.isDefault = info.id == defaultId;
+    result.push_back(std::move(info));
+  }
+  return result;
+}
+
+std::vector<AudioDeviceInfo> listInputDevices() {
+  std::vector<AudioDeviceInfo> result;
+  ComPtr<IMMDeviceEnumerator> enumerator;
+  if (!createEnumerator(enumerator)) {
+    return result;
+  }
+  std::wstring defaultId;
+  {
+    ComPtr<IMMDevice> def;
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, def.put()))) {
+      defaultId = endpointId(def.get());
+    }
+  }
+  ComPtr<IMMDeviceCollection> devices;
+  if (FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, devices.put()))) {
     return result;
   }
   UINT count = 0;

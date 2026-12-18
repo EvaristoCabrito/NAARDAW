@@ -23,6 +23,12 @@ HRESULT findEndpoint(IMMDeviceEnumerator* enumerator, const std::wstring& id, IM
                     : enumerator->GetDevice(id.c_str(), out);
 }
 
+HRESULT findCaptureEndpoint(IMMDeviceEnumerator* enumerator, const std::wstring& id,
+                            IMMDevice** out) {
+  return id.empty() ? enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, out)
+                    : enumerator->GetDevice(id.c_str(), out);
+}
+
 std::string friendlyName(IMMDevice* device) {
   ComPtr<IPropertyStore> props;
   if (FAILED(device->OpenPropertyStore(STGM_READ, props.put()))) {

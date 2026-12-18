@@ -160,6 +160,10 @@ struct Node {
   bool audible = true;    // mudo/solo resolvidos na compilação
   bool needsPre = false;  // algum envio pré-fader lê daqui
   bool receivesKeyboard = false;
+  // Monitoração da entrada (etapa 5): canal da entrada somado ao começo da
+  // cadeia; -1 sem monitoração.
+  int inputChannel = -1;
+  bool inputStereo = true;
 
   // MIDI para os instrumentos da cadeia (etapa 5): notas dos clips, e os
   // eventos deste bloco (clips + ao vivo, por deslocamento). Sem instrumento

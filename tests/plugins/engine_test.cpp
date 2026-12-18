@@ -208,7 +208,7 @@ TEST_CASE("motor: instrumento toca as notas do teclado sem alocar na thread de Ã
     std::fill(out.right.begin(), out.right.end(), 0.0f);
     {
       const rt::ScopedRealtimeThread realtime;
-      engine.process(ptrs, 2, kBlock);
+      engine.process(naar::platform::AudioInputBlock{}, ptrs, 2, kBlock);
     }
     for (const float s : out.left) {
       peakLeft = std::max(peakLeft, std::fabs(s));
@@ -235,7 +235,7 @@ TEST_CASE("motor: troca de grafo com a thread de Ã¡udio rodando e depois de ela 
     float* ptrs[2] = {out.left.data(), out.right.data()};
     engine.audioStarting({});
     while (!stop.load()) {
-      engine.process(ptrs, 2, kBlock);
+      engine.process(naar::platform::AudioInputBlock{}, ptrs, 2, kBlock);
       blocks.fetch_add(1);
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -322,7 +322,7 @@ struct MidiRig {
     float* ptrs[2] = {left.data(), right.data()};
     {
       const rt::ScopedRealtimeThread realtime;
-      engine.processAt(ptrs, 2, frames, startOf(callback));
+      engine.processAt(naar::platform::AudioInputBlock{}, ptrs, 2, frames, startOf(callback));
     }
     ++callback;
     for (std::uint32_t i = 0; i < frames; ++i) {

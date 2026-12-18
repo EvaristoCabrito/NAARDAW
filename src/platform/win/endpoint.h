@@ -45,6 +45,9 @@ class ComPtr {
 bool createEnumerator(ComPtr<IMMDeviceEnumerator>& out);
 // id vazio = o endpoint de saída padrão do sistema.
 HRESULT findEndpoint(IMMDeviceEnumerator* enumerator, const std::wstring& id, IMMDevice** out);
+// id vazio = o endpoint de captura padrão do sistema.
+HRESULT findCaptureEndpoint(IMMDeviceEnumerator* enumerator, const std::wstring& id,
+                            IMMDevice** out);
 std::string friendlyName(IMMDevice* device);
 std::wstring endpointId(IMMDevice* device);
 

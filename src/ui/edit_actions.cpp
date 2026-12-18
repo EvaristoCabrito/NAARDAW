@@ -238,6 +238,36 @@ void toggleMute(Session& s, Id track) {
   });
 }
 
+void toggleArm(Session& s, Id track) {
+  const model::Track* t = s.project().findTrack(track);
+  if (t == nullptr || t->kind != model::TrackKind::Audio) {
+    return;
+  }
+  const bool arm = !t->armed;
+  const bool needsInput = arm && t->input.kind != model::InputKind::Audio;
+  s.edit(arm ? "Armar" : "Desarmar", [&](model::Transaction& tx) {
+    if (needsInput) {
+      model::edits::setTrackInput(tx, track, {model::InputKind::Audio, 0, true});
+    }
+    model::edits::setArmed(tx, track, arm);
+  });
+}
+
+void toggleMonitor(Session& s, Id track) {
+  const model::Track* t = s.project().findTrack(track);
+  if (t == nullptr || t->kind != model::TrackKind::Audio) {
+    return;
+  }
+  const bool on = !t->monitor;
+  const bool needsInput = on && t->input.kind != model::InputKind::Audio;
+  s.edit("Monitorar", [&](model::Transaction& tx) {
+    if (needsInput) {
+      model::edits::setTrackInput(tx, track, {model::InputKind::Audio, 0, true});
+    }
+    model::edits::setMonitor(tx, track, on);
+  });
+}
+
 void toggleSolo(Session& s, Id track) {
   s.edit("Solo", [&](model::Transaction& tx) {
     if (model::Track* t = tx.track(track); t != nullptr && t->kind != model::TrackKind::Master) {

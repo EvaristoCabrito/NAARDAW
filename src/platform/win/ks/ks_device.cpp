@@ -503,6 +503,10 @@ bool KsDevice::open(const AudioDeviceConfig& config, std::string* error) {
   LARGE_INTEGER freq;
   QueryPerformanceFrequency(&freq);
   qpcToSeconds_ = 1.0 / static_cast<double>(freq.QuadPart);
+  if (config.input != InputSource::None) {
+    // Captura pelo pino WaveRT de entrada: fora desta etapa (D-068).
+    format_.inputError = "a entrada de áudio só funciona pelo WASAPI nesta versão";
+  }
   log::info(
       "Kernel Streaming: \"{}\", {} Hz, {} canais, {}, período {} amostras, buffer {}, "
       "latência {:.2f} ms",
@@ -758,7 +762,7 @@ void KsDevice::fillHalf(std::uint32_t half) noexcept {
   for (std::uint32_t c = 0; c < format_.outputChannels; ++c) {
     std::fill_n(planar_[c], frames, 0.0f);
   }
-  callback_->process(planar_.data(), format_.outputChannels, frames);
+  callback_->process(AudioInputBlock{}, planar_.data(), format_.outputChannels, frames);
   wasapi::interleave(planar_.data(), format_.outputChannels, format_.outputChannels, frames,
                      sampleFormat_, buffer_ + static_cast<std::size_t>(half) * halfBytes_);
   if (memoryBarrier_) {

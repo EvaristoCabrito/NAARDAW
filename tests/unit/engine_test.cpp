@@ -415,7 +415,7 @@ TEST_CASE("motor: o callback não aloca nem trava (verificador de tempo real)") 
   for (int i = 0; i < 4000 && !(engine.playing() && !engine.waiting()); ++i) {
     {
       const rt::ScopedRealtimeThread realtime;
-      engine.process(out, 2, 128);
+      engine.process(naar::platform::AudioInputBlock{}, out, 2, 128);
     }
     Sleep(1);
   }
@@ -424,7 +424,7 @@ TEST_CASE("motor: o callback não aloca nem trava (verificador de tempo real)") 
   for (int b = 0; b < kRate / 128; ++b) {
     {
       const rt::ScopedRealtimeThread realtime;
-      engine.process(out, 2, 128);
+      engine.process(naar::platform::AudioInputBlock{}, out, 2, 128);
     }
     if (b % 8 == 0) {
       Sleep(1);

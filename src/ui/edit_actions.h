@@ -37,6 +37,10 @@ model::Id addTrack(Session& s, EditorState& e, model::TrackKind kind);
 void deleteSelectedTrack(Session& s, EditorState& e);
 void toggleMute(Session& s, model::Id track);
 void toggleSolo(Session& s, model::Id track);
+// Armar para gravar e monitorar a entrada (trilhas de áudio). Armar uma
+// trilha sem entrada escolhe a entrada 1-2.
+void toggleArm(Session& s, model::Id track);
+void toggleMonitor(Session& s, model::Id track);
 
 // Importa os arquivos um depois do outro na trilha `track` (kNoId: uma trilha
 // de áudio nova) a partir de `at`. Devolve os clips novos; erros em *errors.

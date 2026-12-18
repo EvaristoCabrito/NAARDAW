@@ -98,7 +98,7 @@ class NullAudioDevice final : public IAudioDevice {
         stats_.callbacks.fetch_add(1, std::memory_order_relaxed);
         std::fill(buffers_[0].begin(), buffers_[0].end(), 0.0f);
         std::fill(buffers_[1].begin(), buffers_[1].end(), 0.0f);
-        callback_->process(outputs, 2, format_.maxBlock);
+        callback_->process(AudioInputBlock{}, outputs, 2, format_.maxBlock);
         LARGE_INTEGER t1;
         QueryPerformanceCounter(&t1);
         const double used =

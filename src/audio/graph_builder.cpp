@@ -177,6 +177,10 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
     node->appliedL = node->audible ? node->volume * l : 0.0f;
     node->appliedR = node->audible ? node->volume * r : 0.0f;
     node->receivesKeyboard = t.id == in.keyboardTrack;
+    if (t.monitor && t.input.kind == model::InputKind::Audio) {
+      node->inputChannel = t.input.channel;
+      node->inputStereo = t.input.stereo;
+    }
 
     float* base = g->storage.data() + perNode * pos;
     const std::size_t mb = in.maxBlock;

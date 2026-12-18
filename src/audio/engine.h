@@ -11,6 +11,7 @@
 
 #include "audio/clip_stream.h"
 #include "audio/graph.h"
+#include "audio/record_session.h"
 #include "audio/worker_pool.h"
 #include "core/mpsc_queue.h"
 #include "core/spsc_queue.h"
@@ -33,9 +34,21 @@ std::int64_t midiClockNow() noexcept;
 
 namespace detail {
 struct EngineCommand {
-  enum class Type : std::uint8_t { None, Graph, Play, Stop, Locate, Param };
+  enum class Type : std::uint8_t {
+    None,
+    Graph,
+    Play,
+    Stop,
+    Locate,
+    Param,
+    Record,
+    StopRecord,
+    Calibrate
+  };
   Type type = Type::None;
   CompiledGraph* graph = nullptr;
+  RecordSession* record = nullptr;
+  CalibrationRun* calibration = nullptr;
   std::uint32_t epoch = 0;
   std::int64_t origin = 0;
   LoopRange loop;
@@ -107,6 +120,32 @@ class Engine final : public platform::IAudioCallback {
     return lastController_.load(std::memory_order_relaxed);
   }
 
+  // --- Entrada e gravação (etapa 5) -------------------------------------------
+  // Grava a entrada nas filas da sessão enquanto o transporte toca. A
+  // primeira amostra gravada recebe a posição da timeline que estava tocando
+  // quando ela foi ouvida: bloco − PDC − ida e volta − calibração. Se a ida e
+  // volta ou o PDC mudam no meio, o motor tira ou põe amostras para a
+  // posição continuar certa. A sessão volta por takeFinishedRecording().
+  void startRecording(RecordSession* session);
+  void stopRecording();
+  RecordSession* takeFinishedRecording() noexcept {
+    return finishedRecord_.exchange(nullptr, std::memory_order_acq_rel);
+  }
+  // Latência que o relógio não vê, medida por calibrate() (amostras).
+  void setInputCalibration(std::int64_t samples) noexcept {
+    inputCalibration_.store(samples, std::memory_order_relaxed);
+  }
+  std::int64_t inputCalibration() const noexcept {
+    return inputCalibration_.load(std::memory_order_relaxed);
+  }
+  // Última ida e volta informada pelo dispositivo (-1: sem entrada ou formando).
+  std::int64_t inputRoundTrip() const noexcept {
+    return roundTrip_.load(std::memory_order_relaxed);
+  }
+  // Toca um impulso e enche run.buffer com a entrada alinhada; run.done
+  // quando acaba. A interface não mexe em run antes disso.
+  void calibrate(CalibrationRun* run);
+
   // --- Telemetria -----------------------------------------------------------
   std::int64_t position() const noexcept { return position_.load(std::memory_order_relaxed); }
   bool playing() const noexcept { return playing_.load(std::memory_order_relaxed); }
@@ -135,12 +174,12 @@ class Engine final : public platform::IAudioCallback {
 
   // --- IAudioCallback ---------------------------------------------------------
   void audioStarting(const platform::AudioStreamFormat& format) override;
-  void process(float* const* outputs, std::uint32_t channels,
-               std::uint32_t frames) noexcept override;
+  void process(const platform::AudioInputBlock& input, float* const* outputs,
+               std::uint32_t channels, std::uint32_t frames) noexcept override;
   void audioStopped() override;
   // process() com o instante do início do callback (midiClockNow()) dado.
-  void processAt(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
-                 std::int64_t now) noexcept;
+  void processAt(const platform::AudioInputBlock& input, float* const* outputs,
+                 std::uint32_t channels, std::uint32_t frames, std::int64_t now) noexcept;
 
   // Processa um nó (worker ou thread de áudio).
   void processNode(Node& node) noexcept;
@@ -153,8 +192,13 @@ class Engine final : public platform::IAudioCallback {
   void applyCommands() noexcept;
   void applyParam(const Command& c) noexcept;
   // live: eventos ao vivo deste callback (now = seu início); false no render offline.
-  void processBlock(float* const* outputs, std::uint32_t channels, std::uint32_t frames, bool live,
+  void processBlock(const platform::AudioInputBlock& input, float* const* outputs,
+                    std::uint32_t channels, std::uint32_t frames, bool live,
                     std::int64_t now) noexcept;
+  void monitorInput(Node& node) noexcept;
+  void recordBlock(const CompiledGraph* g, std::uint32_t frames) noexcept;
+  void calibrationBlock(float* const* outputs, std::uint32_t channels,
+                        std::uint32_t frames) noexcept;
   void runGraph(CompiledGraph& g, std::uint32_t frames) noexcept;
   void readClips(Node& node) noexcept;
   // Eventos do bloco para os instrumentos: notas dos clips (soltando o que
@@ -196,6 +240,21 @@ class Engine final : public platform::IAudioCallback {
   std::int64_t blockPos_ = 0;
   std::uint32_t blockFrames_ = 0;
   plugins::TransportInfo transport_;
+  // Entrada do bloco em curso (lida por processNode nos workers).
+  static constexpr std::uint32_t kMaxInputs = 32;
+  const float* inSub_[kMaxInputs] = {};
+  std::uint32_t inCount_ = 0;
+  std::int64_t inRoundTrip_ = -1;
+  std::int64_t streamFrames_ = 0;  // amostras de saída desde o começo (callbacks ao vivo)
+  // Gravação e calibração (thread de áudio).
+  RecordSession* recording_ = nullptr;
+  std::int64_t recordOffset_ = 0;
+  std::int64_t pendingPad_ = 0;
+  std::int64_t pendingSkip_ = 0;
+  CalibrationRun* calibration_ = nullptr;
+  std::atomic<RecordSession*> finishedRecord_{nullptr};
+  std::atomic<std::int64_t> inputCalibration_{0};
+  std::atomic<std::int64_t> roundTrip_{-1};
   // Metrônomo.
   int clickRemaining_ = 0;
   double clickPhase_ = 0.0;

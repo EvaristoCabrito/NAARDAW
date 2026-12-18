@@ -228,6 +228,35 @@ void Engine::setParam(std::uint64_t track, ParamKind kind, float value, std::uin
   }
 }
 
+void Engine::startRecording(RecordSession* session) {
+  Command c;
+  c.type = Command::Type::Record;
+  c.record = session;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::stopRecording() {
+  Command c;
+  c.type = Command::Type::StopRecord;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
+void Engine::calibrate(CalibrationRun* run) {
+  Command c;
+  c.type = Command::Type::Calibrate;
+  c.calibration = run;
+  commands_.tryPush(c);
+  if (uiOwnsCommands()) {
+    applyCommands();
+  }
+}
+
 void Engine::noteOn(int note, float velocity) {
   notes_.tryPush({true, false, static_cast<std::uint8_t>(note), velocity});
 }
@@ -317,6 +346,26 @@ void Engine::applyCommands() noexcept {
       case Command::Type::Param:
         applyParam(c);
         break;
+      case Command::Type::Record:
+        if (recording_ != nullptr) {
+          finishedRecord_.store(recording_, std::memory_order_release);
+        }
+        recording_ = c.record;
+        pendingPad_ = 0;
+        pendingSkip_ = 0;
+        break;
+      case Command::Type::StopRecord:
+        if (recording_ != nullptr) {
+          finishedRecord_.store(recording_, std::memory_order_release);
+          recording_ = nullptr;
+        }
+        break;
+      case Command::Type::Calibrate:
+        if (calibration_ != nullptr) {
+          calibration_->done.store(true, std::memory_order_release);
+        }
+        calibration_ = c.calibration;
+        break;
       case Command::Type::None:
         break;
     }
@@ -330,20 +379,28 @@ void Engine::audioStarting(const platform::AudioStreamFormat& /*format*/) {
 
 void Engine::audioStopped() {
   applyCommands();
+  // A calibração não termina sem áudio.
+  if (calibration_ != nullptr) {
+    calibration_->done.store(true, std::memory_order_release);
+    calibration_ = nullptr;
+  }
+  roundTrip_.store(-1, std::memory_order_relaxed);
   running_.store(false);
   playing_.store(false);
   audioFinished_.store(true, std::memory_order_release);
 }
 
-void Engine::process(float* const* outputs, std::uint32_t channels, std::uint32_t frames) noexcept {
-  processAt(outputs, channels, frames, midiClockNow());
+void Engine::process(const platform::AudioInputBlock& input, float* const* outputs,
+                     std::uint32_t channels, std::uint32_t frames) noexcept {
+  processAt(input, outputs, channels, frames, midiClockNow());
 }
 
-void Engine::processAt(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
-                       std::int64_t now) noexcept {
+void Engine::processAt(const platform::AudioInputBlock& input, float* const* outputs,
+                       std::uint32_t channels, std::uint32_t frames, std::int64_t now) noexcept {
   const auto t0 = std::chrono::steady_clock::now();
   applyCommands();
-  processBlock(outputs, channels, frames, true, now);
+  roundTrip_.store(input.channels != nullptr ? input.roundTrip : -1, std::memory_order_relaxed);
+  processBlock(input, outputs, channels, frames, true, now);
   const std::chrono::duration<double> dt = std::chrono::steady_clock::now() - t0;
   recordLoad(dt.count(), frames);
 }
@@ -548,8 +605,9 @@ void Engine::fillTransport(const CompiledGraph& g) noexcept {
   }
 }
 
-void Engine::processBlock(float* const* outputs, std::uint32_t channels, std::uint32_t frames,
-                          bool live, std::int64_t now) noexcept {
+void Engine::processBlock(const platform::AudioInputBlock& input, float* const* outputs,
+                          std::uint32_t channels, std::uint32_t frames, bool live,
+                          std::int64_t now) noexcept {
   CompiledGraph* g = current_.load(std::memory_order_relaxed);
   if (wantPlay_ && !rolling_ && epoch_ != 0 &&
       clock_.readyEpoch.load(std::memory_order_acquire) == epoch_) {
@@ -571,6 +629,11 @@ void Engine::processBlock(float* const* outputs, std::uint32_t channels, std::ui
     }
     blockPos_ = map_.positionAt(k_);
     blockFrames_ = len;
+    inCount_ = input.channels != nullptr ? std::min(input.count, kMaxInputs) : 0;
+    inRoundTrip_ = input.roundTrip;
+    for (std::uint32_t c = 0; c < inCount_; ++c) {
+      inSub_[c] = input.channels[c] + done;
+    }
     float* sub[8] = {};
     const std::uint32_t ch = std::min<std::uint32_t>(channels, 8);
     for (std::uint32_t c = 0; c < ch; ++c) {
@@ -594,12 +657,18 @@ void Engine::processBlock(float* const* outputs, std::uint32_t channels, std::ui
     if (rolling_ && metronome_.load(std::memory_order_relaxed)) {
       renderMetronome(sub, ch, len);
     }
+    recordBlock(g, len);
+    if (live) {
+      calibrationBlock(sub, ch, len);
+      streamFrames_ += len;
+    }
     if (rolling_) {
       k_ += len;
       clock_.k.store(k_, std::memory_order_release);
     }
     done += len;
   }
+  inCount_ = 0;
   position_.store(map_.positionAt(k_), std::memory_order_relaxed);
 }
 
@@ -858,6 +927,106 @@ void Engine::applyFader(Node& node) noexcept {
   storeMax(node.peakR, peakOf(node.post[1], blockFrames_));
 }
 
+void Engine::monitorInput(Node& node) noexcept {
+  const auto ch = static_cast<std::uint32_t>(node.inputChannel);
+  if (node.inputChannel < 0 || ch >= inCount_) {
+    return;
+  }
+  const float* l = inSub_[ch];
+  const float* r = node.inputStereo && ch + 1 < inCount_ ? inSub_[ch + 1] : l;
+  for (std::uint32_t i = 0; i < blockFrames_; ++i) {
+    node.buf[0][i] += l[i];
+    node.buf[1][i] += r[i];
+  }
+}
+
+void Engine::recordBlock(const CompiledGraph* g, std::uint32_t frames) noexcept {
+  RecordSession* r = recording_;
+  if (r == nullptr || !rolling_) {
+    return;
+  }
+  const bool known = inRoundTrip_ >= 0 && inCount_ > 0;
+  if (known) {
+    const std::int64_t offset = static_cast<std::int64_t>(g != nullptr ? g->totalLatency : 0) +
+                                inRoundTrip_ + inputCalibration_.load(std::memory_order_relaxed);
+    if (!r->started.load(std::memory_order_relaxed)) {
+      recordOffset_ = offset;
+      r->start.store(blockPos_ - offset, std::memory_order_relaxed);
+      r->started.store(true, std::memory_order_release);
+    } else if (offset != recordOffset_) {
+      // A ida e volta ou o PDC mudou: a mesma amostra de entrada agora vale
+      // outro lugar. Mais atraso: pula amostras; menos: põe silêncio.
+      if (offset > recordOffset_) {
+        pendingSkip_ += offset - recordOffset_;
+      } else {
+        pendingPad_ += recordOffset_ - offset;
+      }
+      recordOffset_ = offset;
+    }
+  } else if (!r->started.load(std::memory_order_relaxed)) {
+    return;  // a entrada ainda se formando: a gravação começa quando ela chegar
+  } else {
+    r->inputGaps.fetch_add(1, std::memory_order_relaxed);
+  }
+  const auto pad = static_cast<std::uint32_t>(std::min<std::int64_t>(pendingPad_, 1 << 20));
+  const auto skip =
+      known ? static_cast<std::uint32_t>(std::min<std::int64_t>(pendingSkip_, frames)) : 0u;
+  const std::uint32_t total = pad + frames - skip;
+  for (RecordTake& take : r->takes) {
+    const int chs = take.channels();
+    const auto c0 = static_cast<std::uint32_t>(take.inputChannel);
+    const float* l = known && c0 < inCount_ ? inSub_[c0] : nullptr;
+    const float* rr = take.stereo && known && c0 + 1 < inCount_ ? inSub_[c0 + 1] : l;
+    const bool ok = take.ring->write(static_cast<std::size_t>(total) * chs, [&](std::size_t i) {
+      const auto frame = static_cast<std::uint32_t>(i / static_cast<std::size_t>(chs));
+      if (frame < pad || l == nullptr) {
+        return 0.0f;
+      }
+      const std::uint32_t at = skip + frame - pad;
+      return (i % static_cast<std::size_t>(chs)) == 0 ? l[at] : rr[at];
+    });
+    if (!ok) {
+      r->overflows.fetch_add(1, std::memory_order_relaxed);
+    }
+    take.ring->notePeak();
+  }
+  pendingPad_ -= pad;
+  pendingSkip_ -= skip;
+  r->frames.fetch_add(total, std::memory_order_release);
+}
+
+void Engine::calibrationBlock(float* const* outputs, std::uint32_t channels,
+                              std::uint32_t frames) noexcept {
+  CalibrationRun* run = calibration_;
+  if (run == nullptr || inCount_ == 0 || inRoundTrip_ < 0) {
+    return;
+  }
+  if (!run->started) {
+    // O impulso na primeira amostra deste bloco, em todos os canais.
+    run->started = true;
+    run->impulseAt = streamFrames_;
+    run->alignedStart = streamFrames_ - inRoundTrip_;
+    for (std::uint32_t c = 0; c < channels; ++c) {
+      outputs[c][0] += 0.5f;
+    }
+  }
+  // A entrada guardada em ordem: o índice alinhado continua de onde parou.
+  const auto n =
+      static_cast<std::uint32_t>(std::min<std::size_t>(frames, run->buffer.size() - run->filled));
+  for (std::uint32_t i = 0; i < n; ++i) {
+    float v = 0.0f;
+    for (std::uint32_t c = 0; c < inCount_; ++c) {
+      v += inSub_[c][i];
+    }
+    run->buffer[run->filled + i] = v;
+  }
+  run->filled += n;
+  if (run->filled == run->buffer.size()) {
+    calibration_ = nullptr;
+    run->done.store(true, std::memory_order_release);
+  }
+}
+
 void Engine::processNode(Node& node) noexcept {
   const std::uint32_t n = blockFrames_;
   std::fill_n(node.buf[0], n, 0.0f);
@@ -866,6 +1035,7 @@ void Engine::processNode(Node& node) noexcept {
     if (rolling_) {
       readClips(node);
     }
+    monitorInput(node);
   } else {
     mixInputs(node);
   }
@@ -907,9 +1077,10 @@ void Engine::renderMetronome(float* const* outputs, std::uint32_t channels,
     return;
   }
   const auto rate = static_cast<std::int64_t>(sampleRate_);
-  const std::int64_t pos = blockPos_;
-  const Flicks t0 = samplesToFlicks(pos, rate);
-  const Flicks t1 = samplesToFlicks(pos + frames, rate);
+  // A saída deste bloco é a timeline de PDC amostras atrás: o clique junto.
+  const std::int64_t pos = blockPos_ - static_cast<std::int64_t>(g->totalLatency);
+  const Flicks t0 = samplesToFlicks(std::max<std::int64_t>(pos, 0), rate);
+  const Flicks t1 = samplesToFlicks(std::max<std::int64_t>(pos + frames, 0), rate);
   const model::TempoPoint& tp = g->tempo.at(t0);
   const double beat = 4.0 / static_cast<double>(tp.denominator);
   const double q0 = g->tempo.quartersAt(t0);
@@ -991,7 +1162,7 @@ void Engine::renderOffline(float* const* outputs, std::uint32_t channels, std::u
     for (std::uint32_t c = 0; c < std::min<std::uint32_t>(channels, 8); ++c) {
       sub[c] = outputs[c] + done;
     }
-    processBlock(sub, channels, n, false, 0);
+    processBlock(platform::AudioInputBlock{}, sub, channels, n, false, 0);
     done += n;
   }
   offline_ = false;
