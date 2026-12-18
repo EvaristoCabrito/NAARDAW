@@ -332,3 +332,56 @@ Piora acima de 10%:
 | total | 77,3 s |
 
 Os testes rodam também em Debug (9 de 9, 89,3 s). Numa rodada com a máquina a 93%, o `bench_audio32` deu p99 de 10,5% (meta < 10%) e passou na seguinte. O clang-tidy com avisos como erro passa limpo em todos os arquivos da etapa. O clang-format também passa.
+
+## Etapa 5 — 2026-12-18
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas).
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Gravar a própria saída por um cabo de loopback dá no máximo 1 amostra de atraso depois da compensação | teste "critério 1" (cabo simulado, D-069): atraso real de 777 amostras, ida e volta informada de 740, PDC de 1000 amostras, calibração, latência subindo 100 amostras no meio e 5 callbacks sem entrada. Teste "loopback real do WASAPI" com `NAAR_HARDWARE_TESTS=1`, no loopback compartilhado da saída padrão a 48 kHz | Simulado: os 5 cliques gravados caem nas amostras exatas (erro 0); calibração de 37 amostras; 5 faltas de entrada contadas. WASAPI de verdade: ida e volta medida de 1 293 amostras, calibração de 53; nas duas tomadas do mesmo início do dispositivo, erro de 0 amostra em todos os cliques. Depois de reiniciar o dispositivo, a ida e volta mudou para 1 251 e o erro foi de 42 amostras (0,9 ms), o deslocamento escondido do loopback compartilhado (D-069) | ok no mesmo início do dispositivo; ver D-069 |
+| 2. 16 trilhas gravam 30 min sem falha de disco | teste "critério 2: 16 trilhas" com `NAAR_RECORD_SECONDS=1800` e `NAAR_RECORD_SPEED=1`: 16 trilhas estéreo de 48 kHz em tempo real (cerca de 22 GB), conferindo amostra por amostra o começo, o meio e o fim de cada arquivo | 1 800 s de áudio em 1 800,03 s; nenhuma fila cheia, nenhum erro de escrita, nenhuma falta de entrada; fila mais cheia em 1,56% (5 s de fila por trilha); o laço nunca atrasou. Na versão curta do CI (60 s a 8 vezes a velocidade), rodada nesta máquina: fila mais cheia entre 6,2% e 7,7% | ok |
+| 3. Uma mudança de andamento mantém o MIDI nos compassos certos | teste "critério 3" no modelo e "critério 3, no motor" (D-066) | cada nota fica no mesmo compasso e tempo depois de mudar o andamento no meio do projeto, e o instrumento a recebe na amostra calculada pelo mapa novo | ok |
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa4.json` (bruto em `docs/medicoes/etapa5.json`).
+
+| Métrica | Etapa 4 (17/12) | Etapa 5 (18/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 38,2 ms | 39,5 ms | +3,4% | ok |
+| Primeiro quadro, mediana | 452,6 ms | 456,9 ms | +1,0% | ok |
+| RAM, working set | 44,9 MB | 44,8 MB | −0,2% | ok |
+| CPU parado (máquina) | 0,0252% | 0,0057% | −0,02 ponto | ok; meta 0,1% |
+| RAM privada parado | 60,0 MB | 57,9 MB | −3,5% | ok |
+| `naar.exe` | 2 118 144 bytes | 2 265 600 bytes | +7,0% | ok; meta 8 MB |
+| `naar-plughost.exe` | 479 232 bytes | 480 256 bytes | +0,2% | ok |
+| DLLs do FFmpeg | 2 496 000 bytes | 2 496 000 bytes | 0 | ok |
+| `vazio.naar`: carga p99 | 0,5% | 0,5% | 0 | ok |
+| `audio32.naar`: carga p50 / p99 / máx. | 2,0% / 3,0% / 16,2% | 1,5% / 3,0% / 16,6% | p99 0 | ok; meta p99 < 10% |
+| `audio32.naar`: CPU do processo | 14,3% de um núcleo | 10,9% de um núcleo | −23,7% | ok |
+| `audio32.naar`: RAM privada | 39,2 MB | 41,7 MB | +6,4% | ok |
+| `plugins.naar`: carga p50 / p99 / máx. | 8,0% / 12,0% / 18,6% | 8,0% / 10,0% / 19,7% | p99 −16,7% | ok |
+| `plugins.naar`: CPU do processo | 62,0% de um núcleo | 59,6% de um núcleo | −3,8% | ok |
+| `plugins.naar`: RAM privada | 436,1 MB | 448,1 MB | +2,8% | ok |
+
+Nenhuma métrica piorou mais de 10%. O `naar.exe` cresceu 7,0% com a gravação, o editor de notas e a régua de andamento.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit | 6,8 s |
+| integration.startup | 2,6 s |
+| integration.audio_shared | 5,3 s |
+| integration.audio_exclusive | 5,2 s |
+| integration.audio_ks | 5,2 s |
+| integration.crash_dump | 0,3 s |
+| integration.recovery | 2,7 s |
+| integration.bench_audio32 | 10,1 s |
+| plugins (inclui gravação, MIDI e automação) | 69,6 s |
+| total | 108,0 s |
+
+O teste `plugins` passou de 39,7 s para 69,6 s com os casos novos que rodam no ritmo do tempo real: o critério 1 com o cabo simulado, o critério 2 a 8 vezes a velocidade (cerca de 8 s) e a automação de parâmetro com o editor do plugin, no processo e isolado. Os testes rodam também em Debug (9 de 9). Numa das quatro rodadas completas em Debug, o teste "isolado: editor em janela própria" falhou uma vez: o plughost ficou 5 s sem responder logo depois de fechar o editor. Ele passou nas outras três e em 25 repetições seguidas. O clang-tidy com avisos como erro passa limpo em todos os arquivos, e o clang-format também.

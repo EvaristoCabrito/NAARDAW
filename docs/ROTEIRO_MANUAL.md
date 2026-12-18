@@ -150,7 +150,7 @@ build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="loopback real*"
 ```powershell
 $env:NAAR_RECORD_SECONDS = "1800"
 $env:NAAR_RECORD_SPEED = "1"
-build\msvc\tests\plugins\Release\naar_plugin_tests.exe -tc="critério 2: 16 trilhas*"
+build\msvc\tests\plugins\Release\naar_plugin_tests.exe -sf="*record_test*" -tc="*16 trilhas*"
 ```
 
 - Critério 3 (andamento mudando mantém o MIDI nos compassos): teste `unit`, caso "critério 3: mudança de andamento no meio do projeto", e teste `plugins`, caso "critério 3, no motor" (D-066).
