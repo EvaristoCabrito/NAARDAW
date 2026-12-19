@@ -56,15 +56,18 @@ class VideoPlayer::Worker {
     return c.path == path_ && c.fileStream == fileStream_ && c.source == source_;
   }
 
-  void request(std::int64_t first, int count, Quality q) {
+  // rolling: tocando (o relógio anda sozinho), e não parado ou buscando.
+  void request(std::int64_t first, int count, Quality q, bool rolling) {
     {
       const std::lock_guard lock(mutex_);
-      if (req_.first == first && req_.count == count && req_.quality == q) {
+      if (req_.first == first && req_.count == count && req_.quality == q &&
+          req_.rolling == rolling) {
         return;
       }
       req_.first = first;
       req_.count = count;
       req_.quality = q;
+      req_.rolling = rolling;
       ++req_.serial;
     }
     cv_.notify_all();
@@ -82,6 +85,7 @@ class VideoPlayer::Worker {
     std::int64_t first = -1;
     int count = 0;
     Quality quality = Quality::Full;
+    bool rolling = false;
     std::uint64_t serial = 0;
   };
 
@@ -109,6 +113,20 @@ class VideoPlayer::Worker {
     // em sequência, quando o arquivo não tem índice de quadros-chave.
     const std::int64_t farAhead =
         std::max<std::int64_t>(2 * rate.num / std::max<std::int64_t>(rate.den, 1), 8);
+    // Tocando mais rápido do que decodifica, perseguir o relógio nunca o
+    // alcança: nenhum quadro pedido fica pronto e a imagem para. Se o relógio
+    // anda meio segundo e o atraso do decodificador só cresce, pula para um
+    // quadro-chave à frente e espera o relógio chegar nele.
+    const std::int64_t catchUpAfter =
+        std::max<std::int64_t>(rate.num / std::max<std::int64_t>(2 * rate.den, 1), 4);
+    std::vector<std::int64_t> keys;
+    bool keysRead = false;
+    std::int64_t behindFrom = -1;  // r.first quando o decodificador ficou atrás
+    std::int64_t behindLag = 0;    // e o atraso dele, em quadros
+    std::int64_t prevFirst = -1;
+    std::int64_t catchUp = -1;  // quadro-chave à frente que se espera
+    std::int64_t catchUpFrom = -1;
+    std::int64_t lead = 0;  // distância mínima do salto; dobra quando chega tarde
     std::uint64_t handled = 0;
     std::int64_t seekTarget = -1;
     std::int64_t maxSeen = -1;
@@ -126,13 +144,71 @@ class VideoPlayer::Worker {
       const int w = std::max(1, (dec.width() + div - 1) / div);
       const int h = std::max(1, (dec.height() + div - 1) / div);
       const auto keyOf = [&](std::int64_t i) { return FrameKey{source_, i, r.quality}; };
-      std::int64_t last = r.first + r.count;  // exclusivo
-      if (const std::int64_t end = end_.load(std::memory_order_relaxed); end >= 0) {
-        last = std::min(last, end);
+      // Parado, ou o relógio pulou (busca, outro clip): o atraso recomeça.
+      if (!r.rolling || r.first < prevFirst || r.first - prevFirst > farAhead) {
+        behindFrom = -1;
       }
-      std::int64_t missing = std::max<std::int64_t>(r.first, 0);
-      while (missing < last && cache_->contains(keyOf(missing))) {
-        ++missing;
+      prevFirst = r.first;
+      if (catchUp >= 0 && (!r.rolling || r.first >= catchUp || r.first < catchUpFrom)) {
+        // O relógio chegou (a tempo, ou antes do quadro: na próxima, mais
+        // longe), ou o usuário parou ou voltou.
+        if (r.first >= catchUp && !cache_->contains(keyOf(catchUp))) {
+          lead = 2 * (catchUp - catchUpFrom);
+        }
+        catchUp = -1;
+      }
+      std::int64_t first = catchUp >= 0 ? catchUp : r.first;
+      std::int64_t last = 0;  // exclusivo
+      std::int64_t missing = 0;
+      const auto window = [&] {
+        // Esperando o relógio, adianta mais quadros: o trecho liso depois do
+        // salto dura mais.
+        last = first + r.count +
+               (catchUp >= 0 ? std::min(catchUp - catchUpFrom, std::int64_t{3} * r.count) : 0);
+        if (const std::int64_t end = end_.load(std::memory_order_relaxed); end >= 0) {
+          last = std::min(last, end);
+        }
+        missing = std::max<std::int64_t>(first, 0);
+        while (missing < last && cache_->contains(keyOf(missing))) {
+          ++missing;
+        }
+      };
+      window();
+      // Volta, ou pula para a frente quando há um quadro-chave depois da
+      // posição atual: seek. Senão, segue decodificando em ordem.
+      const std::int64_t pos = dec.nextFrame();
+      bool seek = false;
+      if (r.rolling && catchUp < 0 && missing == std::max<std::int64_t>(r.first, 0) &&
+          missing < last && pos < missing) {
+        // O próprio quadro do relógio falta e o decodificador está atrás
+        // (logo depois de uma busca, pos < 0: ainda sem medida).
+        const std::int64_t lag = missing - pos;
+        if (pos < 0) {
+          // Sem medida: mantém a janela.
+        } else if (behindFrom < 0 || r.first < behindFrom ||
+                   (r.first - behindFrom >= catchUpAfter && lag <= behindLag)) {
+          behindFrom = r.first;  // começou agora, ou não ficou mais atrás: espera mais
+          behindLag = lag;
+        } else if (r.first - behindFrom >= catchUpAfter) {
+          if (!keysRead) {
+            keys = dec.keyframes();
+            keysRead = true;
+          }
+          // Mira tão à frente quanto o atraso acumulado.
+          const std::int64_t aim = r.first + std::max(r.first - behindFrom, lead);
+          const auto k = std::lower_bound(keys.begin(), keys.end(), aim);
+          const std::int64_t end = end_.load(std::memory_order_relaxed);
+          if (k != keys.end() && (end < 0 || *k < end)) {
+            catchUp = *k;
+            catchUpFrom = r.first;
+            first = catchUp;
+            window();
+            seek = true;
+          }
+          behindFrom = -1;
+        }
+      } else {
+        behindFrom = -1;
       }
       pending_.store(static_cast<int>(std::max<std::int64_t>(last - missing, 0)),
                      std::memory_order_relaxed);
@@ -140,11 +216,9 @@ class VideoPlayer::Worker {
         handled = r.serial;
         continue;
       }
-      // Volta, ou pula para a frente quando há um quadro-chave depois da
-      // posição atual: seek. Senão, segue decodificando em ordem.
-      const std::int64_t pos = dec.nextFrame();
-      bool seek = false;
-      if (pos < 0) {
+      if (seek) {
+        // Já decidido: o salto para a frente.
+      } else if (pos < 0) {
         seek = missing < seekTarget;
       } else if (missing < pos) {
         seek = true;
@@ -328,7 +402,7 @@ VideoPlayer::Picture VideoPlayer::present(Flicks time, bool rolling) {
   if (const std::int64_t end = w->endFrame(); end > 0) {
     sf = std::min(sf, end - 1);
   }
-  w->request(sf, kReadAhead, quality_);
+  w->request(sf, kReadAhead, quality_, rolling);
   if (rolling) {
     // O próximo clip começa dentro da leitura antecipada: já pede os dele.
     const Flicks ahead = framesToFlicks(pf + kReadAhead, fps, Rounding::Up);
@@ -338,7 +412,7 @@ VideoPlayer::Picture VideoPlayer::present(Flicks time, bool rolling) {
       const std::int64_t first = std::max<std::int64_t>(
           flicksToFrames(from - next.clip->start + next.clip->sourceOffset, next.clip->frameRate),
           0);
-      workerFor(*next.clip)->request(first, kReadAhead, quality_);
+      workerFor(*next.clip)->request(first, kReadAhead, quality_, rolling);
     }
   }
   std::shared_ptr<const CachedFrame> f = cache_->find(FrameKey{at.clip->source, sf, quality_});
