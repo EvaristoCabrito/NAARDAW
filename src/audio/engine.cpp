@@ -421,6 +421,7 @@ void Engine::audioStopped() {
     calibration_ = nullptr;
   }
   roundTrip_.store(-1, std::memory_order_relaxed);
+  clockLastFrames_ = 0;  // o próximo callback recomeça o relógio do vídeo
   running_.store(false);
   playing_.store(false);
   audioFinished_.store(true, std::memory_order_release);
@@ -449,6 +450,22 @@ void Engine::recordLoad(double seconds, std::uint32_t frames) noexcept {
   const int bucket = std::clamp(static_cast<int>(load * 2.0), 0, kLoadBuckets - 1);
   loadHist_[static_cast<std::size_t>(bucket)].fetch_add(1, std::memory_order_relaxed);
   storeMax(loadMax_, static_cast<float>(load));
+}
+
+Engine::AudioClock Engine::audioClock() const noexcept {
+  AudioClock c;
+  for (;;) {
+    const std::uint32_t before = clockSeq_.load(std::memory_order_acquire);
+    c.sample = clockSample_.load(std::memory_order_relaxed);
+    c.time = clockTime_.load(std::memory_order_relaxed);
+    c.frames = clockFrames_.load(std::memory_order_relaxed);
+    c.rolling = clockRolling_.load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const std::uint32_t after = clockSeq_.load(std::memory_order_relaxed);
+    if (before == after && (before & 1u) == 0) {
+      return c;
+    }
+  }
 }
 
 Engine::LoadStats Engine::loadStats() const {
@@ -652,6 +669,29 @@ void Engine::processBlock(const platform::AudioInputBlock& input, float* const* 
   playing_.store(wantPlay_, std::memory_order_relaxed);
   waiting_.store(wantPlay_ && !rolling_, std::memory_order_relaxed);
   callbackFrames_ = frames;
+  if (live) {
+    // O callback acorda com atraso variável (fração de ms), e a imagem a 60 qps
+    // num monitor de 60 Hz pularia e repetiria quadros com esse tremor. O
+    // instante publicado segue o previsto pelas amostras entregues, corrigido
+    // aos poucos pelo medido. Um salto (dispositivo parado ou reiniciado) é
+    // aceito direto.
+    const double measured = static_cast<double>(now);
+    const double expected =
+        clockSmoothNs_ + static_cast<double>(clockLastFrames_) * 1e9 / sampleRate_;
+    const double error = measured - expected;
+    clockSmoothNs_ =
+        clockLastFrames_ == 0 || std::abs(error) > 4e6 ? measured : expected + error / 32.0;
+    clockLastFrames_ = frames;
+    // Seqlock: ímpar enquanto escreve.
+    const std::uint32_t seq = clockSeq_.load(std::memory_order_relaxed);
+    clockSeq_.store(seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    clockSample_.store(map_.positionAt(k_), std::memory_order_relaxed);
+    clockTime_.store(std::llround(clockSmoothNs_), std::memory_order_relaxed);
+    clockFrames_.store(frames, std::memory_order_relaxed);
+    clockRolling_.store(rolling_, std::memory_order_relaxed);
+    clockSeq_.store(seq + 2, std::memory_order_release);
+  }
   if (live) {
     collectLive(g, frames, now);
   } else if (g != nullptr) {

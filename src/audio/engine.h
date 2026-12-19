@@ -107,6 +107,9 @@ class Engine final : public platform::IAudioCallback {
   void holdLane(std::uint64_t track, const model::AutomationTarget& target, bool hold);
   // Latência da saída do dispositivo (amostras): a gravação MIDI põe a nota
   // onde o músico ouvia a timeline ao tocar.
+  std::int64_t outputLatency() const noexcept {
+    return outputLatency_.load(std::memory_order_relaxed);
+  }
   void setOutputLatency(std::int64_t samples) noexcept {
     outputLatency_.store(samples, std::memory_order_relaxed);
   }
@@ -160,6 +163,18 @@ class Engine final : public platform::IAudioCallback {
 
   // --- Telemetria -----------------------------------------------------------
   std::int64_t position() const noexcept { return position_.load(std::memory_order_relaxed); }
+
+  // Relógio do vídeo (seção 9): a amostra da timeline que o último callback
+  // começou a entregar, o instante em que ele começou (midiClockNow) e se o
+  // transporte andava. Publicado de uma vez (seqlock): a leitura nunca mistura
+  // dois callbacks.
+  struct AudioClock {
+    std::int64_t sample = 0;
+    std::int64_t time = 0;
+    std::uint32_t frames = 0;
+    bool rolling = false;
+  };
+  AudioClock audioClock() const noexcept;
   bool playing() const noexcept { return playing_.load(std::memory_order_relaxed); }
   // Tocando mas esperando a pré-carga do disco.
   bool waiting() const noexcept { return waiting_.load(std::memory_order_relaxed); }
@@ -278,6 +293,14 @@ class Engine final : public platform::IAudioCallback {
   double clickFreq_ = 0.0;
 
   std::atomic<std::int64_t> position_{0};
+  std::atomic<std::uint32_t> clockSeq_{0};
+  std::atomic<std::int64_t> clockSample_{0};
+  std::atomic<std::int64_t> clockTime_{0};
+  std::atomic<std::uint32_t> clockFrames_{0};
+  std::atomic<bool> clockRolling_{false};
+  // Só da thread de áudio: o instante publicado, suavizado (D-079).
+  double clockSmoothNs_ = 0.0;
+  std::uint32_t clockLastFrames_ = 0;
   std::atomic<bool> playing_{false};
   std::atomic<bool> waiting_{false};
   std::atomic<bool> metronome_{false};
