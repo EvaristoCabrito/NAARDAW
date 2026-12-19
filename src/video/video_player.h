@@ -48,6 +48,15 @@ struct VideoTimeline {
   Rational frameRate{30, 1};  // grade do projeto
 };
 
+// O clip que aparece no instante `time` (o da trilha mais alta que tem um
+// clip ali) e o quadro da fonte nesse instante. O preview e a exportação
+// escolhem a imagem do mesmo jeito.
+struct LocatedClip {
+  const VideoTimeline::Clip* clip = nullptr;  // nullptr: nenhum (preto)
+  std::int64_t sourceFrame = 0;
+};
+LocatedClip locateClip(const VideoTimeline& timeline, Flicks time);
+
 class VideoPlayer {
  public:
   static constexpr int kReadAhead = 8;
@@ -95,11 +104,8 @@ class VideoPlayer {
 
  private:
   class Worker;
-  struct Located {
-    const VideoTimeline::Clip* clip = nullptr;
-    std::int64_t sourceFrame = 0;
-  };
-  Located locate(Flicks time) const;
+  using Located = LocatedClip;
+  Located locate(Flicks time) const { return locateClip(timeline_, time); }
   Worker* workerFor(const VideoTimeline::Clip& clip);
   void retireIdle();
   void stopAll();

@@ -731,6 +731,9 @@ void Engine::processBlock(const platform::AudioInputBlock& input, float* const* 
           sub[0][i] = 0.5f * (m.post[0][i] + m.post[1][i]);
         }
       }
+      if (!live && tap_ != nullptr) {
+        tap_->block(*g, len);
+      }
     }
     if (rolling_ && metronome_.load(std::memory_order_relaxed)) {
       renderMetronome(sub, ch, len);

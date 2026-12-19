@@ -70,6 +70,14 @@ struct EngineNote {
 };
 }  // namespace detail
 
+// Render offline (exportação): vê cada bloco do grafo depois de processado,
+// com a saída pós-fader de todos os nós (stems).
+class OfflineTap {
+ public:
+  virtual ~OfflineTap() = default;
+  virtual void block(const CompiledGraph& graph, std::uint32_t frames) noexcept = 0;
+};
+
 class Engine final : public platform::IAudioCallback {
  public:
   Engine();
@@ -198,6 +206,8 @@ class Engine final : public platform::IAudioCallback {
   // Na thread que chama, com o áudio parado: processa `frames` quadros como o
   // callback faria, esperando o disco quando os dados ainda não chegaram.
   void renderOffline(float* const* outputs, std::uint32_t channels, std::uint32_t frames);
+  // Só no render offline; nullptr desliga.
+  void setOfflineTap(OfflineTap* tap) noexcept { tap_ = tap; }
 
   // --- IAudioCallback ---------------------------------------------------------
   void audioStarting(const platform::AudioStreamFormat& format) override;
@@ -318,6 +328,7 @@ class Engine final : public platform::IAudioCallback {
   std::atomic<bool> audioFinished_{true};
   std::uint64_t requestedGeneration_ = 0;
   bool offline_ = false;
+  OfflineTap* tap_ = nullptr;
 };
 
 }  // namespace naar::audio

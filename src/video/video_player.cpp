@@ -339,8 +339,8 @@ void VideoPlayer::setQuality(Quality q) {
   quality_ = q;
 }
 
-VideoPlayer::Located VideoPlayer::locate(Flicks time) const {
-  for (const auto& track : timeline_.tracks) {
+LocatedClip locateClip(const VideoTimeline& timeline, Flicks time) {
+  for (const auto& track : timeline.tracks) {
     for (const VideoTimeline::Clip& c : track) {
       if (time >= c.start && time < c.start + c.length && c.frameRate.num > 0) {
         const Flicks src = time - c.start + c.sourceOffset;
