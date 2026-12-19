@@ -8,10 +8,11 @@
 # MP3. ProRes e DNxHR não têm decodificador no Windows: os masters são
 # conferidos só no VLC.
 #
-# PLAYER=vlc: o VLC (NAAR_VLC ou a instalação padrão) converte cada arquivo,
-# com os demuxers e decodificadores dele, para AVI (MJPEG + PCM) ou WAV, e o
-# resultado precisa ter todos os quadros e o áudio inteiro. Sem VLC, o teste
-# é pulado (o CI instala o VLC).
+# PLAYER=vlc: o VLC (NAAR_VLC ou a instalação padrão) toca cada arquivo com os
+# demuxers e decodificadores dele, sem janela nem som: a saída de vídeo "yuv"
+# grava cada quadro mostrado, cru, num arquivo, e a de áudio "afile" grava o
+# som num WAV. Nenhum quadro pode ser descartado e o áudio precisa vir
+# inteiro. Sem VLC, o teste é pulado (o CI instala o VLC).
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -45,7 +46,17 @@ if(PLAYER STREQUAL "windows")
   endif()
 endif()
 
-execute_process(COMMAND "${GEN_EXE}" video "${WORK_DIR}/fonte.mp4" --fps 60 --segundos 5
+# 5 s, sem cauda: 300 quadros a 60 qps e 240000 amostras a 48 kHz. No VLC,
+# 2 s: os quadros crus de 1080p ocupam 3 MB cada.
+if(PLAYER STREQUAL "vlc")
+  set(seconds 2)
+else()
+  set(seconds 5)
+endif()
+math(EXPR frames "${seconds} * 60")
+math(EXPR samples "${seconds} * 48000")
+
+execute_process(COMMAND "${GEN_EXE}" video "${WORK_DIR}/fonte.mp4" --fps 60 --segundos ${seconds}
   RESULT_VARIABLE rc OUTPUT_QUIET TIMEOUT 120)
 if(rc EQUAL 0)
   execute_process(COMMAND "${GEN_EXE}" projeto "${WORK_DIR}/fonte.mp4" "${WORK_DIR}/fonte.naar"
@@ -55,9 +66,6 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "naar-gen-media terminou com ${rc}")
 endif()
 
-# 5 s, sem cauda: 300 quadros a 60 qps e 240000 amostras a 48 kHz.
-set(frames 300)
-set(samples 240000)
 
 # Exporta; devolve o código em export_rc.
 function(export_file preset file)
@@ -102,32 +110,50 @@ function(check_windows file video)
 endfunction()
 
 function(check_vlc file video)
-  if(video)
-    set(out "${WORK_DIR}/vlc_${file}.avi")
-    set(chain "#transcode{vcodec=MJPG,vb=4000,width=480,height=270,acodec=s16l,channels=2,samplerate=48000}:std{access=file,mux=avi,dst=${out}}")
-  else()
-    set(out "${WORK_DIR}/vlc_${file}.wav")
-    set(chain "#transcode{acodec=s16l,channels=2,samplerate=48000}:std{access=file,mux=wav,dst=${out}}")
-  endif()
   file(TO_NATIVE_PATH "${WORK_DIR}/${file}" input)
-  execute_process(
-    COMMAND "${vlc}" -I dummy --dummy-quiet --no-repeat --no-loop --no-sout-transcode-hurry-up
-      "${input}" "--sout=${chain}" vlc://quit
-    RESULT_VARIABLE rc TIMEOUT 300)
-  if(NOT rc EQUAL 0 OR NOT EXISTS "${out}")
-    message(FATAL_ERROR "o VLC não converteu ${file} (${rc})")
+  set(wav "${WORK_DIR}/vlc_${file}.wav")
+  set(raw "${WORK_DIR}/vlc_${file}.yuv")
+  file(TO_NATIVE_PATH "${wav}" wav_native)
+  file(TO_NATIVE_PATH "${raw}" raw_native)
+  if(video)
+    set(vout --vout=yuv "--yuv-file=${raw_native}" --yuv-chroma=I420 --no-drop-late-frames
+      --no-skip-frames)
+  else()
+    set(vout --no-video)
   endif()
-  execute_process(COMMAND "${GEN_EXE}" analisar "${out}" "${WORK_DIR}/vlc_${file}"
+  execute_process(
+    COMMAND "${vlc}" -I dummy --dummy-quiet --no-repeat --no-loop --play-and-exit
+      --no-video-title-show ${vout} --aout=afile "--audiofile-file=${wav_native}"
+      --audiofile-format=float32 --audiofile-channels=2 "${input}"
+    RESULT_VARIABLE rc TIMEOUT 300)
+  if(NOT rc EQUAL 0 OR NOT EXISTS "${wav}")
+    message(FATAL_ERROR "o VLC não tocou ${file} (${rc})")
+  endif()
+  # O WAV do VLC pelo FFmpeg: amostras por canal.
+  execute_process(COMMAND "${GEN_EXE}" analisar "${wav}" "${WORK_DIR}/vlc_${file}"
     RESULT_VARIABLE rc TIMEOUT 300)
   if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "a saída do VLC para ${file} não abriu")
+    message(FATAL_ERROR "o áudio que o VLC tocou de ${file} não abriu")
   endif()
-  file(READ "${WORK_DIR}/vlc_${file}_info.json" info)
   file(SIZE "${WORK_DIR}/vlc_${file}_audio.f32" bytes)
   math(EXPR got_samples "${bytes} / 4")
-  string(JSON got_frames GET "${info}" video_frames)
+  set(got_frames 0)
+  if(video)
+    if(NOT EXISTS "${raw}")
+      message(FATAL_ERROR "o VLC não mostrou nenhum quadro de ${file}")
+    endif()
+    file(SIZE "${raw}" raw_bytes)
+    file(REMOVE "${raw}")
+    math(EXPR frame_bytes "1920 * 1080 * 3 / 2")
+    math(EXPR got_frames "${raw_bytes} / ${frame_bytes}")
+    math(EXPR rest "${raw_bytes} % ${frame_bytes}")
+    if(NOT rest EQUAL 0)
+      message(FATAL_ERROR "${file} no VLC: quadros de tamanho diferente de 1920x1080")
+    endif()
+  endif()
   message(STATUS "${file} no VLC: ${got_frames} quadros, ${got_samples} amostras")
-  # O VLC pode descartar o atraso do codificador ou não; nunca falta áudio.
+  # O VLC desconta o atraso do codificador pela lista de edição ou não; nunca
+  # falta áudio.
   math(EXPR extra "${got_samples} - ${samples}")
   if(extra LESS -64 OR extra GREATER 4096)
     message(FATAL_ERROR "${file} no VLC: ${got_samples} amostras (exportadas ${samples})")
