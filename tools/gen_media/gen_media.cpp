@@ -13,6 +13,22 @@
 //       bench (pasta/media, gere antes) com 4 efeitos VST3 gratuitos cada,
 //       revezando os efeitos achados na pasta (Surge XT Effects, Airwindows
 //       Consolidated...). Aponta para os plugins desta máquina: fica fora do git.
+//   naar-gen-media video <saida.mp4|.mov> [--fps 60] [--segundos 60]
+//                  [--largura 1920] [--altura 1080] [--codec h264|mjpeg|prores]
+//                  [--textura] [--sem-flash] [--sem-audio]
+//       Vídeo de teste (etapa 6, D-075): fundo preto com um quadro branco e um
+//       bip de 1 kHz e 10 ms a cada segundo, ou ruído em movimento (--textura,
+//       só H.264). Cada quadro leva o próprio número gravado na última fileira
+//       de blocos de 16x16 (h264_writer.h).
+//   naar-gen-media video-bench <pasta> [--segundos 40]
+//       pasta/video1080.naar e pasta/video4k.naar (etapa 6): uma trilha de
+//       vídeo com pasta/media/video1080.mp4 (1920x1080, 60 qps) ou
+//       pasta/media/video4k.mp4 (3840x2160, 30 qps), H.264 com ruído em
+//       movimento e um quadro-chave por segundo, sem áudio.
+//   naar-gen-media sincronia <pasta>
+//       pasta/sync_1080p60.mp4 e as variantes de 59,94, 50, 29,97, 25 e 23,976
+//       quadros por segundo, mais sync_1080p25_prores.mov e
+//       sync_1080p30_mjpeg.mp4 (seção 15).
 //
 // A espec manda gerar a mídia com o ffmpeg.exe do build; o build só tem as
 // DLLs do FFmpeg (D-032), então o gerador é este programa (D-041).
@@ -32,6 +48,7 @@
 #include <vector>
 
 #include "audio/media_reader.h"
+#include "gen_media/video_media.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "model/project.h"
 #include "model/project_file.h"
@@ -369,6 +386,174 @@ int commandBench(const fs::path& dir, double minutes, int tracks) {
   return 0;
 }
 
+bool parseFps(const std::string& s, int* num, int* den) {
+  struct Rate {
+    const char* text;
+    int num;
+    int den;
+  };
+  static constexpr Rate kRates[] = {{"23.976", 24000, 1001}, {"24", 24, 1}, {"25", 25, 1},
+                                    {"29.97", 30000, 1001},  {"30", 30, 1}, {"50", 50, 1},
+                                    {"59.94", 60000, 1001},  {"60", 60, 1}};
+  for (const Rate& r : kRates) {
+    if (s == r.text) {
+      *num = r.num;
+      *den = r.den;
+      return true;
+    }
+  }
+  return false;
+}
+
+int writeVideoFile(const fs::path& path, const naar::testmedia::VideoSpec& spec) {
+  std::printf("%s\n", naar::platform::toUtf8(path.filename().wstring()).c_str());
+  std::string error;
+  if (!naar::testmedia::writeVideo(path, spec, &error)) {
+    std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(path.wstring()).c_str(), error.c_str());
+    return 1;
+  }
+  return 0;
+}
+
+int commandVideo(const std::vector<std::string>& argv) {
+  naar::testmedia::VideoSpec spec;
+  for (std::size_t i = 3; i < argv.size(); ++i) {
+    const std::string& a = argv[i];
+    const bool hasValue = i + 1 < argv.size();
+    if (a == "--textura") {
+      spec.texture = true;
+      spec.flash = false;
+    } else if (a == "--sem-flash") {
+      spec.flash = false;
+    } else if (a == "--sem-audio") {
+      spec.audio = false;
+    } else if (a == "--fps" && hasValue) {
+      if (!parseFps(argv[++i], &spec.fpsNum, &spec.fpsDen)) {
+        return 2;
+      }
+    } else if (a == "--segundos" && hasValue) {
+      spec.seconds = std::atof(argv[++i].c_str());
+    } else if (a == "--largura" && hasValue) {
+      spec.width = std::atoi(argv[++i].c_str());
+    } else if (a == "--altura" && hasValue) {
+      spec.height = std::atoi(argv[++i].c_str());
+    } else if (a == "--codec" && hasValue) {
+      const std::string& c = argv[++i];
+      if (c == "h264") {
+        spec.codec = naar::testmedia::VideoCodec::H264;
+      } else if (c == "mjpeg") {
+        spec.codec = naar::testmedia::VideoCodec::Mjpeg;
+      } else if (c == "prores") {
+        spec.codec = naar::testmedia::VideoCodec::ProRes;
+      } else {
+        return 2;
+      }
+    } else {
+      return 2;
+    }
+  }
+  if (spec.width < 16 || spec.height < 16 || spec.width % 2 != 0 || spec.height % 2 != 0 ||
+      spec.seconds <= 0.0 || (spec.texture && spec.codec != naar::testmedia::VideoCodec::H264)) {
+    return 2;
+  }
+  return writeVideoFile(naar::platform::fromUtf8Path(argv[2]), spec);
+}
+
+// Projeto com uma trilha de vídeo e o arquivo inteiro como um clip; a grade e
+// o tamanho do projeto são os do vídeo.
+bool writeVideoProject(const fs::path& media, const fs::path& project) {
+  naar::model::Media m;
+  std::string error;
+  if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(media).wstring()), &m, &error)) {
+    std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(media.wstring()).c_str(),
+                 error.c_str());
+    return false;
+  }
+  const naar::model::MediaStream* v = m.videoStream(0);
+  if (v == nullptr) {
+    return false;
+  }
+  naar::model::Project p = naar::model::makeEmptyProject();
+  p.settings.frameRate = v->frameRate;
+  p.settings.width = v->width;
+  p.settings.height = v->height;
+  m.id = p.newId();
+  naar::model::Track t;
+  t.id = p.newId();
+  t.kind = naar::model::TrackKind::Video;
+  t.name = "Vídeo 1";
+  naar::model::Clip c;
+  c.id = p.newId();
+  c.kind = naar::model::ClipKind::Video;
+  c.media = m.id;
+  c.length = v->duration > 0 ? v->duration : m.duration;
+  t.clips.push_back(c);
+  p.media.push_back(std::move(m));
+  p.tracks.insert(p.tracks.begin(), std::move(t));
+  return writeProject(p, project);
+}
+
+int commandVideoBench(const fs::path& dir, double seconds) {
+  struct Bench {
+    const char* name;
+    int width;
+    int height;
+    int fps;
+  };
+  static constexpr Bench kBench[] = {{"video1080", 1920, 1080, 60}, {"video4k", 3840, 2160, 30}};
+  std::error_code ec;
+  fs::create_directories(dir / "media", ec);
+  for (const Bench& b : kBench) {
+    naar::testmedia::VideoSpec spec;
+    spec.width = b.width;
+    spec.height = b.height;
+    spec.fpsNum = b.fps;
+    spec.seconds = seconds;
+    spec.texture = true;
+    spec.flash = false;
+    spec.audio = false;
+    spec.gop = b.fps;
+    const fs::path media = dir / "media" / (std::string(b.name) + ".mp4");
+    if (writeVideoFile(media, spec) != 0 ||
+        !writeVideoProject(media, dir / (std::string(b.name) + ".naar"))) {
+      std::fprintf(stderr, "não gravou %s\n", b.name);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int commandSync(const fs::path& dir) {
+  using naar::testmedia::VideoCodec;
+  struct Variant {
+    const char* name;
+    int num;
+    int den;
+    VideoCodec codec;
+  };
+  static constexpr Variant kVariants[] = {
+      {"sync_1080p60.mp4", 60, 1, VideoCodec::H264},
+      {"sync_1080p5994.mp4", 60000, 1001, VideoCodec::H264},
+      {"sync_1080p50.mp4", 50, 1, VideoCodec::H264},
+      {"sync_1080p2997.mp4", 30000, 1001, VideoCodec::H264},
+      {"sync_1080p25.mp4", 25, 1, VideoCodec::H264},
+      {"sync_1080p23976.mp4", 24000, 1001, VideoCodec::H264},
+      {"sync_1080p25_prores.mov", 25, 1, VideoCodec::ProRes},
+      {"sync_1080p30_mjpeg.mp4", 30, 1, VideoCodec::Mjpeg},
+  };
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  int failures = 0;
+  for (const Variant& v : kVariants) {
+    naar::testmedia::VideoSpec spec;
+    spec.fpsNum = v.num;
+    spec.fpsDen = v.den;
+    spec.codec = v.codec;
+    failures += writeVideoFile(dir / v.name, spec);
+  }
+  return failures == 0 ? 0 : 1;
+}
+
 void usage() {
   std::fprintf(stderr,
                "uso:\n"
@@ -376,7 +561,12 @@ void usage() {
                "<16|24|32f> [canais] [freq]\n"
                "  naar-gen-media conjunto <pasta>\n"
                "  naar-gen-media bench <pasta> [--minutos 5] [--trilhas 32]\n"
-               "  naar-gen-media plugins <pasta> --vst3 <pasta dos plugins> [--trilhas 16]\n");
+               "  naar-gen-media plugins <pasta> --vst3 <pasta dos plugins> [--trilhas 16]\n"
+               "  naar-gen-media video <saida.mp4|.mov> [--fps 60] [--segundos 60] "
+               "[--largura 1920] [--altura 1080] [--codec h264|mjpeg|prores] [--textura] "
+               "[--sem-flash] [--sem-audio]\n"
+               "  naar-gen-media video-bench <pasta> [--segundos 40]\n"
+               "  naar-gen-media sincronia <pasta>\n");
 }
 
 }  // namespace
@@ -409,6 +599,18 @@ int wmain(int argc, wchar_t** wargv) {
       }
     }
     code = commandBench(naar::platform::fromUtf8Path(argv[2]), minutes, tracks);
+  } else if (cmd == "video") {
+    code = commandVideo(argv);
+  } else if (cmd == "video-bench") {
+    double seconds = 40.0;
+    for (int i = 3; i + 1 < argc; i += 2) {
+      if (argv[i] == "--segundos") {
+        seconds = std::atof(argv[i + 1].c_str());
+      }
+    }
+    code = seconds > 0.0 ? commandVideoBench(naar::platform::fromUtf8Path(argv[2]), seconds) : 2;
+  } else if (cmd == "sincronia") {
+    code = commandSync(naar::platform::fromUtf8Path(argv[2]));
   } else if (cmd == "plugins") {
     int tracks = 16;
     std::string vst3;

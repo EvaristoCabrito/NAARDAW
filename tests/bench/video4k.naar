@@ -1,0 +1,111 @@
+{
+  "format": 4,
+  "settings": {
+    "sampleRate": 48000,
+    "frameRate": [
+      30,
+      1
+    ],
+    "width": 3840,
+    "height": 2160,
+    "tempo": [
+      {
+        "time": 0,
+        "bpm": 120.0,
+        "numerator": 4,
+        "denominator": 4
+      }
+    ]
+  },
+  "nextId": 5,
+  "media": [
+    {
+      "id": 2,
+      "path": "media/video4k.mp4",
+      "size": 161584904,
+      "time": 134421212244929266,
+      "hash": "02a8fac62efa5009",
+      "duration": 28224000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "video",
+          "index": 0,
+          "sampleRate": 0,
+          "channels": 0,
+          "width": 3840,
+          "height": 2160,
+          "frameRate": [
+            30,
+            1
+          ],
+          "duration": 28224000000
+        }
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": 3,
+      "kind": "video",
+      "name": "Vídeo 1",
+      "volumeDb": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 4,
+          "kind": "video",
+          "media": 2,
+          "stream": 0,
+          "start": 0,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    }
+  ],
+  "master": {
+    "id": 1,
+    "kind": "master",
+    "name": "Master",
+    "volumeDb": 0.0,
+    "pan": 0.0,
+    "mute": false,
+    "solo": false,
+    "output": 0,
+    "input": {
+      "kind": "none",
+      "channel": 0,
+      "stereo": false
+    },
+    "armed": false,
+    "monitor": false,
+    "clips": [],
+    "inserts": [],
+    "sends": [],
+    "automation": []
+  }
+}
