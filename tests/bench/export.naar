@@ -1,0 +1,279 @@
+{
+  "format": 4,
+  "settings": {
+    "sampleRate": 48000,
+    "frameRate": [
+      60,
+      1
+    ],
+    "width": 1920,
+    "height": 1080,
+    "tempo": [
+      {
+        "time": 0,
+        "bpm": 120.0,
+        "numerator": 4,
+        "denominator": 4
+      }
+    ]
+  },
+  "nextId": 13,
+  "media": [
+    {
+      "id": 2,
+      "path": "media/video1080.mp4",
+      "size": 66064305,
+      "time": 134421212189477156,
+      "hash": "8d45b04726678db5",
+      "duration": 28224000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "video",
+          "index": 0,
+          "sampleRate": 0,
+          "channels": 0,
+          "width": 1920,
+          "height": 1080,
+          "frameRate": [
+            60,
+            1
+          ],
+          "duration": 28224000000
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "path": "media/exportacao.wav",
+      "size": 34560044,
+      "time": 134421678692755765,
+      "hash": "869af2ef74f397f3",
+      "duration": 84672000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "width": 0,
+          "height": 0,
+          "frameRate": [
+            0,
+            1
+          ],
+          "duration": 84672000000
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "path": "media/exportacao.wav",
+      "size": 34560044,
+      "time": 134421678692755765,
+      "hash": "869af2ef74f397f3",
+      "duration": 84672000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "audio",
+          "index": 0,
+          "sampleRate": 48000,
+          "channels": 2,
+          "width": 0,
+          "height": 0,
+          "frameRate": [
+            0,
+            1
+          ],
+          "duration": 84672000000
+        }
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": 3,
+      "kind": "video",
+      "name": "Vídeo 1",
+      "volumeDb": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 4,
+          "kind": "video",
+          "media": 2,
+          "stream": 0,
+          "start": 0,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0
+        },
+        {
+          "id": 5,
+          "kind": "video",
+          "media": 2,
+          "stream": 0,
+          "start": 28224000000,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0
+        },
+        {
+          "id": 6,
+          "kind": "video",
+          "media": 2,
+          "stream": 0,
+          "start": 56448000000,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 8,
+      "kind": "audio",
+      "name": "Trilha 1",
+      "volumeDb": -6.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 9,
+          "kind": "audio",
+          "media": 7,
+          "stream": 0,
+          "start": 0,
+          "length": 84672000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 11,
+      "kind": "audio",
+      "name": "Trilha 2",
+      "volumeDb": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 12,
+          "kind": "audio",
+          "media": 10,
+          "stream": 0,
+          "start": 0,
+          "length": 84672000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 7056000,
+            "curve": "linear"
+          },
+          "link": 0
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    }
+  ],
+  "master": {
+    "id": 1,
+    "kind": "master",
+    "name": "Master",
+    "volumeDb": 0.0,
+    "pan": 0.0,
+    "mute": false,
+    "solo": false,
+    "output": 0,
+    "input": {
+      "kind": "none",
+      "channel": 0,
+      "stereo": false
+    },
+    "armed": false,
+    "monitor": false,
+    "clips": [],
+    "inserts": [],
+    "sends": [],
+    "automation": []
+  }
+}

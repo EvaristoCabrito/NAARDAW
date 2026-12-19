@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "audio/media_reader.h"
+#include "gen_media/media_check.h"
 #include "gen_media/video_media.h"
 #include "plugins/vst3/vst3_instance.h"
 #include "model/project.h"
@@ -487,10 +488,114 @@ bool writeVideoProject(const fs::path& media, const fs::path& project) {
   c.kind = naar::model::ClipKind::Video;
   c.media = m.id;
   c.length = v->duration > 0 ? v->duration : m.duration;
+  // Com áudio (flash+bip): o clip de áudio vinculado, como a importação faz.
+  if (m.audioStream(0) != nullptr) {
+    c.linkGroup = p.newId();
+    naar::model::Track a;
+    a.id = p.newId();
+    a.kind = naar::model::TrackKind::Audio;
+    a.name = "Áudio 1";
+    naar::model::Clip ac = c;
+    ac.id = p.newId();
+    ac.kind = naar::model::ClipKind::Audio;
+    a.clips.push_back(ac);
+    p.tracks.push_back(std::move(a));
+  }
   t.clips.push_back(c);
   p.media.push_back(std::move(m));
   p.tracks.insert(p.tracks.begin(), std::move(t));
   return writeProject(p, project);
+}
+
+// export.naar (seção 12): 2 minutos de vídeo 1080p60 (o arquivo do
+// video1080 três vezes seguidas, cortes secos) e duas trilhas de áudio.
+int commandExportBench(const fs::path& dir) {
+  std::error_code ec;
+  fs::create_directories(dir / "media", ec);
+  const fs::path video = dir / "media" / "video1080.mp4";
+  if (!fs::exists(video)) {
+    naar::testmedia::VideoSpec spec;
+    spec.seconds = 40.0;
+    spec.texture = true;
+    spec.flash = false;
+    spec.audio = false;
+    spec.gop = 60;
+    if (writeVideoFile(video, spec) != 0) {
+      return 1;
+    }
+  }
+  const fs::path tone = dir / "media" / "exportacao.wav";
+  WavSpec w;
+  w.kind = Kind::Mix;
+  w.seconds = 120.0;
+  w.rate = 48000;
+  w.bits = Bits::Pcm24;
+  w.channels = 2;
+  if (!writeWav(tone, w)) {
+    return 1;
+  }
+  naar::model::Media m;
+  std::string error;
+  if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(video).wstring()), &m, &error)) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    return 1;
+  }
+  const naar::model::MediaStream* v = m.videoStream(0);
+  if (v == nullptr || v->duration <= 0) {
+    return 1;
+  }
+  naar::model::Project p = naar::model::makeEmptyProject();
+  p.settings.frameRate = v->frameRate;
+  p.settings.width = v->width;
+  p.settings.height = v->height;
+  m.id = p.newId();
+  naar::model::Track t;
+  t.id = p.newId();
+  t.kind = naar::model::TrackKind::Video;
+  t.name = "Vídeo 1";
+  for (int i = 0; i < 3; ++i) {
+    naar::model::Clip c;
+    c.id = p.newId();
+    c.kind = naar::model::ClipKind::Video;
+    c.media = m.id;
+    c.start = i * v->duration;
+    c.length = v->duration;
+    t.clips.push_back(c);
+  }
+  p.media.push_back(std::move(m));
+  p.tracks.push_back(std::move(t));
+  if (!addMediaTrack(p, tone, 0) || !addMediaTrack(p, tone, 1)) {
+    return 1;
+  }
+  return writeProject(p, dir / "export.naar") ? 0 : 1;
+}
+
+int commandAnalyze(const fs::path& file, const fs::path& prefix) {
+  std::string error;
+  if (!naar::testmedia::analyze(file, prefix, &error)) {
+    std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(file.wstring()).c_str(), error.c_str());
+    return 1;
+  }
+  return 0;
+}
+
+int commandOpenMf(const fs::path& file, const fs::path& prefix) {
+  naar::testmedia::PlaybackCheck c;
+  std::string error;
+  const bool ok = naar::testmedia::openWithMediaFoundation(file, prefix, &c, &error);
+  std::string escaped;
+  for (const char ch : error) {
+    escaped += ch == '"' || ch == '\\' ? std::string("\\") + ch : std::string(1, ch);
+  }
+  std::printf(
+      "{\"ok\": %s, \"error\": \"%s\", \"video_frames\": %lld, \"audio_samples\": %lld, "
+      "\"sample_rate\": %d, \"width\": %d, \"height\": %d, \"duration\": %.6f}\n",
+      ok ? "true" : "false", escaped.c_str(), static_cast<long long>(c.videoFrames),
+      static_cast<long long>(c.audioSamples), c.sampleRate, c.width, c.height, c.durationSeconds);
+  if (c.unavailable) {
+    return 3;  // sem Media Foundation (Windows Server sem o recurso)
+  }
+  return ok ? 0 : 1;
 }
 
 int commandVideoBench(const fs::path& dir, double seconds) {
@@ -566,7 +671,11 @@ void usage() {
                "[--largura 1920] [--altura 1080] [--codec h264|mjpeg|prores] [--textura] "
                "[--sem-flash] [--sem-audio]\n"
                "  naar-gen-media video-bench <pasta> [--segundos 40]\n"
-               "  naar-gen-media sincronia <pasta>\n");
+               "  naar-gen-media sincronia <pasta>\n"
+               "  naar-gen-media projeto <midia> <saida.naar>\n"
+               "  naar-gen-media exportacao <pasta>\n"
+               "  naar-gen-media analisar <arquivo> <prefixo>\n"
+               "  naar-gen-media abrir-mf <arquivo> [prefixo]\n");
 }
 
 }  // namespace
@@ -611,6 +720,19 @@ int wmain(int argc, wchar_t** wargv) {
     code = seconds > 0.0 ? commandVideoBench(naar::platform::fromUtf8Path(argv[2]), seconds) : 2;
   } else if (cmd == "sincronia") {
     code = commandSync(naar::platform::fromUtf8Path(argv[2]));
+  } else if (cmd == "projeto" && argc >= 4) {
+    code = writeVideoProject(naar::platform::fromUtf8Path(argv[2]),
+                             naar::platform::fromUtf8Path(argv[3]))
+               ? 0
+               : 1;
+  } else if (cmd == "exportacao") {
+    code = commandExportBench(naar::platform::fromUtf8Path(argv[2]));
+  } else if (cmd == "analisar" && argc >= 4) {
+    code = commandAnalyze(naar::platform::fromUtf8Path(argv[2]),
+                          naar::platform::fromUtf8Path(argv[3]));
+  } else if (cmd == "abrir-mf") {
+    code = commandOpenMf(naar::platform::fromUtf8Path(argv[2]),
+                         argc >= 4 ? naar::platform::fromUtf8Path(argv[3]) : fs::path());
   } else if (cmd == "plugins") {
     int tracks = 16;
     std::string vst3;

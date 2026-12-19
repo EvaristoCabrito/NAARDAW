@@ -112,3 +112,45 @@ add_test(NAME integration.bench_audio32
     -DCONFIG=$<CONFIG>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/bench_test.cmake)
 set_tests_properties(integration.bench_audio32 PROPERTIES RUN_SERIAL TRUE)
+
+# Etapa 7: exportação (seção 11). Os quatro critérios, um teste cada.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME integration.export_sync
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+    -DPYTHON=${Python3_EXECUTABLE}
+    -DCHECK_SYNC=${PROJECT_SOURCE_DIR}/tools/check_sync.py
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/export-sync-$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/export_sync_test.cmake)
+add_test(NAME integration.export_determinism
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+    -DMEDIA_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/bench-midia
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/export-determinism-$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/export_determinism_test.cmake)
+add_test(NAME integration.export_speed
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+    -DMEDIA_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/export-midia
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/export-speed-$<CONFIG>
+    -DCONFIG=$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/export_speed_test.cmake)
+foreach(player windows vlc)
+  add_test(NAME integration.export_player_${player}
+    COMMAND ${CMAKE_COMMAND}
+      -DNAAR_EXE=$<TARGET_FILE:naar>
+      -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+      -DPLAYER=${player}
+      -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/export-player-${player}-$<CONFIG>
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/export_players_test.cmake)
+endforeach()
+# A medida de velocidade e as que usam a mídia do bench não dividem a máquina;
+# a do bench e a de determinismo dividem a pasta da mídia.
+set_tests_properties(integration.export_speed integration.export_determinism PROPERTIES
+  RUN_SERIAL TRUE)
+set_tests_properties(integration.export_speed integration.export_player_vlc
+  integration.export_player_windows PROPERTIES
+  SKIP_REGULAR_EXPRESSION "NAAR_SKIP")

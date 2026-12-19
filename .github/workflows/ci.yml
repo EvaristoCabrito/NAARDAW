@@ -43,6 +43,10 @@ jobs:
       - name: Build Release
         run: cmake --build --preset release -- /m
 
+      # Critério 4 da etapa 7: o arquivo exportado abre no VLC (D-089).
+      - name: VLC (para o teste de exportação)
+        run: choco install vlc -y --no-progress
+
       # "plugins" carrega os plugins VST3 de teste (tests/plugins). Os testes de
       # áudio de verdade são pulados: o runner não tem dispositivo de áudio.
       - name: Testes Debug (unitários, plugins e integração)

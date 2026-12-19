@@ -10,9 +10,11 @@ target_link_directories(naar_testmedia PUBLIC ${FFMPEG_LIBRARY_DIRS})
 target_link_libraries(naar_testmedia PUBLIC naar_core naar_platform PRIVATE ${FFMPEG_LIBRARIES})
 naar_target_defaults(naar_testmedia)
 
-add_executable(naar-gen-media gen_media/gen_media.cpp)
+add_executable(naar-gen-media gen_media/gen_media.cpp gen_media/media_check.h
+  gen_media/media_check.cpp)
+target_include_directories(naar-gen-media SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_libraries(naar-gen-media PRIVATE naar_testmedia naar_audio naar_model naar_platform
-  naar_plugins)
+  naar_plugins ${FFMPEG_LIBRARIES} mfplat mfreadwrite mfuuid)
 naar_target_defaults(naar-gen-media)
 
 # cmake --build --preset ... --target bench_media: gera tests/bench/media (cerca
