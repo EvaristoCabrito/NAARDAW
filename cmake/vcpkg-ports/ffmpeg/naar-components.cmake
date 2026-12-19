@@ -8,6 +8,9 @@
 # DNxHD, MJPEG, PNG), com D3D11VA para H.264, HEVC, VP9 e AV1 (o AV1 do
 # FFmpeg só decodifica por hardware); para o gerador de mídia de teste,
 # codificação MJPEG e ProRes e gravação em MP4/MOV (D-074).
+# Etapa 7: os codificadores da exportação (seção 11): AAC, MP3 (libmp3lame),
+# PCM 16/24/32f, FLAC, ProRes, DNxHR e H.264/HEVC por hardware (NVENC, AMF,
+# QSV) ou pelo Media Foundation; gravação em MP3 (D-083).
 
 set(NAAR_FFMPEG_DECODERS
     pcm_u8 pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_s32be
@@ -22,8 +25,9 @@ set(NAAR_FFMPEG_HWACCELS
     h264_d3d11va h264_d3d11va2 hevc_d3d11va hevc_d3d11va2
     vp9_d3d11va vp9_d3d11va2 av1_d3d11va av1_d3d11va2)
 
-set(NAAR_FFMPEG_ENCODERS pcm_s16le pcm_s24le pcm_f32le flac mjpeg prores_ks)
-set(NAAR_FFMPEG_MUXERS wav flac mov mp4)
+set(NAAR_FFMPEG_ENCODERS pcm_s16le pcm_s24le pcm_f32le flac aac libmp3lame mjpeg prores_ks dnxhd
+    h264_nvenc hevc_nvenc h264_amf hevc_amf h264_qsv hevc_qsv h264_mf hevc_mf)
+set(NAAR_FFMPEG_MUXERS wav flac mov mp4 mp3)
 
 set(NAAR_FFMPEG_OPTIONS " --disable-everything")
 foreach(kind DECODER DEMUXER PARSER PROTOCOL HWACCEL ENCODER MUXER)

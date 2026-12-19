@@ -14,7 +14,7 @@
     {
       "name": "ffmpeg",
       "default-features": false,
-      "features": [ "avcodec", "avformat", "swresample", "swscale" ]
+      "features": [ "avcodec", "avformat", "swresample", "swscale", "amf", "mp3lame", "nvcodec", "qsv" ]
     },
     "vst3sdk",
     "yyjson"

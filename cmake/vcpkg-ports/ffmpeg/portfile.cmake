@@ -637,7 +637,8 @@ else()
 endif()
 
 if ("qsv" IN_LIST FEATURES)
-    set(OPTIONS "${OPTIONS} --enable-libvpl --enable-encoder=h264_qsv --enable-decoder=h264_qsv")
+    # NAAR: só o libvpl; os codificadores QSV vêm da lista fechada.
+    set(OPTIONS "${OPTIONS} --enable-libvpl")
     set(WITH_VPL ON)
 else()
     set(OPTIONS "${OPTIONS} --disable-libvpl")
