@@ -385,7 +385,7 @@ TEST_CASE("critério 2, exportando: plugin travado isolado só cala o próprio s
   o.block = static_cast<std::uint32_t>(kRenderBlock);
   o.plugin = [&](Id s) { return s == slot ? iso.get() : nullptr; };
   const auto t0 = std::chrono::steady_clock::now();
-  const Stereo out = render(project, frames, o);
+  const Stereo out = naartest::render(project, frames, o);
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 

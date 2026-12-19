@@ -14,6 +14,7 @@
 #include "platform/win/d3d11_device.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
+#include "render/timeline.h"
 #include "sandbox/sandboxed_instance.h"
 
 namespace naar::ui {
@@ -272,6 +273,12 @@ bool Session::commit(std::unique_ptr<model::Command> command) {
   if (command == nullptr) {
     return false;
   }
+  if (exporter_ != nullptr) {
+    // Exportando, a edição fica bloqueada (seção 11). A transação já mexeu no
+    // modelo: volta ao estado de antes.
+    command->revert(project_);
+    return false;
+  }
   undo_.push(std::move(command));
   graphDirty_ = true;
   if (!autosaveNeeded_) {
@@ -286,7 +293,7 @@ bool Session::commit(std::unique_ptr<model::Command> command) {
 }
 
 bool Session::undo() {
-  if (!undo_.undo(project_)) {
+  if (exporter_ != nullptr || !undo_.undo(project_)) {
     return false;
   }
   graphDirty_ = true;
@@ -296,7 +303,7 @@ bool Session::undo() {
 }
 
 bool Session::redo() {
-  if (!undo_.redo(project_)) {
+  if (exporter_ != nullptr || !undo_.redo(project_)) {
     return false;
   }
   graphDirty_ = true;
@@ -446,7 +453,7 @@ void Session::relocate() {
 }
 
 void Session::play() {
-  if (playing_) {
+  if (playing_ || exporter_ != nullptr) {
     return;
   }
   if (scrubbing_) {
@@ -513,6 +520,10 @@ std::wstring safeName(const std::string& name) {
 bool Session::record(std::string* error) {
   if (recording()) {
     return true;
+  }
+  if (exporter_ != nullptr) {
+    *error = "exportando";
+    return false;
   }
   if (ensureAudio_ && !ensureAudio_()) {
     *error = "o áudio não ligou";
@@ -1200,6 +1211,7 @@ bool Session::editorOpen(Id slot) const {
 void Session::setGraphics(platform::GraphicsDevice* device, bool hardwareDecode) {
   video_.setDevice(device, hardwareDecode);
   graphics_ = device;
+  hardwareDecode_ = hardwareDecode;
   if (thumbs_ != nullptr) {
     thumbs_->setDevice(device != nullptr ? device->device() : nullptr);
   }
@@ -1219,42 +1231,13 @@ video::ThumbnailCache::Image Session::thumbnail(const model::Clip& clip, Flicks 
 }
 
 void Session::rebuildVideo() {
-  video::VideoTimeline tl;
-  tl.frameRate = project_.settings.frameRate;
   videoClips_ = 0;
   for (const model::Track& t : project_.tracks) {
-    if (t.kind != model::TrackKind::Video) {
-      continue;
-    }
-    videoClips_ += t.clips.size();
-    if (t.mute) {
-      continue;  // trilha de vídeo muda não aparece
-    }
-    std::vector<video::VideoTimeline::Clip>& clips = tl.tracks.emplace_back();
-    for (const model::Clip& c : t.clips) {
-      const model::Media* m = project_.findMedia(c.media);
-      const model::MediaStream* st = m != nullptr ? m->clipStream(c) : nullptr;
-      if (st == nullptr || !mediaOnline(c.media) || st->frameRate.num <= 0) {
-        continue;
-      }
-      video::VideoTimeline::Clip v;
-      v.id = c.id;
-      v.path = m->path;
-      v.fileStream = st->index;
-      v.frameRate = st->frameRate;
-      v.start = c.start;
-      v.length = c.length;
-      v.sourceOffset = c.sourceOffset;
-      // Mesma mídia (pelo conteúdo) e fluxo: mesmos quadros no cache.
-      std::uint64_t h = m->quickHash ^ 0x9E3779B97F4A7C15ull;
-      for (const char ch : m->path) {
-        h = (h ^ static_cast<std::uint8_t>(ch)) * 1099511628211ull;
-      }
-      v.source = h ^ (static_cast<std::uint64_t>(st->index) << 56);
-      clips.push_back(std::move(v));
+    if (t.kind == model::TrackKind::Video) {
+      videoClips_ += t.clips.size();
     }
   }
-  video_.setTimeline(std::move(tl));
+  video_.setTimeline(render::videoTimeline(project_, [this](Id m) { return mediaOnline(m); }));
 }
 
 void Session::scrub(Flicks time) {
@@ -1433,6 +1416,21 @@ void Session::autosaveNow() {
 
 bool Session::tick() {
   bool changed = false;
+  if (exporter_ != nullptr) {
+    // Exportando: os plugins estão na thread da exportação e o grafo ao vivo
+    // fica sem eles até o fim.
+    collectGarbage();
+    for (auto& [id, live] : slots_) {
+      if (live->plugin != nullptr) {
+        live->plugin->idle();
+      }
+    }
+    if (!exporter_->finished()) {
+      return true;
+    }
+    finishExport();
+    changed = true;
+  }
   if (scrubbing_ && std::chrono::steady_clock::now() >= scrubEnd_) {
     // Fim do trecho: o motor para e o cursor volta para onde está o mouse.
     engine_.stop();
@@ -1481,6 +1479,9 @@ bool Session::tick() {
 }
 
 unsigned Session::timerIntervalMs() const {
+  if (exporter_ != nullptr) {
+    return 50;  // progresso da exportação
+  }
   bool editors = false;
   bool pending = !buried_.empty();
   for (const auto& [id, live] : slots_) {
@@ -1505,6 +1506,10 @@ unsigned Session::timerIntervalMs() const {
 }
 
 void Session::shutdown() {
+  if (exporter_ != nullptr) {
+    exporter_->cancel();
+    finishExport();
+  }
   stop();
   video_.setDevice(nullptr);
   thumbs_.reset();
@@ -1591,4 +1596,116 @@ std::shared_ptr<const Peaks> Session::peaks(Id media, int stream) {
   return peaks_->get(m->path, stream, m->quickHash);
 }
 
+// --- Exportação -------------------------------------------------------------------
+
+bool Session::startExport(const render::ExportSettings& settings, std::string* error) {
+  if (exporter_ != nullptr) {
+    *error = "já há uma exportação em curso";
+    return false;
+  }
+  if (recording()) {
+    *error = "pare a gravação antes de exportar";
+    return false;
+  }
+  stop();
+  exportResult_.reset();
+  render::ExportJob job;
+  job.project = project_;
+  job.settings = settings;
+  // Cópias por ponteiro: o std::map do MSVC aloca até para mover.
+  job.mediaOnline = [online = std::make_shared<const std::map<Id, bool>>(mediaOnline_)](Id media) {
+    const auto it = online->find(media);
+    return it != online->end() && it->second;
+  };
+  if (graphics_ != nullptr) {
+    job.device = graphics_->device();
+    job.lock = graphics_->multithread();
+  }
+  job.hardwareDecode = hardwareDecode_;
+  job.workers = exportWorkers_;
+  const int rate = render::exportSampleRate(job);
+
+  // O motor ao vivo fica sem plugins até o fim: cada instância só roda numa
+  // thread de cada vez.
+  if (prepared_) {
+    audio::GraphBuildInput in;
+    in.project = &project_;
+    in.sampleRate = engine_.sampleRate();
+    in.maxBlock = engine_.maxBlock();
+    in.plugin = [](Id) -> plugins::IPluginInstance* { return nullptr; };
+    in.mediaOnline = [this](Id media) { return mediaOnline(media); };
+    in.streamer = disk_.running() ? &disk_ : nullptr;
+    engine_.setGraph(audio::buildGraph(in));
+    for (int i = 0; i < 2000 && engine_.appliedGeneration() != engine_.requestedGeneration(); ++i) {
+      Sleep(1);
+    }
+  }
+  // Os plugins em modo offline (kOffline no VST3, render não tempo real no
+  // CLAP), na taxa da exportação (seção 6, "Exportação").
+  std::map<Id, plugins::IPluginInstance*> ready;
+  for (auto& [id, live] : slots_) {
+    if (live->plugin == nullptr || live->crashed || live->pending != LiveSlot::Pending::None) {
+      continue;
+    }
+    live->plugin->release();
+    if (live->plugin->prepare(rate, static_cast<int>(kPrepareBlock),
+                              plugins::ProcessMode::Offline)) {
+      ready[id] = live->plugin.get();
+    } else {
+      log::warn("Plugin \"{}\" recusou o render offline; a exportação segue sem ele",
+                live->plugin->description().name);
+    }
+  }
+  job.plugin = [ready = std::make_shared<const std::map<Id, plugins::IPluginInstance*>>(
+                    std::move(ready))](Id slot) -> plugins::IPluginInstance* {
+    const auto it = ready->find(slot);
+    return it != ready->end() ? it->second : nullptr;
+  };
+  exporter_ = std::make_unique<render::Exporter>();
+  if (!exporter_->start(std::move(job), error)) {
+    exporter_->take();
+    finishExport();
+    exportResult_.reset();
+    return false;
+  }
+  return true;
+}
+
+render::Exporter::Progress Session::exportProgress() const {
+  return exporter_ != nullptr ? exporter_->progress() : render::Exporter::Progress{};
+}
+
+void Session::cancelExport() {
+  if (exporter_ != nullptr) {
+    exporter_->cancel();
+  }
+}
+
+void Session::finishExport() {
+  if (exporter_ == nullptr) {
+    return;
+  }
+  exportResult_ = exporter_->take();
+  exporter_.reset();
+  // De volta ao tempo real, no formato do motor ao vivo.
+  for (auto& [id, live] : slots_) {
+    if (live->plugin == nullptr || live->crashed) {
+      continue;
+    }
+    live->plugin->release();
+    if (prepared_ && !prepareAndWarm(*live->plugin, engine_.sampleRate(), engine_.maxBlock())) {
+      live->error = "recusou o formato do áudio";
+    }
+  }
+  graphDirty_ = true;
+  if (wake_) {
+    wake_();
+  }
+}
+
+std::optional<render::Exporter::Result> Session::takeExportResult() {
+  std::optional<render::Exporter::Result> r = std::move(exportResult_);
+  exportResult_.reset();
+  return r;
+}
 }  // namespace naar::ui

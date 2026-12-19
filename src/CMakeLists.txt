@@ -144,6 +144,20 @@ target_link_libraries(naar_video PUBLIC naar_core naar_platform
   PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
 naar_target_defaults(naar_video)
 
+# --- render: exporta??o offline de ?udio e v?deo (etapa 7) ------------------
+add_library(naar_render STATIC
+  render/presets.h render/presets.cpp
+  render/encoders.h render/encoders.cpp
+  render/media_writer.h render/media_writer.cpp
+  render/timeline.h render/timeline.cpp
+  render/video_renderer.h render/video_renderer.cpp
+  render/exporter.h render/exporter.cpp)
+target_include_directories(naar_render SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(naar_render PUBLIC ${FFMPEG_LIBRARY_DIRS})
+target_link_libraries(naar_render PUBLIC naar_audio naar_video naar_platform
+  PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
+naar_target_defaults(naar_render)
+
 # --- ui ---------------------------------------------------------------------
 add_library(naar_ui STATIC ui/app.h ui/app.cpp)
 target_link_libraries(naar_ui PUBLIC naar_core imgui::imgui)
@@ -169,9 +183,10 @@ add_library(naar_studio STATIC
   ui/transport_bar.h ui/transport_bar.cpp
   ui/video_preview.h ui/video_preview.cpp
   ui/bench.h ui/bench.cpp
+  ui/export_cli.h ui/export_cli.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
-  PUBLIC naar_audio naar_video naar_scanner naar_plugins naar_platform naar_sandbox
+  PUBLIC naar_audio naar_video naar_render naar_scanner naar_plugins naar_platform naar_sandbox
   naar_plugin_window imgui::imgui
   PRIVATE yyjson::yyjson dwmapi)
 naar_target_defaults(naar_studio)

@@ -16,6 +16,7 @@
 #include "platform/win/process_stats.h"
 #include "platform/win/rt_check_win.h"
 #include "ui/bench.h"
+#include "ui/export_cli.h"
 
 namespace {
 
@@ -25,6 +26,8 @@ struct Options {
   bool testCrash = false;
   bool bench = false;
   naar::ui::BenchOptions benchOptions;
+  bool exportMode = false;
+  naar::ui::ExportCliOptions exportOptions;
   std::wstring unknown;
 };
 
@@ -46,6 +49,7 @@ Options parseArguments() {
       o.window.measureOut = argv[++i];
       o.window.studio.measure.out = o.window.measureOut;
       o.benchOptions.out = o.window.measureOut;
+      o.exportOptions.out = o.window.measureOut;
     } else if (arg == L"--measure-audio" && hasValue) {
       o.window.studio.measure.seconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--audio-mode" && hasValue) {
@@ -71,10 +75,34 @@ Options parseArguments() {
     } else if (arg == L"--bench" && hasValue) {
       o.bench = true;
       o.benchOptions.project = argv[++i];
+    } else if (arg == L"--export" && hasValue) {
+      o.exportMode = true;
+      o.exportOptions.project = argv[++i];
+    } else if (arg == L"--preset" && hasValue) {
+      o.exportOptions.preset = naar::platform::toUtf8(argv[++i]);
+    } else if (arg == L"--report" && hasValue) {
+      o.exportOptions.report = argv[++i];
+    } else if (arg == L"--start" && hasValue) {
+      o.exportOptions.startSeconds = std::max(0.0, _wtof(argv[++i]));
+    } else if (arg == L"--end" && hasValue) {
+      o.exportOptions.endSeconds = _wtof(argv[++i]);
+    } else if (arg == L"--tail" && hasValue) {
+      o.exportOptions.tailSeconds = std::max(0.0, _wtof(argv[++i]));
+    } else if (arg == L"--width" && hasValue) {
+      o.exportOptions.width = std::max(0, _wtoi(argv[++i]));
+    } else if (arg == L"--height" && hasValue) {
+      o.exportOptions.height = std::max(0, _wtoi(argv[++i]));
+    } else if (arg == L"--fps" && hasValue) {
+      o.exportOptions.fps = naar::platform::toUtf8(argv[++i]);
+    } else if (arg == L"--wav" && hasValue) {
+      o.exportOptions.wav = naar::platform::toUtf8(argv[++i]);
+    } else if (arg == L"--software-decode") {
+      o.exportOptions.softwareDecode = true;
     } else if (arg == L"--seconds" && hasValue) {
       o.benchOptions.seconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--workers" && hasValue) {
       o.benchOptions.workers = std::max(0, _wtoi(argv[++i]));
+      o.exportOptions.workers = o.benchOptions.workers;
     } else if (arg == L"--quality" && hasValue) {
       o.benchOptions.videoQuality = std::clamp(_wtoi(argv[++i]), 0, 2);
     } else if (arg == L"--block" && hasValue) {
@@ -132,6 +160,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     naar::log::info("--test-crash: provocando falha");
     naar::log::stop();
     naar::platform::triggerTestCrash();
+  }
+
+  if (options.exportMode) {
+    const int code = naar::ui::runExport(options.exportOptions, dataDir);
+    naar::log::info("NAAR encerrando o --export (código {})", code);
+    naar::log::stop();
+    return code;
   }
 
   if (options.bench) {

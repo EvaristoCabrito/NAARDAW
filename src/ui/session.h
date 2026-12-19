@@ -22,6 +22,7 @@
 #include "model/project.h"
 #include "model/undo.h"
 #include "plugins/plugin_instance.h"
+#include "render/exporter.h"
 #include "ui/peaks.h"
 #include "ui/plugin_editor_window.h"
 #include "ui/project_io.h"
@@ -228,6 +229,21 @@ class Session {
   // Tocando e andando (não esperando o disco): conta quadros perdidos.
   bool videoRolling() const { return playing_ && prepared_ && engine_.audioClock().rolling; }
 
+  // --- Exportação (etapa 7) -----------------------------------------------------
+  // Começa a exportar (seção 11): para o transporte, tira os plugins do motor
+  // ao vivo, prepara-os para render offline e entrega uma cópia do projeto à
+  // thread da exportação. Enquanto exporting(), a edição fica bloqueada
+  // (commit recusa) e o grafo ao vivo não muda.
+  bool startExport(const render::ExportSettings& settings, std::string* error);
+  bool exporting() const { return exporter_ != nullptr; }
+  render::Exporter::Progress exportProgress() const;
+  void cancelExport();
+  // Depois que a thread acaba (tick), devolve os plugins ao tempo real e o
+  // resultado; nada enquanto exporta.
+  std::optional<render::Exporter::Result> takeExportResult();
+  // Threads do motor da exportação (< 0: o padrão).
+  void setExportWorkers(int workers) { exportWorkers_ = workers; }
+
  private:
   struct LiveSlot;
   class SlotListener;
@@ -245,6 +261,7 @@ class Session {
   bool usable(const LiveSlot& live) const;
   void rebuildGraph();
   void rebuildVideo();
+  void finishExport();
   void collectGarbage();
   void processPending();
   void maybeAutosave();
@@ -293,6 +310,10 @@ class Session {
   video::VideoPlayer video_;
   std::size_t videoClips_ = 0;
   platform::GraphicsDevice* graphics_ = nullptr;
+  bool hardwareDecode_ = true;
+  std::unique_ptr<render::Exporter> exporter_;
+  std::optional<render::Exporter::Result> exportResult_;
+  int exportWorkers_ = -1;
   bool audioScrub_ = false;
   bool scrubbing_ = false;
   std::chrono::steady_clock::time_point scrubEnd_{};
