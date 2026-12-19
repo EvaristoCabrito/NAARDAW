@@ -615,3 +615,68 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Um plugin com latência ainda guarda o som que entrou. O silêncio exigido agora soma a latência da cadeia à maior cauda. Antes, um clique isolado saía no lugar errado ou sumia.
 - A automação de parâmetro não chegava ao plugin com a trilha dormindo: o editor não mostrava a curva, e ela só era mandada quando o som voltava. Agora um valor novo da automação acorda a trilha, como já acontecia com os controladores MIDI.
 - O plugin CLAP que pede para rodar (`request_process` ou `request_flush`, por exemplo depois de uma edição no próprio editor) era ignorado com o plugin ativo. Agora o pedido acorda a trilha. No plugin isolado, o plughost repassa o pedido na passada de manutenção.
+## Etapa 6
+
+### D-074 · FFmpeg com vídeo
+
+- A lista fechada (D-032) ganha os decodificadores de vídeo da seção 2 (H.264, HEVC, VP9, AV1, ProRes, DNxHD, MJPEG, PNG), os parsers deles e os hwaccels D3D11VA de H.264, HEVC, VP9 e AV1. Entram também o `swscale`, os codificadores MJPEG (miniaturas e mídia de teste) e ProRes (só mídia de teste) e os muxers MOV e MP4 (mídia de teste; a exportação é da etapa 7).
+- As DLLs do FFmpeg passam de 2,5 MB para 8,2 MB, quase tudo no `avcodec` por causa dos decodificadores. Continuam bem abaixo do limite de 25 MB da seção 12. É a piora acima de 10% registrada no MEDICOES.
+
+### D-075 · Mídia de teste de vídeo: escritor H.264 próprio
+
+- O FFmpeg LGPL não tem codificador H.264 nem HEVC (o x264 e o x265 são GPL). O `naar-gen-media` (D-041) escreve o H.264 sozinho (`tools/gen_media/h264_writer`): perfil Baseline, CAVLC, sem deblocking.
+  - Fundo plano: o primeiro macrobloco em I_PCM, o resto Intra16x16 DC sem resíduo, e P_Skip nos quadros P. Muda o fundo, o quadro é repintado inteiro. É o arquivo flash+bip.
+  - Textura (`--textura`, medições): ruído em I_PCM no quadro IDR e quadros P com um vetor de movimento global em quarto de pixel, para a decodificação trabalhar como num vídeo de verdade.
+  - Cada quadro leva o próprio número em 24 blocos I_PCM na última fileira de macroblocos. Os testes leem esse número na textura convertida e conferem quadro a quadro.
+- O FFmpeg só empacota (MP4 com FLAC ou MOV com PCM). Os arquivos MJPEG e ProRes saem dos codificadores do próprio FFmpeg.
+- **Desvio** da seção 12 e da seção 15: sem codificador LGPL de HEVC, não há HEVC 10 bits de teste. O `video4k.naar` usa H.264 4K de 8 bits a 30 qps, e as variantes de sincronia são as de H.264, ProRes 4:2:2 de 10 bits e MJPEG. A decodificação HEVC/VP9/AV1 pela GPU passa pelo mesmo caminho (texturas NV12 e P010) e fica conferida quando houver arquivo.
+- O `video1080.naar` desta etapa tem uma trilha, como pede o critério 1. As três trilhas com opacidade da seção 12 dependem do compositor (etapa 8).
+- `naar-gen-media video-bench tests/bench` grava os dois `.naar` (no git) e os dois vídeos (fora do git, 66 MB e 162 MB com 40 s), em uns 8 s. O `tools/bench.ps1 -GenExe` gera os vídeos na primeira vez.
+
+### D-076 · Um dispositivo D3D11, uma trava e a decodificação
+
+- O programa tem um só `ID3D11Device`, criado com `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` (sem suporte, cria sem ele e decodifica por software). A interface, o FFmpeg e as threads de vídeo usam o mesmo contexto imediato, protegido pelo `ID3D11Multithread`. O FFmpeg recebe as funções de trava do `AVD3D11VADeviceContext`, e o desenho da interface, a conversão e a cópia dos quadros seguram a mesma trava (`platform::DeviceLock`).
+- D3D11VA só nos formatos 4:2:0 (NV12 e P010), que o conversor lê em dois planos. O resto (ProRes, DNxHD, MJPEG, PNG, 4:2:2 e 4:4:4) decodifica por software com threads de quadro e de fatia.
+- O quadro da GPU é copiado para uma textura própria antes de converter: a textura do decodificador volta logo para o pool do FFmpeg. Um shader converte YUV em BGRA na resolução do preview (cheia, 1/2 ou 1/4).
+- Cores: BT.601, BT.709 ou BT.2020, faixa limitada ou cheia, pelo que o arquivo diz. Sem informação, HD é 709 e SD é 601. PQ e HLG viram SDR no preview, com aviso no painel.
+
+### D-077 · Cache de quadros e leitura antecipada
+
+- Um decodificador por clip ativo, cada um com a sua thread, no máximo 8. Os parados há 10 s fecham. A cada quadro da interface, o player pede o quadro do instante e os 7 seguintes. Tocando, também pede os primeiros do próximo clip quando ele começa dentro dessa janela.
+- Os quadros convertidos ficam num cache LRU na VRAM, com chave mídia + fluxo + quadro + qualidade. O orçamento é 1/4 da VRAM dedicada, entre 256 MB e 2 GB. Texturas que saem do cache são reaproveitadas.
+- O cache enche até o orçamento ao tocar (2 GB numa RTX 3060 de 12 GB). É de propósito: voltar o cursor mostra os quadros na hora. O valor aparece no `--bench` (`video_cache_mb`).
+- Busca: o decodificador vai ao quadro-chave anterior pelo índice do arquivo e decodifica até o quadro pedido. Também busca quando o quadro-chave do pedido está depois da posição atual, em vez de decodificar o GOP inteiro.
+
+### D-078 · Trilhas de vídeo, clips vinculados e edição
+
+- Trilhas de vídeo ficam sempre antes das outras na lista do projeto (`edits::addTrack` garante) e aparecem acima das de áudio na timeline. Clip de vídeo só em trilha de vídeo; áudio e MIDI só em trilha de áudio. O formato do projeto passou a 4: clips de vídeo e fluxos com tamanho e taxa de quadros, com migração do 3.
+- Importar um arquivo com vídeo e áudio põe os dois clips vinculados. Mover, cortar, aparar, apagar, copiar, colar e duplicar valem para clips de vídeo como para os de áudio, e os vinculados vão juntos. Trocar de trilha anda entre as do mesmo tipo, com um deslocamento só para todos os vinculados: se um não tem para onde ir, nenhum troca. Colar cria a trilha de vídeo que faltar.
+- Ganho e fades não valem para clip de vídeo. Opacidade, transformações e transições são do compositor (etapa 8). Até lá, a trilha de vídeo de cima cobre as outras, e o botão M da trilha a esconde do preview.
+- O primeiro vídeo posto no projeto define a taxa de quadros e o tamanho, no mesmo passo de desfazer. O preview mostra um quadro do projeto por vez, então a grade precisa ser a do vídeo.
+
+### D-079 · O relógio do vídeo
+
+- O motor publica, a cada callback ao vivo, a amostra da timeline em que o bloco começa, o instante do início do callback (`steady_clock`, que no Windows é o QueryPerformanceCounter) e se o transporte anda. A publicação usa um seqlock: a leitura nunca mistura dois callbacks e a thread de áudio não trava nem aloca.
+- O tempo audível é a amostra publicada mais o tempo desde o callback, menos a latência de saída informada pelo dispositivo. O tempo decorrido é limitado a dois blocos: se o dispositivo parar, a imagem não corre sozinha.
+- O instante publicado é suavizado. O callback acorda com atraso variável (fração de ms), e com vídeo de 60 qps num monitor de 60 Hz esse tremor fazia quadros pularem e repetirem quando a fase ficava perto da borda: numa rodada do `--bench video1080.naar`, 1800 vsyncs mostraram só 1470 quadros distintos, sem nenhum "perdido". Agora cada callback publica o instante previsto pelas amostras entregues no anterior, corrigido em 1/32 do erro medido. Erro acima de 4 ms (dispositivo parado ou reiniciado) recomeça do medido.
+- A interface pede o quadro do instante em que a imagem vai aparecer: o próximo vblank, calculado pelo último vblank e pelo período que o DWM informa, e não pelo momento em que a thread da interface rodou. O `--bench` faz o mesmo com o instante agendado de cada tique.
+- O `--bench` conta os quadros pulados (`video_skipped_frames`): no cache, mas nenhum vsync os mostrou. A meta tolera 1 por rodada: os relógios do dispositivo de áudio e do monitor não andam exatamente juntos, e a cada batimento um quadro é pulado ou repetido.
+- Com vídeo tocando, a janela desenha a cada vsync. Parada, desenha quando um quadro pedido chega (a thread de vídeo acorda a interface, seção 10).
+
+### D-080 · Como os critérios são medidos
+
+- Critério 2: o teste toca o arquivo flash+bip pela sessão de verdade (motor, disco, player), com um dispositivo simulado que chama o motor a cada 10 ms no ritmo real e informa 20 ms de latência de saída. Ele anota quando cada quadro entra no preview e quando cada bip sai no "alto-falante", e confere a diferença em 60, 29,97, 23,976 e 25 qps (ProRes). O `tools/check_sync.py` da seção 15 mede arquivo exportado: fica para a etapa 7.
+- Critérios 1, 3 e 4: testes com o player e o `--bench` dos dois projetos. Sem janela, o `--bench` cria o dispositivo D3D11 sem cadeia de troca e pede o quadro do instante audível 60 vezes por segundo, como a janela faz a cada vsync.
+- O runner do CI não tem GPU (driver básico, WARP) e decodifica por software. Lá, quadros perdidos, tempo de busca e CPU são medidos e mostrados, mas só são exigidos onde há D3D11VA, que é a condição dos critérios. A sincronia e a exatidão de cada quadro são exigidas sempre. `NAAR_TESTE_VIDEO_SOFTWARE=1` repete localmente a condição do CI.
+
+### D-081 · Miniaturas
+
+- Uma miniatura por quadro-chave: cada fatia do clip na timeline mostra o quadro-chave em ou antes do seu começo. Assim, o zoom não pede miniaturas novas a cada passo e cada uma custa só um quadro decodificado.
+- Uma thread de prioridade baixa decodifica por software, para não disputar a GPU com o preview, reduz para 160 px de largura e grava JPEG (MJPEG do FFmpeg). A textura de cada uma é criada na thread da interface. Até 1500 ficam na memória (uns 60 KB cada); as mais antigas saem.
+- **Desvio** da seção 4: o cache fica em `%LOCALAPPDATA%\NAAR\thumbs`, como o dos picos, e não em `Projeto_dados/`. A chave é o hash rápido da mídia: o mesmo arquivo em dois projetos usa as mesmas miniaturas, e projeto ainda não salvo também tem cache.
+
+### D-082 · Scrub de áudio
+
+- Desligado por padrão. A caixa fica no painel Áudio e vale na hora, sem "Aplicar".
+- Com o transporte parado, arrastar o cursor na régua toca 70 ms a partir do mouse. Segurando o mouse parado, o trecho se repete. O cursor fica onde está o mouse.
+- O trecho usa o caminho normal de reprodução, com o disco. A primeira vez num lugar novo pode sair muda enquanto o disco carrega.

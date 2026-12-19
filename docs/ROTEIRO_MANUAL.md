@@ -157,3 +157,22 @@ build\msvc\tests\plugins\Release\naar_plugin_tests.exe -sf="*record_test*" -tc="
 - Gravação pela interface (armar, entrada, desfazer "Gravar", pasta `gravacoes`), monitoração e WAV/RF64: teste `plugins`, casos "gravação" e "monitoração".
 - Gravação MIDI e automação Escrever, Toque e Trava (fader, pan e editor do plugin, no processo e isolado): teste `plugins`, arquivo `automation_record_test.cpp` (D-071).
 - Editor de notas e régua de andamento: teste `unit`, casos com o ImGui sem tela.
+
+## Etapa 6 — Vídeo: importação, preview e sincronia
+
+Também sem teste à mão. A mídia é gerada pelo `naar-gen-media` (D-075); os testes de vídeo ficam no `naar_video_tests` (teste `video`).
+
+### Automatizado
+
+- Critério 1 (sem quadros perdidos): teste `video`, casos "1080p60 toca sem quadros perdidos" e "4K a 1/2 de qualidade", e o `tools/bench.ps1` com `video1080.naar` e `video4k.naar` (`--quality 1`). As perdas só são exigidas com decodificação pela GPU (D-080).
+- Critério 2 (imagem e som no máximo 1 quadro fora): teste `video`, caso "imagem e som no máximo 1 quadro fora, pela sessão", em 60, 29,97, 23,976 e 25 qps.
+- Critério 3 (quadro exato em menos de 150 ms): teste `video`, caso "busca em qualquer ponto", 40 buscas ao acaso num H.264 1080p com GOP de 1 s.
+- Critério 4 (CPU abaixo de 10% em 6 núcleos): teste `video`, caso do 1080p60, e o campo `process_cpu_percent_6_cores` do `--bench video1080.naar`.
+- Janela de verdade com vídeo (importar, clips vinculados, preview, miniatura, queda e recuperação): teste `integration.recovery_video`.
+- Clips vinculados, trilhas de vídeo, formato 4: teste `unit`, casos "etapa 6".
+- A condição do CI (sem GPU) repete-se assim:
+
+```powershell
+$env:NAAR_TESTE_VIDEO_SOFTWARE = "1"
+build\msvc\tests\Release\naar_video_tests.exe
+```
