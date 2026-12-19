@@ -11,6 +11,7 @@
 #include "audio/worker_pool.h"
 #include "core/log.h"
 #include "model/edits.h"
+#include "platform/win/d3d11_device.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
 #include "sandbox/sandboxed_instance.h"
@@ -122,7 +123,8 @@ Session::Session(fs::path dataDir, HWND owner, std::function<void()> wake,
       ensureAudio_(std::move(ensureAudio)),
       beforePlugins_(std::move(beforePlugins)),
       project_(model::makeEmptyProject()),
-      disk_(engine_.clock()) {
+      disk_(engine_.clock()),
+      video_(wake_) {
   untitledAutosave_ = untitledAutosaveFile(dataDir_);
 }
 
@@ -340,8 +342,8 @@ Id Session::importMedia(model::Transaction& tx, const fs::path& file, std::strin
   if (!audio::probeMedia(utf8(file), &m, error)) {
     return model::kNoId;
   }
-  if (m.audioStream(0) == nullptr) {
-    *error = "o arquivo não tem áudio";
+  if (m.audioStream(0) == nullptr && m.videoStream(0) == nullptr) {
+    *error = "o arquivo não tem áudio nem vídeo";
     return model::kNoId;
   }
   const Id id = model::edits::addMedia(tx, std::move(m));
@@ -446,6 +448,11 @@ void Session::relocate() {
 void Session::play() {
   if (playing_) {
     return;
+  }
+  if (scrubbing_) {
+    engine_.stop();
+    scrubbing_ = false;
+    located_ = false;
   }
   if (ensureAudio_ && !ensureAudio_()) {
     return;
@@ -1188,6 +1195,108 @@ bool Session::editorOpen(Id slot) const {
   return live.editor != nullptr && live.editor->isOpen();
 }
 
+// --- Vídeo -------------------------------------------------------------------------
+
+void Session::setGraphics(platform::GraphicsDevice* device, bool hardwareDecode) {
+  video_.setDevice(device, hardwareDecode);
+  graphics_ = device;
+  if (thumbs_ != nullptr) {
+    thumbs_->setDevice(device != nullptr ? device->device() : nullptr);
+  }
+}
+
+video::ThumbnailCache::Image Session::thumbnail(const model::Clip& clip, Flicks sourceTime) {
+  const model::Media* m = project_.findMedia(clip.media);
+  const model::MediaStream* st = m != nullptr ? m->clipStream(clip) : nullptr;
+  if (st == nullptr || graphics_ == nullptr || !mediaOnline(clip.media)) {
+    return {};
+  }
+  if (thumbs_ == nullptr) {
+    thumbs_ = std::make_unique<video::ThumbnailCache>(dataDir_ / L"thumbs", wake_);
+    thumbs_->setDevice(graphics_->device());
+  }
+  return thumbs_->get({m->path, st->index, m->quickHash, st->frameRate}, sourceTime);
+}
+
+void Session::rebuildVideo() {
+  video::VideoTimeline tl;
+  tl.frameRate = project_.settings.frameRate;
+  videoClips_ = 0;
+  for (const model::Track& t : project_.tracks) {
+    if (t.kind != model::TrackKind::Video) {
+      continue;
+    }
+    videoClips_ += t.clips.size();
+    if (t.mute) {
+      continue;  // trilha de vídeo muda não aparece
+    }
+    std::vector<video::VideoTimeline::Clip>& clips = tl.tracks.emplace_back();
+    for (const model::Clip& c : t.clips) {
+      const model::Media* m = project_.findMedia(c.media);
+      const model::MediaStream* st = m != nullptr ? m->clipStream(c) : nullptr;
+      if (st == nullptr || !mediaOnline(c.media) || st->frameRate.num <= 0) {
+        continue;
+      }
+      video::VideoTimeline::Clip v;
+      v.id = c.id;
+      v.path = m->path;
+      v.fileStream = st->index;
+      v.frameRate = st->frameRate;
+      v.start = c.start;
+      v.length = c.length;
+      v.sourceOffset = c.sourceOffset;
+      // Mesma mídia (pelo conteúdo) e fluxo: mesmos quadros no cache.
+      std::uint64_t h = m->quickHash ^ 0x9E3779B97F4A7C15ull;
+      for (const char ch : m->path) {
+        h = (h ^ static_cast<std::uint8_t>(ch)) * 1099511628211ull;
+      }
+      v.source = h ^ (static_cast<std::uint64_t>(st->index) << 56);
+      clips.push_back(std::move(v));
+    }
+  }
+  video_.setTimeline(std::move(tl));
+}
+
+void Session::scrub(Flicks time) {
+  if (!audioScrub_ || playing_ || scrubbing_ || recording()) {
+    return;
+  }
+  if (ensureAudio_ && !ensureAudio_()) {
+    return;
+  }
+  if (!prepared_) {
+    return;
+  }
+  locate(time);
+  engine_.play();
+  scrubbing_ = true;
+  scrubEnd_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kScrubMs);
+  if (wake_) {
+    wake_();
+  }
+}
+
+Flicks Session::audibleTime(std::int64_t steadyNs) const {
+  if (!playing_ || !prepared_) {
+    return cursor_;
+  }
+  const audio::Engine::AudioClock c = engine_.audioClock();
+  const auto rate = static_cast<std::int64_t>(engine_.sampleRate());
+  if (rate <= 0) {
+    return position();
+  }
+  std::int64_t sample = c.sample;
+  if (c.rolling) {
+    // Desde o início do callback, até dois callbacks (se o dispositivo parar,
+    // a imagem não corre sozinha).
+    const std::int64_t limit = 2 * std::max<std::int64_t>(c.frames, 1);
+    const std::int64_t ns = std::clamp<std::int64_t>(steadyNs - c.time, 0, 1'000'000'000);
+    const std::int64_t elapsed = std::min(ns * rate / 1'000'000'000, limit);
+    sample += elapsed - engine_.outputLatency();
+  }
+  return samplesToFlicks(std::max<std::int64_t>(sample, 0), rate);
+}
+
 // --- Grafo -------------------------------------------------------------------------
 
 void Session::rebuildGraph() {
@@ -1206,6 +1315,7 @@ void Session::rebuildGraph() {
     return automationWriting(track, target);
   };
   engine_.setGraph(audio::buildGraph(in));
+  rebuildVideo();
   builtRevision_ = undo_.revision();
   graphDirty_ = false;
   ++graphRebuilds_;
@@ -1323,6 +1433,14 @@ void Session::autosaveNow() {
 
 bool Session::tick() {
   bool changed = false;
+  if (scrubbing_ && std::chrono::steady_clock::now() >= scrubEnd_) {
+    // Fim do trecho: o motor para e o cursor volta para onde está o mouse.
+    engine_.stop();
+    scrubbing_ = false;
+    if (!playing_) {
+      locate(cursor_);
+    }
+  }
   if (recordStopping_ && finishRecording(false)) {
     changed = true;
   }
@@ -1371,6 +1489,9 @@ unsigned Session::timerIntervalMs() const {
                live->plugin->editorOpen());
     pending = pending || live->pending != LiveSlot::Pending::None;
   }
+  if (scrubbing_) {
+    return 10;  // o trecho termina no tempo
+  }
   if (playing_ || editors || pending) {
     return 33;
   }
@@ -1385,6 +1506,9 @@ unsigned Session::timerIntervalMs() const {
 
 void Session::shutdown() {
   stop();
+  video_.setDevice(nullptr);
+  thumbs_.reset();
+  graphics_ = nullptr;
   finishRecording(true);
   if (calibrationRun_ != nullptr) {
     // Sem áudio o motor já soltou; com áudio, a próxima chamada solta.

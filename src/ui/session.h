@@ -25,6 +25,12 @@
 #include "ui/peaks.h"
 #include "ui/plugin_editor_window.h"
 #include "ui/project_io.h"
+#include "video/thumbnails.h"
+#include "video/video_player.h"
+
+namespace naar::platform {
+class GraphicsDevice;
+}
 
 namespace naar::ui {
 
@@ -199,6 +205,29 @@ class Session {
 
   std::uint64_t graphRebuilds() const { return graphRebuilds_; }
 
+  // --- Vídeo (etapa 6) ----------------------------------------------------------
+  // Dispositivo da interface para decodificar e mostrar (nullptr: solta).
+  void setGraphics(platform::GraphicsDevice* device, bool hardwareDecode = true);
+  video::VideoPlayer& video() { return video_; }
+  // Algum clip de vídeo no projeto.
+  bool hasVideo() const { return videoClips_ > 0; }
+  // Instante que está saindo nos alto-falantes no instante `steadyNs`
+  // (midiClockNow): a amostra publicada pelo motor menos a latência de saída
+  // mais o tempo decorrido desde o callback (seção 9). Parado: o cursor.
+  Flicks audibleTime(std::int64_t steadyNs) const;
+  // Miniatura do clip de vídeo no instante `sourceTime` da mídia (seção 10).
+  video::ThumbnailCache::Image thumbnail(const model::Clip& clip, Flicks sourceTime);
+  // Scrub de áudio (configuração, desligado por padrão): parado, cada
+  // chamada durante o arrasto do cursor toca um trecho de kScrubMs a partir de
+  // `time`; segurando o mouse no lugar, o trecho se repete.
+  static constexpr int kScrubMs = 70;
+  void setAudioScrub(bool enabled) { audioScrub_ = enabled; }
+  bool audioScrub() const { return audioScrub_; }
+  void scrub(Flicks time);
+  bool scrubbing() const { return scrubbing_; }
+  // Tocando e andando (não esperando o disco): conta quadros perdidos.
+  bool videoRolling() const { return playing_ && prepared_ && engine_.audioClock().rolling; }
+
  private:
   struct LiveSlot;
   class SlotListener;
@@ -215,6 +244,7 @@ class Session {
   bool mustIsolate(const std::string& modulePath) const;
   bool usable(const LiveSlot& live) const;
   void rebuildGraph();
+  void rebuildVideo();
   void collectGarbage();
   void processPending();
   void maybeAutosave();
@@ -259,6 +289,14 @@ class Session {
 
   std::map<model::Id, std::unique_ptr<LiveSlot>> slots_;
   std::vector<Buried> buried_;
+
+  video::VideoPlayer video_;
+  std::size_t videoClips_ = 0;
+  platform::GraphicsDevice* graphics_ = nullptr;
+  bool audioScrub_ = false;
+  bool scrubbing_ = false;
+  std::chrono::steady_clock::time_point scrubEnd_{};
+  std::unique_ptr<video::ThumbnailCache> thumbs_;
 
   bool playing_ = false;
   std::uint32_t epoch_ = 0;

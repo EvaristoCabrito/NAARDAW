@@ -32,6 +32,7 @@
 #include "ui/shortcuts.h"
 #include "ui/timeline.h"
 #include "ui/transport_bar.h"
+#include "ui/video_preview.h"
 
 namespace naar::ui {
 
@@ -121,6 +122,11 @@ class Studio {
   // WM_DEVICECHANGE: um dispositivo (MIDI, USB) entrou ou saiu.
   void devicesChanged();
 
+  // Dispositivo D3D11 da janela (pronto, perdido: nullptr, recriado).
+  void setGraphics(platform::GraphicsDevice* device);
+  // Vídeo tocando: a janela desenha a cada vsync (seção 10).
+  bool wantsEveryFrame() const;
+
   // Arquivos soltos do Explorer; point em coordenadas da área cliente.
   void dropFiles(const std::vector<std::filesystem::path>& files, POINT point);
   // Antes de fechar: pergunta sobre alterações não salvas. false = cancelar.
@@ -202,6 +208,7 @@ class Studio {
   NoteEditorView notes_;
   InspectorView inspector_;
   TransportBar transport_;
+  VideoPreview preview_;
   std::vector<std::function<void()>> deferred_;
   bool runningDeferred_ = false;
 
@@ -212,6 +219,7 @@ class Studio {
   bool showMixer_ = true;
   bool showNotes_ = false;
   bool showAudio_ = false;
+  bool showVideo_ = true;
   bool layoutDone_ = false;
   std::vector<SessionRecord> crashed_;
   bool askRecover_ = false;

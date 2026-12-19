@@ -138,6 +138,7 @@ void Studio::start(const StudioOptions& options) {
 
   session_ = std::make_unique<Session>(
       dataDir_, window_, wake_, [this] { return ensureAudio(); }, [this] { ensureOle(); });
+  session_->setAudioScrub(settings_.audioScrub);
   // Módulos da lista de bloqueio só abrem isolados (seção 6).
   session_->setIsolation(sandbox::defaultPlughostExe(), [this](const std::string& path) {
     const scanner::PluginCache cache = scanner_->snapshot();
@@ -627,6 +628,16 @@ AudioPerf Studio::audioPerf() const {
 
 // --- Desenho ----------------------------------------------------------------------
 
+void Studio::setGraphics(platform::GraphicsDevice* device) {
+  if (session_ != nullptr) {
+    session_->setGraphics(device);
+  }
+}
+
+bool Studio::wantsEveryFrame() const {
+  return session_ != nullptr && session_->playing() && session_->hasVideo();
+}
+
 void Studio::setupLayout(unsigned dockspace) {
   if (layoutDone_) {
     return;
@@ -653,6 +664,7 @@ void Studio::setupLayout(unsigned dockspace) {
   left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.2f, nullptr, &center);
   right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
   bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+  const ImGuiID preview = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.38f, nullptr, &right);
   if (ImGuiDockNode* t = ImGui::DockBuilderGetNode(top)) {
     t->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResizeY;
   }
@@ -663,6 +675,7 @@ void Studio::setupLayout(unsigned dockspace) {
   ImGui::DockBuilderDockWindow("Mixer", bottom);
   ImGui::DockBuilderDockWindow("Notas", bottom);
   ImGui::DockBuilderDockWindow("Timeline", center);
+  ImGui::DockBuilderDockWindow("Vídeo", preview);
   ImGui::DockBuilderFinish(dockspace);
 }
 
@@ -675,6 +688,8 @@ void Studio::draw(unsigned dockspace) {
   }
   setupLayout(dockspace);
   session_->updateMeters();
+  // Antes de tudo: o quadro de vídeo do instante audível (seção 9).
+  preview_.update(*session_);
   drawMenu();
 
   TransportStatus status;
@@ -686,6 +701,10 @@ void Studio::draw(unsigned dockspace) {
   }
   status.musicalKeyboard = &musicalKeyboard_;
   status.octave = octave_;
+  if (session_->hasVideo()) {
+    status.video = true;
+    status.droppedFrames = session_->video().stats().dropped;
+  }
   transport_.draw(*session_, editor_, status);
   if (showBrowser_) {
     browser_.draw(*session_, editor_, scanner_.get(), &showBrowser_);
@@ -698,6 +717,9 @@ void Studio::draw(unsigned dockspace) {
   }
   if (showMixer_) {
     mixer_.draw(*session_, editor_, &showMixer_);
+  }
+  if (showVideo_) {
+    preview_.draw(*session_, &showVideo_);
   }
   if (editor_.showNotes) {
     // Dois cliques num clip MIDI: mostra e põe na frente.
@@ -808,6 +830,9 @@ void Studio::drawMenu() {
     if (ImGui::MenuItem("Nova trilha de áudio")) {
       actions::addTrack(*session_, editor_, model::TrackKind::Audio);
     }
+    if (ImGui::MenuItem("Nova trilha de vídeo")) {
+      actions::addTrack(*session_, editor_, model::TrackKind::Video);
+    }
     if (ImGui::MenuItem("Novo barramento")) {
       actions::addTrack(*session_, editor_, model::TrackKind::Bus);
     }
@@ -822,6 +847,7 @@ void Studio::drawMenu() {
     ImGui::MenuItem("Timeline", nullptr, &showTimeline_);
     ImGui::MenuItem("Inspetor", nullptr, &showInspector_);
     ImGui::MenuItem("Mixer", nullptr, &showMixer_);
+    ImGui::MenuItem("Vídeo", nullptr, &showVideo_);
     ImGui::MenuItem("Notas", nullptr, &showNotes_);
     ImGui::MenuItem("Áudio", nullptr, &showAudio_);
     ImGui::MenuItem(actionInfo(Action::MusicalKeyboard).label,
@@ -965,6 +991,15 @@ void Studio::drawAudio() {
       }
       ImGui::EndCombo();
     }
+  }
+  // Vale na hora, sem Aplicar (não mexe no dispositivo).
+  if (ImGui::Checkbox("Scrub de áudio ao arrastar o cursor", &settings_.audioScrub)) {
+    edited_.audioScrub = settings_.audioScrub;
+    session_->setAudioScrub(settings_.audioScrub);
+    saveSettings(dataDir_ / L"settings.json", settings_);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Com o transporte parado, arrastar o cursor na régua toca trechos curtos");
   }
   if (ImGui::Button("Aplicar")) {
     settings_.audio = edited_.audio;

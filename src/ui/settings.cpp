@@ -63,6 +63,7 @@ std::string serializeSettings(const Settings& s) {
   for (const std::string& id : s.disabledMidiInputs) {
     yyjson_mut_arr_add_strcpy(doc, disabled, id.c_str());
   }
+  yyjson_mut_obj_add_bool(doc, root, "audioScrub", s.audioScrub);
   std::size_t len = 0;
   char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
   std::string out = text != nullptr ? std::string(text, len) + "\n" : std::string();
@@ -145,6 +146,8 @@ bool parseSettings(std::string_view json, Settings& out) {
       out.extraClapFolders.emplace_back(s);
     }
   }
+  yyjson_val* scrub = yyjson_obj_get(root, "audioScrub");
+  out.audioScrub = yyjson_is_bool(scrub) && yyjson_get_bool(scrub);
   out.disabledMidiInputs.clear();
   if (yyjson_val* midi = yyjson_obj_get(root, "midi"); yyjson_is_obj(midi)) {
     yyjson_arr_foreach(yyjson_obj_get(midi, "disabledInputs"), i, n, f) {

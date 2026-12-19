@@ -116,6 +116,8 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   s.setCalibration(key, 37);
   s.setCalibration("outra", -5);
   s.setCalibration(key, 41);  // a mesma chave substitui
+  CHECK_FALSE(s.audioScrub);  // scrub de áudio: desligado por padrão
+  s.audioScrub = true;
   const std::string json = ui::serializeSettings(s);
 
   ui::Settings back;
@@ -130,6 +132,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   CHECK(back.disabledMidiInputs == s.disabledMidiInputs);
   CHECK(back.audio.input == platform::InputSource::Device);
   CHECK(back.audio.inputDeviceId == s.audio.inputDeviceId);
+  CHECK(back.audioScrub);
   REQUIRE(back.inputCalibrations.size() == 2);
   REQUIRE(back.findCalibration(key) != nullptr);
   CHECK(back.findCalibration(key)->samples == 41);

@@ -30,6 +30,9 @@ struct Settings {
     std::int64_t samples = 0;
   };
   std::vector<InputCalibration> inputCalibrations;
+  // Scrub de áudio (seção 10, etapa 6): arrastar o cursor parado toca
+  // trechos curtos repetidos.
+  bool audioScrub = false;
 
   const InputCalibration* findCalibration(const std::string& key) const;
   void setCalibration(const std::string& key, std::int64_t samples);

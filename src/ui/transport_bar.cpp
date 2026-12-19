@@ -170,6 +170,15 @@ void TransportBar::draw(Session& s, EditorState& e, const TransportStatus& st) {
     ImGui::SameLine();
     ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "carregando do disco...");
   }
+  if (st.video) {
+    ImGui::SameLine(0.0f, 16.0f * k);
+    if (st.droppedFrames > 0) {
+      ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.3f, 1), "quadros perdidos: %llu",
+                         static_cast<unsigned long long>(st.droppedFrames));
+    } else {
+      ImGui::TextDisabled("quadros perdidos: 0");
+    }
+  }
   const std::uint64_t underruns = s.engine().diskUnderruns();
   if (underruns > 0) {
     ImGui::SameLine();

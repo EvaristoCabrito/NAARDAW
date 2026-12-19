@@ -382,6 +382,9 @@ class MainWindow {
     }
     swapReady_ = true;
     log::info("Abertura: D3D11 pronto em {:.1f} ms", msSinceProcessStart());
+    if (studio_ != nullptr) {
+      studio_->setGraphics(&gfx_);
+    }
     if (!initImGui()) {
       PostQuitMessage(1);
       return;
@@ -454,12 +457,17 @@ class MainWindow {
     app_.drawMenuBar();
     ImGui::Render();
 
-    ID3D11DeviceContext* ctx = gfx_.context();
-    ID3D11RenderTargetView* rtv = swap_.renderTarget();
-    const float clear[4] = {0.08f, 0.08f, 0.09f, 1.0f};
-    ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    ctx->ClearRenderTargetView(rtv, clear);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    {
+      // As threads de vídeo usam o mesmo contexto imediato: a sequência do
+      // desenho não se mistura com a delas (seção 7).
+      const DeviceLock lock(gfx_.multithread());
+      ID3D11DeviceContext* ctx = gfx_.context();
+      ID3D11RenderTargetView* rtv = swap_.renderTarget();
+      const float clear[4] = {0.08f, 0.08f, 0.09f, 1.0f};
+      ctx->OMSetRenderTargets(1, &rtv, nullptr);
+      ctx->ClearRenderTargetView(rtv, clear);
+      ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    }
 
     LARGE_INTEGER t1;
     LARGE_INTEGER freq;
@@ -482,6 +490,9 @@ class MainWindow {
     }
     if (studio_ != nullptr && studio_->quitRequested()) {
       PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    }
+    if (studio_ != nullptr && studio_->wantsEveryFrame()) {
+      requestFrames(1);  // vídeo tocando: o próximo quadro sai no próximo vsync
     }
     updatePerfTimer();
     afterStudioCall();
@@ -522,6 +533,9 @@ class MainWindow {
   // sem fechar o programa (seção 7).
   void recoverDeviceLost() {
     log::warn("Dispositivo D3D11 perdido; recriando");
+    if (studio_ != nullptr) {
+      studio_->setGraphics(nullptr);  // decodificadores e cache de quadros
+    }
     ImGui_ImplDX11_Shutdown();
     swap_.reset();
     gfx_.reset();
@@ -536,6 +550,9 @@ class MainWindow {
     }
     swapReady_ = true;
     perf_.gpuName = gfx_.adapterName();
+    if (studio_ != nullptr) {
+      studio_->setGraphics(&gfx_);
+    }
     requestFrames(kFramesPerEvent);
   }
 

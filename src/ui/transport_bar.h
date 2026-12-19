@@ -15,6 +15,8 @@ struct TransportStatus {
   bool audioWaiting = false;  // o dispositivo caiu; esperando voltar
   bool* musicalKeyboard = nullptr;
   int octave = 4;
+  bool video = false;               // o projeto tem vídeo
+  std::uint64_t droppedFrames = 0;  // quadros perdidos no preview (seção 10)
 };
 
 class TransportBar {
