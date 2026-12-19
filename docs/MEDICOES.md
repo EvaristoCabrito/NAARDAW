@@ -454,3 +454,80 @@ Pioras acima de 10%:
 | total | 160,6 s |
 
 O teste `video` roda no ritmo do tempo real (10 s de 1080p60, 7 s de 4K e 4 arquivos de sincronia). Os testes rodam também em Debug (11 de 11, 177 s). O clang-tidy com avisos como erro passa limpo em todos os arquivos, e o clang-format também.
+## Etapa 7 — 2026-12-19
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas, RTX 3060 de 12 GB, monitor de 60 Hz). Durante as medições, um processo Python do usuário usava de 5 a 6 núcleos e a máquina ficou entre 49% e 65% de carga: ver as pioras abaixo.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Flash+bip exportado com desvio zero, medido pelo `tools/check_sync.py` | teste `integration.export_sync`: 10 s a 60 qps com 9 pares flash/bip, exportados em ProRes, num trecho (2,5 s a 8 s), a 30 qps e em Web H.264 (NVENC) | 0 amostra de desvio em todos os pares. Pelo Media Foundation, o H.264 dá exatamente as 1 024 amostras do atraso do AAC (D-088). Um desvio proposital de 100 amostras sai medido como +100 | ok |
+| 2. Duas exportações seguidas de `audio32.naar` idênticas bit a bit | teste `integration.export_determinism`: WAV de 24 bits e de 16 bits (com dither), duas vezes cada | mesmo SHA-256 nas duas de cada formato | ok |
+| 3. `export.naar` em Web H.264 a 3x o tempo real ou mais com NVENC | teste `integration.export_speed` e `tools/bench.ps1`: 2 min de 1080p60 com duas trilhas, mais 2 s de cauda (7 320 quadros) | 4,1x no teste (29,8 s) e 4,05x no benchmark (30,1 s), com `h264_nvenc` e decodificação pela GPU | ok |
+| 4. Abre no VLC e no player do Windows | `integration.export_player_windows` (Media Foundation) e `integration.export_player_vlc` (CI) | Media Foundation: H.264 e HEVC com 300 quadros 1920x1080, WAV, FLAC e MP3 com o áudio inteiro. ProRes e DNxHR não têm decodificador no Windows. VLC: no CI (D-089) | ok |
+
+Medidas de cada passo do `export.naar`, para chegar aos 3x (D-085):
+
+| Versão | Tempo | x tempo real |
+|---|---|---|
+| Uma thread: áudio, imagem e codificação em série | 57,1 s | 2,14x |
+| Três threads (áudio, imagens, gravação) | 38,3 s | 3,18x |
+| E o buffer de cada quadro reaproveitado (antes, 3 MB alocados por quadro) | 27,1 s | 4,50x |
+
+Outras predefinições, flash+bip de 10 s: Web HEVC 4,3x (`hevc_nvenc`), Master ProRes 0,60x e Master DNxHR 0,66x (codificadores por CPU, 1080p60 4:2:2), WAV de 90x a 97x, FLAC 79x, MP3 69x. O `audio32.naar` (32 trilhas de 5 min) sai em WAV a 39,5x.
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa6.json` (bruto em `docs/medicoes/etapa7.json`, tirado da saída do script: nesta rodada, a variável do arquivo exportado apagava o JSON, corrigido no mesmo commit do benchmark).
+
+| Métrica | Etapa 6 (19/12) | Etapa 7 (19/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 43,4 ms | 46,7 ms | +7,6% | ok |
+| Janela utilizável, mediana | 502,7 ms | 523,6 ms | +4,2% | ok |
+| RAM ao abrir | 45,5 MB | 45,8 MB | +0,7% | ok |
+| CPU parado (máquina) | 0,013% | 0,0008% | −93,8% | ok; meta < 0,1% |
+| RAM privada parado | 59,6 MB | 60,8 MB | +2,0% | ok |
+| `naar.exe` | 2 358 272 bytes | 2 500 096 bytes | +6,0% | ok; meta < 8 MB |
+| DLLs do FFmpeg | 8,2 MB | 9,4 MB | +15,8% | esperado; ver abaixo |
+| `audio32.naar`: carga p99 | 3,0% | 6,0% | +100% | máquina; ver abaixo |
+| `audio32.naar`: CPU do processo | 13,4% de um núcleo | 17,2% de um núcleo | +27,9% | máquina; ver abaixo |
+| `audio32.naar`: RAM privada | 40,6 MB | 45,7 MB | +12,6% | máquina; ver abaixo |
+| `plugins.naar`: carga p99 | 11,5% | 35,0% | +204% | máquina; ver abaixo |
+| `video1080.naar`: quadros (vsyncs / perdidos / pulados) | 1 800 / 0 / 0 | 1 799 / 0 / 0 | — | ok |
+| `video1080.naar`: CPU, de 6 núcleos | 0,24% | 0,87% | +0,63 ponto | ok (abaixo do piso de 1 ponto); meta 10% |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | 0,68% | 0,84% | +0,16 ponto | ok |
+| `audio32.naar` exportado em WAV | — | 7,65 s (39,5x) | — | novo |
+| `export.naar` exportado em Web H.264 | — | 30,1 s (4,05x, NVENC) | — | novo; meta 3x |
+
+Pioras acima de 10%:
+- **DLLs do FFmpeg**: os codificadores da exportação (D-083). Continuam abaixo de 40% do limite de 25 MB.
+- **`audio32.naar` e `plugins.naar`**: são da máquina, não do código. O `naar.exe` da etapa 6 (commit fbdcce8) foi compilado à parte e medido alternado com o da etapa 7, nas mesmas condições:
+  - `audio32.naar` com pistas de 1 minuto, 10 s, 11 rodadas de cada: carga p99 média de 6,3% na etapa 6 e 6,5% na etapa 7; CPU média de 20,2% e 21,7% de um núcleo, com rodadas de 14% a 28% nas duas.
+  - `audio32.naar` com pistas de 5 minutos, 30 s, 3 rodadas de cada: carga p99 de 10% a 12% na etapa 6 e de 8% a 12% na etapa 7; RAM de 40,3 a 49,6 MB e de 40,6 a 48,6 MB.
+  - `plugins.naar`, 30 s, 3 rodadas de cada: carga p99 de 38,5% a 41,5% na etapa 6 e de 40,5% a 44,5% na etapa 7; CPU de 96% a 112% e de 105% a 118% de um núcleo; RAM de 436 MB nas duas.
+- No caminho do áudio, a etapa 7 só acrescentou ao motor um teste por bloco (`tap_` da exportação, sempre nulo tocando).
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit (com a janela de exportação) | 7,0 s |
+| video | 45,0 s |
+| integration.startup | 2,2 s |
+| integration.audio_shared | 5,3 s |
+| integration.audio_exclusive | 5,3 s |
+| integration.audio_ks | 5,3 s |
+| integration.crash_dump | 0,4 s |
+| integration.recovery | 2,8 s |
+| integration.recovery_video | 2,9 s |
+| integration.bench_audio32 | 10,2 s |
+| integration.export_sync | 39,6 s |
+| integration.export_determinism | 8,1 s |
+| integration.export_speed | 32,8 s |
+| integration.export_player_windows | 11,2 s |
+| integration.export_player_vlc | pulado (sem VLC; roda no CI) |
+| plugins (com a exportação com latência) | 69,9 s |
+| total | 251,5 s |
+
+Os testes rodam também em Debug (15 de 16, o do VLC pulado, 275 s). Com a máquina carregada, o `integration.bench_audio32` em Release passou em 4 de 6 rodadas (p99 de 6% a 11%; meta < 10%). O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
