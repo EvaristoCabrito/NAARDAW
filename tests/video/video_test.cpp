@@ -358,10 +358,36 @@ TEST_CASE("vídeo: 4K a 1/2 de qualidade toca sem quadros perdidos (critério 1)
 }
 
 TEST_CASE("vídeo: decodificando mais devagar que o vídeo, a imagem continua andando") {
-  // O relógio corre 20 vezes o tempo real (1200 qps) com decodificação por
-  // software: nenhum decodificador acompanha, como num PC fraco a 1x.
+  // O relógio corre 3 vezes o que o decodificador por software desta máquina
+  // faz (medido antes): ele não acompanha, como num PC fraco a 1x.
   const VideoSpec spec = benchSpec(1920, 1080, 60, 20.0);
   const auto file = naartest::testVideo("busca_1080p60_textura.mp4", spec);
+  double decodeFps = 0.0;
+  {
+    naar::platform::GraphicsDevice& g = naartest::gpu();
+    VideoDecoder dec;
+    VideoDecoder::Options o;
+    o.device = g.device();
+    o.lock = g.multithread();
+    o.hardware = false;
+    std::string error;
+    REQUIRE_MESSAGE(dec.open(naar::platform::toUtf8(file.wstring()), 0, o, &error), error);
+    FrameConverter conv;
+    REQUIRE(conv.create(g.device()));
+    FrameCache cache(256ull << 20);
+    constexpr int kMeasure = 120;
+    const std::int64_t t0 = nowNs();
+    std::int64_t index = -1;
+    for (int i = 0; i < kMeasure && dec.decodeNext(&index); ++i) {
+      auto fr =
+          cache.acquire(g.device(), FrameKey{2, index, Quality::Full}, spec.width, spec.height);
+      REQUIRE(fr != nullptr);
+      REQUIRE(dec.render(conv, g.context(), fr->rtv.Get(), spec.width, spec.height));
+      cache.insert(std::move(fr));
+    }
+    decodeFps = kMeasure * 1e9 / static_cast<double>(nowNs() - t0);
+  }
+  const double speed = std::max(3.0 * decodeFps / 60.0, 2.0);
   Waker waker;
   VideoPlayer player(waker.fn());
   player.setDevice(&naartest::gpu(), false);
@@ -370,15 +396,15 @@ TEST_CASE("vídeo: decodificando mais devagar que o vídeo, a imagem continua an
     waker.wait(std::chrono::milliseconds(10));
   }
   REQUIRE(player.present(0, false).exact);
-  constexpr std::int64_t kSpeed = 20;
   Pacer pacer;
   std::set<std::int64_t> shown;
   int wrong = 0;
   const std::int64_t start = nowNs();
-  const std::int64_t length = static_cast<std::int64_t>((spec.seconds - 1.0) * 1e9) / kSpeed;
+  const auto length = static_cast<std::int64_t>(std::min((spec.seconds - 1.0) / speed, 8.0) * 1e9);
   while (nowNs() - start < length) {
     const std::int64_t now = nowNs();
-    const VideoPlayer::Picture pic = player.present(nsToFlicks((now - start) * kSpeed), true);
+    const VideoPlayer::Picture pic = player.present(
+        nsToFlicks(static_cast<std::int64_t>(static_cast<double>(now - start) * speed)), true);
     // Os 8 primeiros vieram da leitura antecipada de antes de tocar. Ler um
     // quadro da GPU leva milissegundos: confere o número de um a cada 8.
     if (pic.exact && pic.frame != nullptr && pic.sourceFrame >= VideoPlayer::kReadAhead &&
@@ -389,8 +415,9 @@ TEST_CASE("vídeo: decodificando mais devagar que o vídeo, a imagem continua an
     pacer.until(now + 1'000'000);
   }
   const VideoPlayer::Stats st = player.stats();
-  MESSAGE("a 20x: " << shown.size() << " quadros exatos mostrados, " << st.dropped << " de "
-                    << st.presented << " perdidos");
+  MESSAGE("decodificador a " << decodeFps << " qps, relógio a " << speed << "x: " << shown.size()
+                             << " quadros exatos mostrados, " << st.dropped << " de "
+                             << st.presented << " perdidos");
   // Sem pular para a frente, o decodificador persegue o relógio sem nunca
   // alcançá-lo e a imagem para no último quadro pronto.
   CHECK(shown.size() >= 3);
