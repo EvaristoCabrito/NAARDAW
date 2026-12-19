@@ -10,6 +10,9 @@
   Os vídeos do video1080.naar e do video4k.naar (etapa 6) também são gerados
   na primeira vez; os dois tocam com o vídeo pedido 60 vezes por segundo num
   dispositivo D3D11 sem janela (o 4K a 1/2 de qualidade).
+  Exportação (etapa 7): o audio32.naar em WAV e o export.naar (2 min de
+  1080p60, gerado na primeira vez) em Web H.264, em x tempo real. A meta de
+  3x vale com NVENC; sem codificador H.264, o export.naar é pulado.
 
 .EXAMPLE
   ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json
@@ -35,6 +38,8 @@ param(
   [double] $CallbackLoadBudgetPercent = 10,
   # Etapa 6: CPU tocando vídeo pela GPU < 10% numa máquina de 6 núcleos.
   [double] $VideoCpuBudgetPercent6 = 10,
+  # Etapa 7: export.naar em Web H.264 a 3x o tempo real ou mais com NVENC.
+  [double] $ExportSpeedBudgetX = 3,
   # Seção 12: naar.exe < 8 MB; DLLs do FFmpeg < 25 MB.
   [double] $ExeBudgetMb = 8,
   [double] $FfmpegBudgetMb = 25
@@ -115,6 +120,32 @@ foreach ($name in "vazio", "audio32", "plugins", "video1080", "video4k") {
   $projects[$name] = Get-Content $json -Raw | ConvertFrom-Json
 }
 
+# --- Exportação (etapa 7) ---
+if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "export.naar"))) {
+  Write-Host "Gerando o export.naar"
+  & (Resolve-Path $GenExe).Path exportacao $BenchDir | Out-Null
+}
+$exports = [ordered]@{}
+foreach ($e in @(@{ name = "audio32"; preset = "wav"; ext = "wav" },
+                 @{ name = "export"; preset = "web-h264"; ext = "mp4" })) {
+  $project = Join-Path $BenchDir "$($e.name).naar"
+  if (-not (Test-Path $project)) { throw "Falta $project (rode com -GenExe)" }
+  Write-Host "Exportação $($e.name).naar: $($e.preset)"
+  $json = Join-Path $work "export-$($e.name).json"
+  $exported = Join-Path $work "export-$($e.name).$($e.ext)"
+  $p = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -ArgumentList @(
+    "--export", "`"$project`"", "--preset", $e.preset, "--out", "`"$exported`"",
+    "--report", "`"$json`"", "--data-dir", "`"$dataDir`"")
+  if (-not $p.WaitForExit(900 * 1000)) { $p.Kill(); throw "naar.exe --export não terminou em 900 s" }
+  if ($p.ExitCode -eq 6) {
+    Write-Host "Sem codificador para $($e.preset) nesta máquina: pulado"
+    continue
+  }
+  if ($p.ExitCode -ne 0) { throw "naar.exe --export $($e.name) terminou com $($p.ExitCode)" }
+  $exports[$e.name] = Get-Content $json -Raw | ConvertFrom-Json
+  Remove-Item -Force $exported -ErrorAction SilentlyContinue
+}
+
 $exeDir = Split-Path -Parent $Exe
 $ffmpegDlls = Get-ChildItem (Join-Path $exeDir "*.dll") -File |
   Where-Object { $_.Name -match '^(avcodec|avformat|avutil|swresample|swscale)-\d+\.dll$' }
@@ -162,6 +193,12 @@ foreach ($name in $projects.Keys) {
     $result["${name}_video_cache_mb"] = [math]::Round([double]$b.video_cache_mb, 1)
     $result["${name}_cpu_percent_6_cores"] = [math]::Round([double]$b.process_cpu_percent_6_cores, 2)
   }
+}
+foreach ($name in $exports.Keys) {
+  $x = $exports[$name]
+  $result["${name}_export_seconds"] = [math]::Round([double]$x.export_seconds, 2)
+  $result["${name}_export_speed_x"] = [math]::Round([double]$x.speed_x_realtime, 2)
+  if ($x.video_encoder -ne "") { $result["${name}_export_encoder"] = $x.video_encoder }
 }
 $result | ConvertTo-Json | Set-Content -Encoding utf8 $Out
 $result.GetEnumerator() | ForEach-Object { "{0,-28} {1}" -f $_.Key, $_.Value } | Write-Host
@@ -216,6 +253,10 @@ if ($null -ne $result["video1080_cpu_percent_6_cores"] -and $result["video1080_v
   Write-Host "META: video1080 com CPU $($result.video1080_cpu_percent_6_cores)% de 6 núcleos >= $VideoCpuBudgetPercent6%" -ForegroundColor Red
   $failed = $true
 }
+if ($result.export_export_encoder -eq "h264_nvenc" -and $result.export_export_speed_x -lt $ExportSpeedBudgetX) {
+  Write-Host "META: export.naar a $($result.export_export_speed_x)x o tempo real < ${ExportSpeedBudgetX}x" -ForegroundColor Red
+  $failed = $true
+}
 if ($result.naar_exe_bytes -ge $ExeBudgetMb * 1MB) {
   Write-Host "META: naar.exe com $($result.naar_exe_bytes) bytes >= $ExeBudgetMb MB" -ForegroundColor Red
   $failed = $true
@@ -241,7 +282,9 @@ $metrics = @(
   @{ name = "vazio_load_p99_percent"; floor = 1 },
   @{ name = "plugins_load_p99_percent"; floor = 1 },
   @{ name = "video1080_cpu_percent_6_cores"; floor = 1 },
-  @{ name = "video4k_cpu_percent_6_cores"; floor = 1 }
+  @{ name = "video4k_cpu_percent_6_cores"; floor = 1 },
+  @{ name = "audio32_export_seconds"; floor = 1 },
+  @{ name = "export_export_seconds"; floor = 2 }
 )
 if ($Baseline -ne "" -and (Test-Path $Baseline)) {
   $base = Get-Content $Baseline -Raw | ConvertFrom-Json
