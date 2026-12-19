@@ -385,3 +385,72 @@ Nenhuma métrica piorou mais de 10%. O `naar.exe` cresceu 7,0% com a gravação,
 | total | 108,0 s |
 
 O teste `plugins` passou de 39,7 s para 69,6 s com os casos novos que rodam no ritmo do tempo real: o critério 1 com o cabo simulado, o critério 2 a 8 vezes a velocidade (cerca de 8 s) e a automação de parâmetro com o editor do plugin, no processo e isolado. Os testes rodam também em Debug (9 de 9). Numa das quatro rodadas completas em Debug, o teste "isolado: editor em janela própria" falhou uma vez: o plughost ficou 5 s sem responder logo depois de fechar o editor. Ele passou nas outras três e em 25 repetições seguidas. O clang-tidy com avisos como erro passa limpo em todos os arquivos, e o clang-format também.
+
+## Etapa 6 — 2026-12-19
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas, RTX 3060 de 12 GB, monitor de 60 Hz).
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. video1080.naar toca sem quadros perdidos com uma trilha; video4k.naar toca a 1/2 de qualidade sem perda | `--bench` dos dois projetos, 30 s, quadro pedido a cada vsync de 60 Hz (D-080). Testes "1080p60 toca sem quadros perdidos" (10 s) e "4K a 1/2 de qualidade" (7 s) | video1080: 1 799 quadros distintos em 1 800 vsyncs, 0 perdido, 0 pulado. video4k a 1/2: 899 quadros (30 qps), 0 perdido, 0 pulado. Nos testes: 0 perdido nos dois. Por software (condição do CI), também 0 perdido nos testes | ok |
+| 2. Arquivo flash+bip com desvio de no máximo 1 quadro na reprodução | teste "imagem e som no máximo 1 quadro fora, pela sessão": sessão inteira com dispositivo simulado a cada 10 ms e 20 ms de latência de saída; 5 pares flash/bip por arquivo | pior diferença entre o flash na tela e o bip no alto-falante: 1,1 ms (60 qps), 1,0 ms (29,97), 1,7 ms (23,976) e 1,1 ms (25 qps, ProRes 4:2:2 10 bits). Por software: até 1,6 ms | ok; menos de 1/10 de quadro |
+| 3. Busca em qualquer ponto mostra o quadro exato em menos de 150 ms (H.264 1080p) | teste "busca em qualquer ponto": 40 buscas ao acaso num H.264 1080p60 de 20 s com GOP de 1 s, conferindo o número gravado no quadro | pela GPU: média 17,7 ms, pior 51,6 ms (Debug: pior 62,7 ms). Por software: média 43,0 ms, pior 72,9 ms | ok |
+| 4. CPU abaixo de 10% numa máquina de 6 núcleos com decodificação pela GPU | CPU do processo dividida por 6 núcleos, no teste do 1080p60 e no `--bench video1080.naar` | teste: 1,3% de 6 núcleos; `--bench`: 0,24% (video4k a 1/2: 0,68%) | ok |
+
+Os quadros pulados (no cache, mas que nenhum vsync mostrou) apareceram nesta etapa: numa rodada do `--bench video1080.naar`, 1 800 vsyncs mostraram só 1 470 quadros distintos. Com o relógio do áudio suavizado e o quadro pedido para o vblank seguinte (D-079), as rodadas seguintes deram 0. O `--bench` agora informa `video_skipped_frames`.
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa5.json` (bruto em `docs/medicoes/etapa6.json`).
+
+| Métrica | Etapa 5 (18/12) | Etapa 6 (19/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 39,5 ms | 43,4 ms | +9,9% | ok |
+| Primeiro quadro, mediana | 456,9 ms | 502,7 ms | +10,0% | ruído; ver abaixo |
+| RAM, working set | 44,8 MB | 45,5 MB | +1,6% | ok |
+| CPU parado (máquina) | 0,0057% | 0,013% | +0,007 ponto | ok; meta 0,1% |
+| RAM privada parado | 57,9 MB | 59,6 MB | +2,9% | ok |
+| `naar.exe` | 2 265 600 bytes | 2 358 272 bytes | +4,1% | ok; meta 8 MB |
+| DLLs do FFmpeg | 2 496 000 bytes | 8 158 208 bytes | +226,9% | decodificadores de vídeo (D-074); limite 25 MB |
+| `vazio.naar`: carga p99 | 0,5% | 0,5% | 0 | ok |
+| `audio32.naar`: carga p50 / p99 / máx. | 1,5% / 3,0% / 16,6% | 2,0% / 3,0% / 8,0% | p99 0 | ok; meta p99 < 10% |
+| `audio32.naar`: CPU do processo | 10,9% de um núcleo | 13,4% de um núcleo | +23,5% | ruído; ver abaixo |
+| `audio32.naar`: RAM privada | 41,7 MB | 40,6 MB | −2,6% | ok |
+| `plugins.naar`: carga p50 / p99 / máx. | 8,0% / 10,0% / 19,7% | 7,0% / 11,5% / 18,0% | p99 +15,0% | ruído; ver abaixo |
+| `plugins.naar`: CPU do processo | 59,6% de um núcleo | 59,9% de um núcleo | +0,5% | ok |
+| `plugins.naar`: RAM privada | 448,1 MB | 448,9 MB | +0,2% | ok |
+| `video1080.naar`: quadros (vsyncs / distintos / perdidos / pulados) | — | 1 800 / 1 799 / 0 / 0 | — | ok |
+| `video1080.naar`: CPU, de 6 núcleos | — | 0,24% | — | ok; meta 10% |
+| `video4k.naar` a 1/2: quadros (vsyncs / distintos / perdidos / pulados) | — | 1 800 / 899 / 0 / 0 | — | ok |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | — | 0,68% | — | ok |
+| Cache de quadros na VRAM (os dois) | — | 2 041 MB de 2 048 MB | — | orçamento cheio, de propósito (D-077) |
+
+Pioras acima de 10%:
+- **DLLs do FFmpeg**: os decodificadores de vídeo da seção 2, o `swscale` e os codificadores MJPEG e ProRes (D-074). Esperado; continuam abaixo de um terço do limite.
+- **Primeiro quadro, CPU do audio32 e carga p99 do plugins**: são da máquina, não do código. Durante as medições, um player de mídia do usuário usava cerca de 57% de um núcleo. Para separar, o `naar.exe` da etapa 5 (commit 8266d24) foi compilado à parte e medido alternado com o da etapa 6, nas mesmas condições:
+  - Primeiro quadro, 8 aberturas de cada: mediana de 550 ms na etapa 5 e 516 ms na etapa 6.
+  - `audio32.naar`, 7 rodadas de cada: CPU média de 12,6% na etapa 5 e 12,8% na etapa 6; carga p99 de 2,5% a 3,0% nas duas.
+  - `plugins.naar`, 3 rodadas de cada: carga p99 de 10,5% a 12,0% nas duas.
+  - Parado, 30 s de cada: 4 quadros desenhados nas duas. Os 32 quadros desenhados parado na rodada do `bench.ps1` vieram do mouse sobre a janela.
+- O caminho do áudio só ganhou a publicação do relógio do vídeo (D-079): algumas contas e cinco escritas atômicas por callback.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit | 6,6 s |
+| video (critérios 1 a 4, miniaturas e scrub) | 45,2 s |
+| integration.startup | 2,2 s |
+| integration.audio_shared | 5,3 s |
+| integration.audio_exclusive | 5,3 s |
+| integration.audio_ks | 5,2 s |
+| integration.crash_dump | 0,3 s |
+| integration.recovery | 2,7 s |
+| integration.recovery_video | 2,8 s |
+| integration.bench_audio32 | 10,2 s |
+| plugins | 75,0 s |
+| total | 160,6 s |
+
+O teste `video` roda no ritmo do tempo real (10 s de 1080p60, 7 s de 4K e 4 arquivos de sincronia). Os testes rodam também em Debug (11 de 11, 177 s). O clang-tidy com avisos como erro passa limpo em todos os arquivos, e o clang-format também.
