@@ -420,15 +420,23 @@ TEST_CASE("critério 2: 16 trilhas gravando sem falha de disco, amostra por amos
   };
   std::string error;
   REQUIRE_MESSAGE(s.record(&error), error);
+  // O motor só anda com o disco pronto, avisado por outra thread: conta a
+  // partir daí, ou a margem de 4096 quadros dependeria do agendador.
+  for (int i = 0; i < 5000 && (stream == 0 || s.engine().waiting()); ++i) {
+    callback();
+    Sleep(1);
+  }
+  REQUIRE_FALSE(s.engine().waiting());
+  const std::int64_t begin = stream;
   const auto total = static_cast<std::int64_t>(seconds * kRate);
   const auto t0 = std::chrono::steady_clock::now();
   std::int64_t worstLag = 0;
-  while (stream < total + 4096) {
+  while (stream - begin < total + 4096) {
     callback();
     if (stream % 4096 == 0) {
       s.tick();
       // No ritmo pedido: espera quando está adiantado.
-      const double due = static_cast<double>(stream) / kRate / speed;
+      const double due = static_cast<double>(stream - begin) / kRate / speed;
       const double now =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if (now < due) {
