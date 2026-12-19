@@ -115,8 +115,10 @@ class VideoPlayer::Worker {
         std::max<std::int64_t>(2 * rate.num / std::max<std::int64_t>(rate.den, 1), 8);
     // Tocando mais rápido do que decodifica, perseguir o relógio nunca o
     // alcança: nenhum quadro pedido fica pronto e a imagem para. Se o relógio
-    // anda meio segundo e o atraso do decodificador só cresce, pula para um
-    // quadro-chave à frente e espera o relógio chegar nele.
+    // anda meio segundo e o atraso do decodificador não diminui (cresce, ou
+    // fica igual: o decodificador no passo do relógio, mas sempre uma fração de
+    // quadro atrás, nunca entrega o quadro a tempo), pula para um quadro-chave
+    // à frente e espera o relógio chegar nele.
     const std::int64_t catchUpAfter =
         std::max<std::int64_t>(rate.num / std::max<std::int64_t>(2 * rate.den, 1), 4);
     std::vector<std::int64_t> keys;
@@ -179,15 +181,15 @@ class VideoPlayer::Worker {
       const std::int64_t pos = dec.nextFrame();
       bool seek = false;
       if (r.rolling && catchUp < 0 && missing == std::max<std::int64_t>(r.first, 0) &&
-          missing < last && pos < missing) {
-        // O próprio quadro do relógio falta e o decodificador está atrás
-        // (logo depois de uma busca, pos < 0: ainda sem medida).
+          missing < last && pos <= missing) {
+        // O próprio quadro do relógio falta e o decodificador está atrás, ou
+        // ainda nele (logo depois de uma busca, pos < 0: ainda sem medida).
         const std::int64_t lag = missing - pos;
         if (pos < 0) {
           // Sem medida: mantém a janela.
         } else if (behindFrom < 0 || r.first < behindFrom ||
-                   (r.first - behindFrom >= catchUpAfter && lag <= behindLag)) {
-          behindFrom = r.first;  // começou agora, ou não ficou mais atrás: espera mais
+                   (r.first - behindFrom >= catchUpAfter && lag < behindLag)) {
+          behindFrom = r.first;  // começou agora, ou está alcançando: espera mais
           behindLag = lag;
         } else if (r.first - behindFrom >= catchUpAfter) {
           if (!keysRead) {
