@@ -1,7 +1,5 @@
 #include "platform/win/d3d11_device.h"
 
-#include <d3d10.h>
-
 #include "core/log.h"
 #include "platform/win/paths.h"
 
@@ -17,9 +15,16 @@ bool GraphicsDevice::create() {
   reset();
   const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
   const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-  HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
-                                 static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION, &device_,
-                                 nullptr, &context_);
+  // Com suporte a vídeo, o mesmo dispositivo decodifica (D3D11VA, etapa 6).
+  HRESULT hr = D3D11CreateDevice(
+      nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels,
+      static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION, &device_, nullptr, &context_);
+  videoSupport_ = SUCCEEDED(hr);
+  if (FAILED(hr)) {
+    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
+                           static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION, &device_,
+                           nullptr, &context_);
+  }
   if (FAILED(hr)) {
     log::warn("D3D11 por hardware indisponível (0x{:08X}); usando WARP", static_cast<unsigned>(hr));
     hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels,
@@ -34,9 +39,8 @@ bool GraphicsDevice::create() {
 
   // Um único dispositivo compartilhado entre interface, decodificação e
   // composição (seção 7).
-  ComPtr<ID3D10Multithread> multithread;
-  if (SUCCEEDED(device_.As(&multithread))) {
-    multithread->SetMultithreadProtected(TRUE);
+  if (SUCCEEDED(device_.As(&multithread_))) {
+    multithread_->SetMultithreadProtected(TRUE);
   }
 
   ComPtr<IDXGIDevice> dxgiDevice;
@@ -51,8 +55,17 @@ bool GraphicsDevice::create() {
   if (SUCCEEDED(adapter->GetDesc(&desc))) {
     adapterName_ = toUtf8(desc.Description);
   }
-  log::info("D3D11: {}{}", adapterName_, warp_ ? " (WARP)" : "");
+  log::info("D3D11: {}{}{}", adapterName_, warp_ ? " (WARP)" : "",
+            videoSupport_ ? "" : " (sem decodificação de vídeo)");
   return true;
+}
+
+std::uint64_t GraphicsDevice::dedicatedVideoMemory() const {
+  DXGI_ADAPTER_DESC desc{};
+  if (!adapter_ || FAILED(adapter_->GetDesc(&desc))) {
+    return 0;
+  }
+  return desc.DedicatedVideoMemory;
 }
 
 void GraphicsDevice::reset() {
@@ -62,10 +75,12 @@ void GraphicsDevice::reset() {
   }
   adapter_.Reset();
   factory_.Reset();
+  multithread_.Reset();
   context_.Reset();
   device_.Reset();
   adapterName_.clear();
   warp_ = false;
+  videoSupport_ = false;
 }
 
 GraphicsDevice::VideoMemory GraphicsDevice::queryVideoMemory() const {

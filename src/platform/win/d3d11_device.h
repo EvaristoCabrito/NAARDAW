@@ -4,7 +4,7 @@
 // janela principal.
 
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -26,6 +26,14 @@ class GraphicsDevice {
   IDXGIFactory2* factory() const { return factory_.Get(); }
   const std::string& adapterName() const { return adapterName_; }
   bool isWarp() const { return warp_; }
+  // Criado com D3D11_CREATE_DEVICE_VIDEO_SUPPORT (pode decodificar vídeo).
+  bool videoSupport() const { return videoSupport_; }
+  // Seção crítica do dispositivo (ID3D11Multithread::Enter/Leave): quem usa o
+  // contexto imediato por uma sequência de chamadas que depende de estado
+  // (desenhar a interface, converter um quadro) segura a trava durante toda
+  // a sequência. É recursiva.
+  ID3D11Multithread* multithread() const { return multithread_.Get(); }
+  std::uint64_t dedicatedVideoMemory() const;
 
   struct VideoMemory {
     std::uint64_t usageBytes = 0;
@@ -38,8 +46,30 @@ class GraphicsDevice {
   ComPtr<ID3D11DeviceContext> context_;
   ComPtr<IDXGIFactory2> factory_;
   ComPtr<IDXGIAdapter3> adapter_;
+  ComPtr<ID3D11Multithread> multithread_;
   std::string adapterName_;
   bool warp_ = false;
+  bool videoSupport_ = false;
+};
+
+// Segura a trava do dispositivo no escopo (sem dispositivo, não faz nada).
+class DeviceLock {
+ public:
+  explicit DeviceLock(ID3D11Multithread* mt) : mt_(mt) {
+    if (mt_ != nullptr) {
+      mt_->Enter();
+    }
+  }
+  ~DeviceLock() {
+    if (mt_ != nullptr) {
+      mt_->Leave();
+    }
+  }
+  DeviceLock(const DeviceLock&) = delete;
+  DeviceLock& operator=(const DeviceLock&) = delete;
+
+ private:
+  ID3D11Multithread* mt_;
 };
 
 class SwapChain {

@@ -131,6 +131,19 @@ target_link_libraries(naar_audio PUBLIC naar_core naar_model naar_plugins naar_p
   PRIVATE ${FFMPEG_LIBRARIES} synchronization)
 naar_target_defaults(naar_audio)
 
+# --- video: decodificação, cache de quadros e preview (etapa 6) -------------
+add_library(naar_video STATIC
+  video/frame_converter.h video/frame_converter.cpp
+  video/frame_cache.h video/frame_cache.cpp
+  video/video_decoder.h video/video_decoder.cpp
+  video/video_player.h video/video_player.cpp
+  video/thumbnails.h video/thumbnails.cpp)
+target_include_directories(naar_video SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(naar_video PUBLIC ${FFMPEG_LIBRARY_DIRS})
+target_link_libraries(naar_video PUBLIC naar_core naar_platform
+  PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
+naar_target_defaults(naar_video)
+
 # --- ui ---------------------------------------------------------------------
 add_library(naar_ui STATIC ui/app.h ui/app.cpp)
 target_link_libraries(naar_ui PUBLIC naar_core imgui::imgui)
@@ -154,11 +167,12 @@ add_library(naar_studio STATIC
   ui/inspector.h ui/inspector.cpp
   ui/browser.h ui/browser.cpp
   ui/transport_bar.h ui/transport_bar.cpp
+  ui/video_preview.h ui/video_preview.cpp
   ui/bench.h ui/bench.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
-  PUBLIC naar_audio naar_scanner naar_plugins naar_platform naar_sandbox naar_plugin_window
-  imgui::imgui
+  PUBLIC naar_audio naar_video naar_scanner naar_plugins naar_platform naar_sandbox
+  naar_plugin_window imgui::imgui
   PRIVATE yyjson::yyjson dwmapi)
 naar_target_defaults(naar_studio)
 
