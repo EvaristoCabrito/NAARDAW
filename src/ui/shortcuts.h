@@ -37,6 +37,7 @@ enum class Action : std::uint8_t {
   Snap,
   Ripple,
   MusicalKeyboard,
+  Export,
   Count
 };
 

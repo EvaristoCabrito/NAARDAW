@@ -770,7 +770,9 @@ void Studio::drawMenu() {
     if (item(Action::Import)) {
       defer([this] { importDialog(); });
     }
-    ImGui::MenuItem("Exportar...", "Ctrl+E", false, false);  // etapa 7
+    if (item(Action::Export, !session_->exporting())) {
+      exportDialog_.open(*session_);
+    }
     ImGui::Separator();
     if (ImGui::MenuItem("Sair", "Alt+F4")) {
       quit_ = true;
@@ -1179,6 +1181,10 @@ void Studio::drawMidi() {
 }
 
 void Studio::drawModals() {
+  exportDialog_.draw(*session_, editor_);
+  if (exportDialog_.takeFileRequest()) {
+    defer([this] { exportDialog_.chooseFile(window_); });
+  }
   if (askRecover_) {
     ImGui::OpenPopup("Recuperar projeto");
     askRecover_ = false;
@@ -1286,6 +1292,9 @@ void Studio::handleShortcuts() {
     if (!musicalKeyboard_) {
       releaseNotes();
     }
+  }
+  if (pressed(Action::Export)) {
+    exportDialog_.open(s);
   }
   if (pressed(Action::PlayStop)) {
     s.togglePlay();

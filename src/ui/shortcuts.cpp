@@ -40,6 +40,7 @@ constexpr ActionInfo kActions[] = {
     {"grade", "Ajustar à grade"},
     {"ripple", "Edição ripple"},
     {"teclado_musical", "Teclado musical"},
+    {"exportar", "Exportar..."},
 };
 static_assert(std::size(kActions) == static_cast<std::size_t>(Action::Count));
 
@@ -69,6 +70,7 @@ const char* const kDefaults[][3] = {
     {"G", nullptr, nullptr},                // grade
     {"R", nullptr, nullptr},                // ripple
     {"Ctrl+K", nullptr, nullptr},           // teclado_musical
+    {"Ctrl+E", nullptr, nullptr},           // exportar
 };
 
 struct KeyName {

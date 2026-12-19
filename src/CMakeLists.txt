@@ -144,7 +144,7 @@ target_link_libraries(naar_video PUBLIC naar_core naar_platform
   PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
 naar_target_defaults(naar_video)
 
-# --- render: exporta??o offline de ?udio e v?deo (etapa 7) ------------------
+# --- render: exportação offline de áudio e vídeo (etapa 7) ------------------
 add_library(naar_render STATIC
   render/presets.h render/presets.cpp
   render/encoders.h render/encoders.cpp
@@ -184,6 +184,7 @@ add_library(naar_studio STATIC
   ui/video_preview.h ui/video_preview.cpp
   ui/bench.h ui/bench.cpp
   ui/export_cli.h ui/export_cli.cpp
+  ui/export_dialog.h ui/export_dialog.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
   PUBLIC naar_audio naar_video naar_render naar_scanner naar_plugins naar_platform naar_sandbox

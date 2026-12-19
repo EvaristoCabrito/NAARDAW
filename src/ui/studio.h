@@ -23,6 +23,7 @@
 #include "ui/browser.h"
 #include "ui/audio_controller.h"
 #include "ui/editor_state.h"
+#include "ui/export_dialog.h"
 #include "ui/inspector.h"
 #include "ui/mixer.h"
 #include "ui/note_editor.h"
@@ -209,6 +210,7 @@ class Studio {
   InspectorView inspector_;
   TransportBar transport_;
   VideoPreview preview_;
+  ExportDialog exportDialog_;
   std::vector<std::function<void()>> deferred_;
   bool runningDeferred_ = false;
 
