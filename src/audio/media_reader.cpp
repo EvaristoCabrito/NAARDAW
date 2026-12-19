@@ -102,6 +102,7 @@ bool probeMedia(const std::string& path, model::Media* out, std::string* error) 
   model::Media m;
   m.path = path;
   bool anyAudio = false;
+  bool anyVideo = false;
   for (unsigned i = 0; i < g.fmt->nb_streams; ++i) {
     const AVStream* st = g.fmt->streams[i];
     const AVCodecParameters* par = st->codecpar;
@@ -120,18 +121,38 @@ bool probeMedia(const std::string& path, model::Media* out, std::string* error) 
       m.streams.push_back(s);
       anyAudio = true;
     } else if (par->codec_type == AVMEDIA_TYPE_VIDEO) {
+      // Capas (MP3, M4A) não são vídeo; codecs fora da lista fechada, também
+      // não (etapa 6).
+      if ((st->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
+          avcodec_find_decoder(par->codec_id) == nullptr || par->width <= 0 || par->height <= 0) {
+        continue;
+      }
+      AVRational rate = st->avg_frame_rate;
+      if (rate.num <= 0 || rate.den <= 0) {
+        rate = st->r_frame_rate;
+      }
+      if (rate.num <= 0 || rate.den <= 0) {
+        continue;  // sem taxa de quadros não há grade para o vídeo
+      }
       model::MediaStream s;
       s.kind = model::MediaStream::Kind::Video;
       s.index = static_cast<int>(i);
+      s.width = par->width;
+      s.height = par->height;
+      s.frameRate = {rate.num, rate.den};
       if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
-        s.duration = av_rescale_q(st->duration, st->time_base,
-                                  AVRational{1, static_cast<int>(kFlicksPerSecond)});
+        s.duration = mulDiv(st->duration, st->time_base.num * kFlicksPerSecond, st->time_base.den,
+                            Rounding::Nearest);
+      } else if (g.fmt->duration != AV_NOPTS_VALUE && g.fmt->duration > 0) {
+        s.duration = mulDiv(g.fmt->duration, kFlicksPerSecond, AV_TIME_BASE, Rounding::Nearest);
       }
+      m.duration = std::max(m.duration, s.duration);
       m.streams.push_back(s);
+      anyVideo = true;
     }
   }
-  if (!anyAudio) {
-    *error = "o arquivo não tem fluxo de áudio que o NAAR leia";
+  if (!anyAudio && !anyVideo) {
+    *error = "o arquivo não tem fluxo de áudio nem de vídeo que o NAAR leia";
     return false;
   }
   const platform::FileStamp stamp = platform::fileStamp(pathFromUtf8(path));

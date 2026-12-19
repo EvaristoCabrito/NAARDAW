@@ -610,7 +610,7 @@ TEST_CASE("arquivos corrompidos são recusados") {
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
   SUBCASE("formato mais novo") {
-    mutate("\"format\": 3", "\"format\": 4");
+    mutate("\"format\": 4", "\"format\": 5");
   }
   SUBCASE("tipo errado") {
     mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
@@ -781,9 +781,19 @@ TEST_CASE("controladores MIDI: mesmo CC e canal troca de parâmetro; outro canal
   CHECK(slot().midi.empty());
 }
 
+// O arquivo como o formato 3 o gravava: fluxos sem "width", "height" e
+// "frameRate" (projeto sem vídeo).
+void toFormat3(std::string& j) {
+  j = std::regex_replace(j, std::regex(R"("format": 4)"), R"("format": 3)");
+  j = std::regex_replace(
+      j, std::regex(R"re(,\s*"width":\s*0,\s*"height":\s*0,\s*"frameRate":\s*\[\s*0,\s*1\s*\])re"),
+      "");
+}
+
 // O arquivo como o formato 2 o gravava: sem "input", "armed", "monitor" nas
 // trilhas e sem "kind" nos clips (projeto sem clips MIDI).
 void toFormat2(std::string& j) {
+  toFormat3(j);
   j = std::regex_replace(j, std::regex(R"("format": 3)"), R"("format": 2)");
   j = std::regex_replace(j, std::regex(R"("input":\s*\{[^}]*\},\s*)"), "");
   j = std::regex_replace(j, std::regex(R"("armed":\s*(true|false),\s*)"), "");
@@ -859,7 +869,8 @@ BarPosition barPosition(const TempoMap& m, Flicks t) {
 
 TEST_CASE("formato 2 abre como 3: clips de áudio, trilhas sem entrada, automação em leitura") {
   Project p = makeTestProject();
-  const SerializedProject s3 = serializeProject(p, "C:/proj");
+  SerializedProject s3 = serializeProject(p, "C:/proj");
+  toFormat3(s3.json);
   REQUIRE(s3.json.find("\"format\": 3") != std::string::npos);
   SerializedProject s2 = s3;
   toFormat2(s2.json);
@@ -1146,4 +1157,177 @@ TEST_CASE("gravação de automação: sobrescreve só o trecho, volta em rampa e
   const auto fresh = overwriteAutomation({}, 2 * kSec, 4 * kSec, rec, kSec / 2);
   CHECK(fresh.size() == rec.size());
   CHECK(automationValue(fresh, 9 * kSec) == doctest::Approx(0.5));
+}
+// --- Etapa 6 ------------------------------------------------------------------
+
+namespace {
+
+Media testVideoMedia(const std::string& path, Flicks duration) {
+  Media m = testMedia(path, duration);
+  MediaStream v;
+  v.kind = MediaStream::Kind::Video;
+  v.index = 1;
+  v.duration = duration;
+  v.width = 1920;
+  v.height = 1080;
+  v.frameRate = naar::frame_rates::k59_94;
+  m.streams.insert(m.streams.begin(), v);
+  m.streams[1].index = 0;
+  return m;
+}
+
+// Vídeo e áudio do mesmo arquivo, vinculados, como a importação põe.
+struct VideoProject {
+  Project p = makeEmptyProject();
+  Id video = kNoId;
+  Id audio = kNoId;
+  Id vclip = kNoId;
+  Id aclip = kNoId;
+};
+
+VideoProject makeVideoProject() {
+  VideoProject v;
+  Transaction tx(v.p, "montagem");
+  const Id media = edits::addMedia(tx, testVideoMedia("C:\\proj\\v.mp4", 10 * kSec));
+  v.audio = edits::addTrack(tx, TrackKind::Audio, "Áudio 1", 0);
+  v.video = edits::addTrack(tx, TrackKind::Video, "Vídeo 1", 5);
+  Clip c;
+  c.kind = ClipKind::Video;
+  c.media = media;
+  c.start = kSec;
+  c.length = 4 * kSec;
+  c.sourceOffset = kSec / 2;
+  v.vclip = edits::addClip(tx, v.video, c);
+  c.kind = ClipKind::Audio;
+  v.aclip = edits::addClip(tx, v.audio, c);
+  const Id both[] = {v.vclip, v.aclip};
+  edits::linkClips(tx, both);
+  tx.finish();
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("vídeo: trilhas de vídeo ficam antes das outras e só aceitam clips de vídeo") {
+  VideoProject v = makeVideoProject();
+  Project& p = v.p;
+  // Pedida no fim, a trilha de vídeo entrou antes do áudio.
+  REQUIRE(p.trackIndex(v.video) < p.trackIndex(v.audio));
+  Transaction tx(p, "x");
+  const Id v2 = edits::addTrack(tx, TrackKind::Video, "Vídeo 2", 99);
+  const Id a2 = edits::addTrack(tx, TrackKind::Audio, "Áudio 2", 0);
+  CHECK(p.trackIndex(v2) == p.trackIndex(v.video) + 1);
+  CHECK(p.trackIndex(a2) > p.trackIndex(v2));
+  Clip wrong = *p.clip(v.aclip);
+  CHECK(edits::addClip(tx, v.video, wrong) == kNoId);
+  wrong = *p.clip(v.vclip);
+  CHECK(edits::addClip(tx, v.audio, wrong) == kNoId);
+  const Media* m = p.findMedia(p.clip(v.vclip)->media);
+  REQUIRE(m != nullptr);
+  CHECK(m->clipStream(*p.clip(v.vclip))->kind == MediaStream::Kind::Video);
+  CHECK(m->clipStream(*p.clip(v.aclip))->kind == MediaStream::Kind::Audio);
+}
+
+TEST_CASE("vídeo: clips vinculados se movem juntos e cada um fica no seu tipo de trilha") {
+  VideoProject v = makeVideoProject();
+  Project& p = v.p;
+  {
+    Transaction tx(p, "x");
+    edits::addTrack(tx, TrackKind::Audio, "Áudio 2", 9);
+    tx.finish();
+  }
+  REQUIRE(p.clip(v.vclip)->linkGroup != kNoId);
+  UndoStack undo;
+  Id track = kNoId;
+  std::size_t idx = 0;
+  {
+    // Uma trilha abaixo: sem outra trilha de vídeo o deslocamento é o mesmo
+    // para os vinculados, então nenhum troca de trilha; o tempo anda.
+    Transaction tx(p, "mover");
+    const Id sel[] = {v.vclip};
+    edits::moveClips(tx, sel, kSec, 1);
+    undo.push(tx.finish());
+  }
+  REQUIRE(p.findClip(v.aclip, &track, &idx));
+  CHECK(track == v.audio);
+  CHECK(p.clip(v.aclip)->start == 2 * kSec);
+  {
+    Transaction tx(p, "trilha");
+    edits::addTrack(tx, TrackKind::Video, "Vídeo 2", 9);
+    undo.push(tx.finish());
+  }
+  {
+    Transaction tx(p, "mover");
+    const Id sel[] = {v.vclip};
+    edits::moveClips(tx, sel, 0, 1);
+    undo.push(tx.finish());
+  }
+  REQUIRE(p.findClip(v.vclip, &track, &idx));
+  CHECK(p.findTrack(track)->name == "Vídeo 2");
+  CHECK(p.clip(v.vclip)->start == 2 * kSec);
+  REQUIRE(p.findClip(v.aclip, &track, &idx));
+  CHECK(p.findTrack(track)->name == "Áudio 2");
+
+  // Cortar corta os dois; colar cria a trilha de vídeo que faltar.
+  {
+    Transaction tx(p, "cortar");
+    const Id sel[] = {v.vclip};
+    const auto right = edits::splitClips(tx, edits::withLinked(p, sel), 3 * kSec);
+    CHECK(right.size() == 2);
+    undo.push(tx.finish());
+  }
+  const edits::Clipboard cb = edits::copyClips(p, std::vector<Id>{v.vclip, v.aclip});
+  {
+    Transaction tx(p, "colar");
+    const auto pasted = edits::pasteClips(tx, cb, v.audio, 20 * kSec, false);
+    CHECK(pasted.size() == 2);
+    for (const Id id : pasted) {
+      REQUIRE(p.findClip(id, &track, &idx));
+      CHECK((p.findTrack(track)->kind == TrackKind::Video) ==
+            (p.clip(id)->kind == ClipKind::Video));
+    }
+    undo.push(tx.finish());
+  }
+  while (undo.canUndo()) {
+    undo.undo(p);
+  }
+  CHECK(p.clip(v.vclip)->start == kSec);
+}
+
+TEST_CASE("vídeo: formato 4 salva e abre igual; o 3 abre como 4; trilha errada é recusada") {
+  const VideoProject v = makeVideoProject();
+  const SerializedProject s = serializeProject(v.p, "C:/proj");
+  REQUIRE(s.json.find("\"format\": 4") != std::string::npos);
+  REQUIRE(s.json.find("\"video\"") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  CHECK(loaded == v.p);
+
+  // Projeto de áudio do formato 3: fluxos sem tamanho nem taxa.
+  const Project audio = makeTestProject();
+  SerializedProject s3 = serializeProject(audio, "C:/proj");
+  toFormat3(s3.json);
+  REQUIRE(s3.json.find("\"frameRate\": [0") == std::string::npos);
+  Project old;
+  REQUIRE_MESSAGE(parseWithStates(s3, &old, &error), error);
+  CHECK(old == audio);
+  // No formato 3 não existia clip de vídeo.
+  SerializedProject bad3 = s;
+  bad3.json.replace(bad3.json.find("\"format\": 4"), 11, "\"format\": 3");
+  CHECK_FALSE(parseWithStates(bad3, &old, &error));
+
+  // Clip de vídeo em trilha de áudio.
+  SerializedProject bad = s;
+  const std::size_t at = bad.json.find("\"kind\": \"video\"", bad.json.find("\"clips\""));
+  REQUIRE(at != std::string::npos);
+  std::size_t audioAt = bad.json.find("\"kind\": \"audio\"", bad.json.find("\"clips\""));
+  // Troca os tipos dos dois clips: cada um fica na trilha do outro tipo.
+  REQUIRE(audioAt != std::string::npos);
+  bad.json.replace(std::max(at, audioAt), 15,
+                   at > audioAt ? "\"kind\": \"audio\"" : "\"kind\": \"video\"");
+  bad.json.replace(std::min(at, audioAt), 15,
+                   at > audioAt ? "\"kind\": \"video\"" : "\"kind\": \"audio\"");
+  CHECK_FALSE(parseWithStates(bad, &old, &error));
+  CHECK(error.find("trilha") != std::string::npos);
 }

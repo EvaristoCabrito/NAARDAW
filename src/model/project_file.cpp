@@ -204,7 +204,7 @@ class Writer {
     for (const Clip& c : t.clips) {
       yyjson_mut_val* co = yyjson_mut_arr_add_obj(d, clips);
       yyjson_mut_obj_add_uint(d, co, "id", c.id);
-      yyjson_mut_obj_add_str(d, co, "kind", c.kind == ClipKind::Midi ? "midi" : "audio");
+      yyjson_mut_obj_add_str(d, co, "kind", clipKindName(c.kind));
       yyjson_mut_obj_add_uint(d, co, "media", c.media);
       yyjson_mut_obj_add_int(d, co, "stream", c.stream);
       yyjson_mut_obj_add_int(d, co, "start", c.start);
@@ -341,6 +341,11 @@ SerializedProject serializeProject(const Project& project, const fs::path& proje
       yyjson_mut_obj_add_int(d, sto, "index", st.index);
       yyjson_mut_obj_add_int(d, sto, "sampleRate", st.sampleRate);
       yyjson_mut_obj_add_int(d, sto, "channels", st.channels);
+      yyjson_mut_obj_add_int(d, sto, "width", st.width);
+      yyjson_mut_obj_add_int(d, sto, "height", st.height);
+      yyjson_mut_val* rate = yyjson_mut_obj_add_arr(d, sto, "frameRate");
+      yyjson_mut_arr_add_int(d, rate, st.frameRate.num);
+      yyjson_mut_arr_add_int(d, rate, st.frameRate.den);
       yyjson_mut_obj_add_int(d, sto, "duration", st.duration);
     }
   }
@@ -561,6 +566,8 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
         const std::string kind = r.string(co, "kind", cw);
         if (kind == "midi") {
           c.kind = ClipKind::Midi;
+        } else if (kind == "video" && r.format >= 4) {
+          c.kind = ClipKind::Video;
         } else if (kind != "audio") {
           return r.fail("clip: tipo desconhecido");
         }
@@ -790,11 +797,12 @@ bool validate(Reader& r, const Project& p) {
         }
       }
       const Media* m = p.findMedia(c.media);
-      if (m == nullptr && c.kind == ClipKind::Audio) {
+      if (m == nullptr && c.kind != ClipKind::Midi) {
         return r.fail(std::format("clip {}: mídia {} não existe", c.id, c.media));
       }
-      if (t->kind != TrackKind::Audio) {
-        return r.fail(std::format("clip {}: em trilha que não é de áudio", c.id));
+      const TrackKind home = c.kind == ClipKind::Video ? TrackKind::Video : TrackKind::Audio;
+      if (t->kind != home) {
+        return r.fail(std::format("clip {}: em trilha de outro tipo", c.id));
       }
     }
     for (const PluginSlot& s : t->inserts) {
@@ -906,6 +914,7 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   // 2 -> 3: clips ganham "kind" (todos de áudio) e as notas dos clips MIDI;
   //         trilhas ganham "input", "armed" e "monitor"; a automação, os
   //         modos de gravação.
+  // 3 -> 4: clips de vídeo; fluxos ganham "width", "height" e "frameRate".
   r.format = format;
 
   Project p;
@@ -998,8 +1007,23 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
           st.sampleRate = static_cast<int>(r.integer(sto, "sampleRate", mw));
           st.channels = static_cast<int>(r.integer(sto, "channels", mw));
           st.duration = r.integer(sto, "duration", mw);
+          // 3 -> 4: fluxos de vídeo sem tamanho nem taxa (ficam 0).
+          if (r.format >= 4) {
+            st.width = static_cast<int>(r.integer(sto, "width", mw));
+            st.height = static_cast<int>(r.integer(sto, "height", mw));
+            yyjson_val* rate = r.array(sto, "frameRate", mw);
+            if (rate != nullptr) {
+              if (yyjson_arr_size(rate) != 2 || !yyjson_is_int(yyjson_arr_get(rate, 0)) ||
+                  !yyjson_is_int(yyjson_arr_get(rate, 1))) {
+                return r.fail("mídia: taxa de quadros inválida");
+              }
+              st.frameRate = {yyjson_get_sint(yyjson_arr_get(rate, 0)),
+                              yyjson_get_sint(yyjson_arr_get(rate, 1))};
+            }
+          }
           if (r.ok() && (st.index < 0 || st.sampleRate < 0 || st.channels < 0 || st.channels > 64 ||
-                         st.duration < 0)) {
+                         st.duration < 0 || st.width < 0 || st.height < 0 || st.width > 16384 ||
+                         st.height > 16384 || st.frameRate.num < 0 || st.frameRate.den <= 0)) {
             return r.fail("mídia: fluxo fora da faixa");
           }
           m.streams.push_back(st);

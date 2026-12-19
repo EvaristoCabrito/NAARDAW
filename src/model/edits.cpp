@@ -1,6 +1,7 @@
 #include "model/edits.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -10,19 +11,32 @@ namespace naar::model::edits {
 
 namespace {
 
-std::vector<Id> audioTracks(const Project& p) {
+std::vector<Id> tracksOf(const Project& p, TrackKind kind) {
   std::vector<Id> ids;
   for (const Track& t : p.tracks) {
-    if (t.kind == TrackKind::Audio) {
+    if (t.kind == kind) {
       ids.push_back(t.id);
     }
   }
   return ids;
 }
 
-int audioOrdinal(const std::vector<Id>& audio, Id track) {
-  const auto it = std::find(audio.begin(), audio.end(), track);
-  return it == audio.end() ? -1 : static_cast<int>(it - audio.begin());
+int ordinal(const std::vector<Id>& list, Id track) {
+  const auto it = std::find(list.begin(), list.end(), track);
+  return it == list.end() ? -1 : static_cast<int>(it - list.begin());
+}
+
+// Clips de áudio e MIDI ficam nas trilhas de áudio; os de vídeo, nas de vídeo.
+// As edições que trocam de trilha andam nas trilhas do tipo de cada clip.
+constexpr std::size_t kLanes = 2;
+std::size_t laneOf(const Clip& c) {
+  return c.kind == ClipKind::Video ? 1 : 0;
+}
+TrackKind laneKind(std::size_t lane) {
+  return lane == 1 ? TrackKind::Video : TrackKind::Audio;
+}
+std::array<std::vector<Id>, kLanes> laneTracks(const Project& p) {
+  return {tracksOf(p, TrackKind::Audio), tracksOf(p, TrackKind::Video)};
 }
 
 // Duração utilizável da fonte de um clip (0 = desconhecida, sem limite).
@@ -31,7 +45,7 @@ Flicks sourceLength(const Project& p, const Clip& c) {
   if (m == nullptr) {
     return 0;
   }
-  if (const MediaStream* s = m->audioStream(c.stream); s != nullptr && s->duration > 0) {
+  if (const MediaStream* s = m->clipStream(c); s != nullptr && s->duration > 0) {
     return s->duration;
   }
   return m->duration;
@@ -146,6 +160,12 @@ Id addTrack(Transaction& tx, TrackKind kind, std::string name, std::size_t index
   t.id = tx.newId();
   t.kind = kind;
   t.name = std::move(name);
+  // As trilhas de vídeo ficam todas acima das outras (seção 10).
+  const auto& tracks = tx.project().tracks;
+  const auto videos = static_cast<std::size_t>(std::count_if(
+      tracks.begin(), tracks.end(), [](const Track& x) { return x.kind == TrackKind::Video; }));
+  index =
+      kind == TrackKind::Video ? std::min(index, videos) : std::clamp(index, videos, tracks.size());
   return tx.addTrack(std::move(t), index).id;
 }
 
@@ -275,7 +295,7 @@ Id addMedia(Transaction& tx, Media media) {
 
 Id addClip(Transaction& tx, Id track, Clip clip) {
   Track* t = tx.track(track);
-  if (t == nullptr) {
+  if (t == nullptr || t->kind != laneKind(laneOf(clip))) {
     return kNoId;
   }
   clip.id = tx.newId();
@@ -326,24 +346,24 @@ void moveClips(Transaction& tx, std::span<const Id> selection, Flicks delta, int
   if (clips.empty()) {
     return;
   }
-  const std::vector<Id> audio = audioTracks(p);
+  const auto lanes = laneTracks(p);
   Flicks minStart = std::numeric_limits<Flicks>::max();
-  int minOrd = std::numeric_limits<int>::max();
-  int maxOrd = -1;
   for (const Id id : clips) {
     Id track = kNoId;
     p.findClip(id, &track, nullptr);
-    minStart = std::min(minStart, p.clip(id)->start);
-    const int ord = audioOrdinal(audio, track);
-    minOrd = std::min(minOrd, ord);
-    maxOrd = std::max(maxOrd, ord);
+    const Clip* c = p.clip(id);
+    minStart = std::min(minStart, c->start);
+    // Cada clip troca de trilha entre as do seu tipo; o deslocamento é o
+    // mesmo para todos e para nas bordas de cada grupo.
+    const std::vector<Id>& list = lanes[laneOf(*c)];
+    const int ord = ordinal(list, track);
+    if (ord < 0) {
+      trackDelta = 0;  // clip fora do lugar: só no tempo
+    } else {
+      trackDelta = std::clamp(trackDelta, -ord, static_cast<int>(list.size()) - 1 - ord);
+    }
   }
   delta = std::max(delta, -minStart);
-  if (minOrd < 0) {
-    trackDelta = 0;  // algum clip fora de trilha de áudio: só no tempo
-  } else {
-    trackDelta = std::clamp(trackDelta, -minOrd, static_cast<int>(audio.size()) - 1 - maxOrd);
-  }
   if (delta == 0 && trackDelta == 0) {
     return;
   }
@@ -356,9 +376,10 @@ void moveClips(Transaction& tx, std::span<const Id> selection, Flicks delta, int
     Clip c = src->clips[index];
     src->clips.erase(src->clips.begin() + static_cast<std::ptrdiff_t>(index));
     c.start += delta;
-    const int ord = audioOrdinal(audio, track);
-    const int dstIndex = ord + trackDelta;
-    const Id dst = ord < 0 ? track : audio[static_cast<std::size_t>(dstIndex)];
+    const std::vector<Id>& list = lanes[laneOf(c)];
+    const int ord = ordinal(list, track);
+    const Id dst =
+        ord < 0 ? track : list[static_cast<std::size_t>(std::ptrdiff_t{ord} + trackDelta)];
     moved.emplace_back(dst, c);
   }
   for (auto& [track, clip] : moved) {
@@ -548,32 +569,34 @@ void unlinkClips(Transaction& tx, std::span<const Id> selection) {
 Clipboard copyClips(const Project& p, std::span<const Id> selection) {
   Clipboard cb;
   const std::vector<Id> clips = withLinked(p, selection);
-  const std::vector<Id> audio = audioTracks(p);
+  const auto lanes = laneTracks(p);
   Flicks minStart = std::numeric_limits<Flicks>::max();
   Flicks maxEnd = 0;
-  int minOrd = std::numeric_limits<int>::max();
+  std::array<int, kLanes> minOrd{};
+  minOrd.fill(std::numeric_limits<int>::max());
   for (const Id id : clips) {
     Id track = kNoId;
     p.findClip(id, &track, nullptr);
-    const int ord = audioOrdinal(audio, track);
+    const Clip* c = p.clip(id);
+    const int ord = ordinal(lanes[laneOf(*c)], track);
     if (ord < 0) {
       continue;
     }
-    const Clip* c = p.clip(id);
     minStart = std::min(minStart, c->start);
     maxEnd = std::max(maxEnd, c->end());
-    minOrd = std::min(minOrd, ord);
+    minOrd[laneOf(*c)] = std::min(minOrd[laneOf(*c)], ord);
   }
   for (const Id id : clips) {
     Id track = kNoId;
     p.findClip(id, &track, nullptr);
-    const int ord = audioOrdinal(audio, track);
+    const Clip* c = p.clip(id);
+    const int ord = ordinal(lanes[laneOf(*c)], track);
     if (ord < 0) {
       continue;
     }
     Clipboard::Item item;
-    item.trackOffset = ord - minOrd;
-    item.clip = *p.clip(id);
+    item.trackOffset = ord - minOrd[laneOf(*c)];
+    item.clip = *c;
     item.clip.start -= minStart;
     cb.items.push_back(item);
   }
@@ -581,39 +604,48 @@ Clipboard copyClips(const Project& p, std::span<const Id> selection) {
   return cb;
 }
 
-std::vector<Id> pasteClips(Transaction& tx, const Clipboard& cb, Id firstTrack, Flicks at,
-                           bool ripple) {
+namespace {
+
+// Cola com a primeira trilha de cada tipo dada pelo índice entre as do tipo.
+std::vector<Id> pasteAt(Transaction& tx, const Clipboard& cb, std::array<int, kLanes> base,
+                        Flicks at, bool ripple) {
   std::vector<Id> created;
-  if (cb.empty()) {
-    return created;
-  }
   const Project& p = tx.project();
-  std::vector<Id> audio = audioTracks(p);
-  int base = audioOrdinal(audio, firstTrack);
-  if (base < 0) {
-    base = 0;
-  }
-  int maxOffset = 0;
-  for (const auto& item : cb.items) {
-    maxOffset = std::max(maxOffset, item.trackOffset);
-  }
-  // Faltam trilhas: cria no fim.
-  while (static_cast<int>(audio.size()) <= base + maxOffset) {
-    addTrack(tx, TrackKind::Audio, "Áudio " + std::to_string(audio.size() + 1), p.tracks.size());
-    audio = audioTracks(p);
+  auto lanes = laneTracks(p);
+  for (std::size_t lane = 0; lane < kLanes; ++lane) {
+    int needed = -1;
+    for (const auto& item : cb.items) {
+      if (laneOf(item.clip) == lane) {
+        needed = std::max(needed, base[lane] + item.trackOffset);
+      }
+    }
+    // Faltam trilhas: cria no fim das do tipo (as de vídeo ficam acima das
+    // de áudio).
+    while (static_cast<int>(lanes[lane].size()) <= needed) {
+      const std::size_t count = lanes[lane].size();
+      if (lane == 1) {
+        addTrack(tx, TrackKind::Video, "Vídeo " + std::to_string(count + 1), count);
+      } else {
+        addTrack(tx, TrackKind::Audio, "Áudio " + std::to_string(count + 1), p.tracks.size());
+      }
+      lanes = laneTracks(p);
+    }
   }
   at = std::max<Flicks>(0, at);
+  const auto target = [&](const Clipboard::Item& item) {
+    const std::size_t lane = laneOf(item.clip);
+    return lanes[lane][static_cast<std::size_t>(std::ptrdiff_t{base[lane]} + item.trackOffset)];
+  };
   if (ripple) {
-    std::vector<int> touched;
+    std::vector<Id> touched;
     touched.reserve(cb.items.size());
     for (const auto& item : cb.items) {
-      touched.push_back(item.trackOffset);
+      touched.push_back(target(item));
     }
     std::sort(touched.begin(), touched.end());
     touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
-    for (const int off : touched) {
-      const int index = base + off;
-      shiftFrom(*tx.track(audio[static_cast<std::size_t>(index)]), at, cb.length, kNoId);
+    for (const Id track : touched) {
+      shiftFrom(*tx.track(track), at, cb.length, kNoId);
     }
   }
   std::map<Id, Id> groups;
@@ -627,10 +659,26 @@ std::vector<Id> pasteClips(Transaction& tx, const Clipboard& cb, Id firstTrack, 
       }
       c.linkGroup = it->second;
     }
-    const int index = base + item.trackOffset;
-    created.push_back(addClip(tx, audio[static_cast<std::size_t>(index)], c));
+    created.push_back(addClip(tx, target(item), c));
   }
   return created;
+}
+
+}  // namespace
+
+std::vector<Id> pasteClips(Transaction& tx, const Clipboard& cb, Id firstTrack, Flicks at,
+                           bool ripple) {
+  if (cb.empty()) {
+    return {};
+  }
+  // A trilha clicada dá a primeira do seu tipo; o outro tipo começa na
+  // primeira trilha dele.
+  const auto lanes = laneTracks(tx.project());
+  std::array<int, kLanes> base{};
+  for (std::size_t lane = 0; lane < kLanes; ++lane) {
+    base[lane] = std::max(0, ordinal(lanes[lane], firstTrack));
+  }
+  return pasteAt(tx, cb, base, at, ripple);
 }
 
 std::vector<Id> duplicateClips(Transaction& tx, std::span<const Id> selection) {
@@ -639,22 +687,25 @@ std::vector<Id> duplicateClips(Transaction& tx, std::span<const Id> selection) {
   if (cb.empty()) {
     return {};
   }
-  const std::vector<Id> clips = withLinked(p, selection);
-  const std::vector<Id> audio = audioTracks(p);
+  const auto lanes = laneTracks(p);
   Flicks end = 0;
-  int minOrd = std::numeric_limits<int>::max();
-  for (const Id id : clips) {
+  std::array<int, kLanes> base{};
+  base.fill(std::numeric_limits<int>::max());
+  for (const Id id : withLinked(p, selection)) {
     Id track = kNoId;
     p.findClip(id, &track, nullptr);
-    const int ord = audioOrdinal(audio, track);
+    const Clip* c = p.clip(id);
+    const int ord = ordinal(lanes[laneOf(*c)], track);
     if (ord >= 0) {
-      minOrd = std::min(minOrd, ord);
-      end = std::max(end, p.clip(id)->end());
+      base[laneOf(*c)] = std::min(base[laneOf(*c)], ord);
+      end = std::max(end, c->end());
     }
   }
-  return pasteClips(tx, cb, audio[static_cast<std::size_t>(minOrd)], end, false);
+  for (int& b : base) {
+    b = b == std::numeric_limits<int>::max() ? 0 : b;
+  }
+  return pasteAt(tx, cb, base, end, false);
 }
-
 // --- Plugins ------------------------------------------------------------------
 
 Id insertPlugin(Transaction& tx, Id track, std::size_t index, PluginSlot slot) {

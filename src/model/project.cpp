@@ -40,6 +40,18 @@ bool parseCurve(const char* name, CurveShape* out) noexcept {
   return false;
 }
 
+const char* clipKindName(ClipKind kind) noexcept {
+  switch (kind) {
+    case ClipKind::Audio:
+      return "audio";
+    case ClipKind::Midi:
+      return "midi";
+    case ClipKind::Video:
+      return "video";
+  }
+  return "audio";
+}
+
 const char* trackKindName(TrackKind kind) noexcept {
   switch (kind) {
     case TrackKind::Audio:
@@ -84,15 +96,40 @@ bool parseAutomationMode(const char* name, AutomationMode* out) noexcept {
   return false;
 }
 
-const MediaStream* Media::audioStream(int n) const noexcept {
+namespace {
+
+const MediaStream* nthStream(const std::vector<MediaStream>& streams, MediaStream::Kind kind,
+                             int n) noexcept {
   int seen = 0;
   for (const MediaStream& s : streams) {
-    if (s.kind == MediaStream::Kind::Audio) {
+    if (s.kind == kind) {
       if (seen == n) {
         return &s;
       }
       ++seen;
     }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+const MediaStream* Media::audioStream(int n) const noexcept {
+  return nthStream(streams, MediaStream::Kind::Audio, n);
+}
+
+const MediaStream* Media::videoStream(int n) const noexcept {
+  return nthStream(streams, MediaStream::Kind::Video, n);
+}
+
+const MediaStream* Media::clipStream(const Clip& c) const noexcept {
+  switch (c.kind) {
+    case ClipKind::Audio:
+      return audioStream(c.stream);
+    case ClipKind::Video:
+      return videoStream(c.stream);
+    case ClipKind::Midi:
+      break;
   }
   return nullptr;
 }

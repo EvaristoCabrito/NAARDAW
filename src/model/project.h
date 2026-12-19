@@ -55,13 +55,15 @@ struct MidiNote {
   friend bool operator==(const MidiNote&, const MidiNote&) = default;
 };
 
-enum class ClipKind : std::uint8_t { Audio, Midi };
+// Video: só em trilhas de vídeo (etapa 6); os outros, em trilhas de áudio.
+enum class ClipKind : std::uint8_t { Audio, Midi, Video };
+const char* clipKindName(ClipKind kind) noexcept;
 
 struct Clip {
   Id id = kNoId;
   ClipKind kind = ClipKind::Audio;
   Id media = kNoId;  // Midi: kNoId
-  int stream = 0;    // índice entre os fluxos de áudio do arquivo
+  int stream = 0;    // índice entre os fluxos do tipo do clip (áudio ou vídeo) no arquivo
   Flicks start = 0;
   Flicks length = 0;
   Flicks sourceOffset = 0;
@@ -222,10 +224,13 @@ struct Track {
 struct MediaStream {
   enum class Kind : std::uint8_t { Audio, Video };
   Kind kind = Kind::Audio;
-  int index = 0;  // índice do fluxo no arquivo
-  int sampleRate = 0;
+  int index = 0;       // índice do fluxo no arquivo
+  int sampleRate = 0;  // áudio
   int channels = 0;
   Flicks duration = 0;
+  int width = 0;  // vídeo (0 em fluxos lidos de projetos do formato 3)
+  int height = 0;
+  Rational frameRate{0, 1};
 
   friend bool operator==(const MediaStream&, const MediaStream&) = default;
 };
@@ -242,6 +247,10 @@ struct Media {
 
   // n-ésimo fluxo de áudio, ou nullptr.
   const MediaStream* audioStream(int n) const noexcept;
+  // n-ésimo fluxo de vídeo, ou nullptr.
+  const MediaStream* videoStream(int n) const noexcept;
+  // Fluxo do clip (de áudio ou de vídeo, pelo tipo), ou nullptr.
+  const MediaStream* clipStream(const Clip& c) const noexcept;
   friend bool operator==(const Media&, const Media&) = default;
 };
 
@@ -288,7 +297,8 @@ struct Project {
   // 2: controladores MIDI nos slots de plugin ("midi"; etapa 3, D-052).
   // 3: clips MIDI, entrada e armar das trilhas, modos de gravação da
   //    automação (etapa 5).
-  static constexpr int kFormat = 3;
+  // 4: clips de vídeo; fluxos de vídeo com tamanho e taxa de quadros (etapa 6).
+  static constexpr int kFormat = 4;
 
   ProjectSettings settings;
   std::vector<Media> media;

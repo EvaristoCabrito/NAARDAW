@@ -19,6 +19,8 @@ inline constexpr Flicks kMinClipLength = kFlicksPerSecond / 1000;
 
 // --- Trilhas ------------------------------------------------------------------
 
+// O índice fica dentro do grupo do tipo: as trilhas de vídeo vêm antes das
+// outras.
 Id addTrack(Transaction& tx, TrackKind kind, std::string name, std::size_t index);
 // Apaga as trilhas. Quem mandava para um barramento apagado passa a mandar
 // para o master; envios para ele somem.
@@ -60,7 +62,7 @@ void unlinkClips(Transaction& tx, std::span<const Id> clips);
 
 struct Clipboard {
   struct Item {
-    int trackOffset = 0;  // em trilhas de áudio, a partir da primeira copiada
+    int trackOffset = 0;  // nas trilhas do tipo do clip, a partir da primeira copiada
     Clip clip;            // start relativo ao início da cópia
   };
   std::vector<Item> items;
@@ -69,7 +71,8 @@ struct Clipboard {
 };
 
 Clipboard copyClips(const Project& project, std::span<const Id> clips);
-// Cola a partir da trilha de áudio `firstTrack` no instante `at`. Ripple: abre
+// Cola a partir da trilha `firstTrack` no instante `at` (os clips do outro tipo,
+// a partir da primeira trilha desse tipo). Ripple: abre
 // espaço empurrando os clips a partir de `at` nas trilhas atingidas.
 std::vector<Id> pasteClips(Transaction& tx, const Clipboard& clipboard, Id firstTrack, Flicks at,
                            bool ripple);
