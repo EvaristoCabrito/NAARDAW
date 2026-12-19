@@ -38,9 +38,13 @@ Id firstAudioTrack(const model::Project& p) {
   return kNoId;
 }
 
-bool isAudioTrack(const model::Project& p, Id id) {
+bool isTrackOf(const model::Project& p, Id id, model::TrackKind kind) {
   const model::Track* t = p.findTrack(id);
-  return t != nullptr && t->kind == model::TrackKind::Audio;
+  return t != nullptr && t->kind == kind;
+}
+
+bool isAudioTrack(const model::Project& p, Id id) {
+  return isTrackOf(p, id, model::TrackKind::Audio);
 }
 
 std::string nextTrackName(const model::Project& p, model::TrackKind kind) {
@@ -48,7 +52,79 @@ std::string nextTrackName(const model::Project& p, model::TrackKind kind) {
   for (const model::Track& t : p.tracks) {
     n += t.kind == kind ? 1 : 0;
   }
-  return (kind == model::TrackKind::Bus ? "Barramento " : "Áudio ") + std::to_string(n);
+  const char* base = "Áudio ";
+  if (kind == model::TrackKind::Bus) {
+    base = "Barramento ";
+  } else if (kind == model::TrackKind::Video) {
+    base = "Vídeo ";
+  }
+  return base + std::to_string(n);
+}
+
+// Trilhas de destino de uma mídia: as dadas, se são do tipo; senão, criadas
+// quando precisar (a de áudio logo depois de `after`, a de vídeo no fim das de
+// vídeo).
+struct Targets {
+  Id audio = kNoId;
+  Id video = kNoId;
+};
+
+// Clips da mídia a partir de `at`: o vídeo na trilha de vídeo e o áudio na de
+// áudio, vinculados quando há os dois (seção 4).
+std::vector<Id> addMediaClips(Session& s, model::Transaction& tx, Id media, Targets* targets,
+                              Id after, const std::string& name, Flicks at) {
+  std::vector<Id> clips;
+  const model::Media* m = s.project().findMedia(media);
+  if (m == nullptr) {
+    return clips;
+  }
+  const model::MediaStream* video = m->videoStream(0);
+  const model::MediaStream* audio = m->audioStream(0);
+  const Id link = video != nullptr && audio != nullptr ? tx.newId() : kNoId;
+  if (video != nullptr && video->frameRate.num > 0 && video->frameRate.den > 0 &&
+      video->width > 0 && video->height > 0) {
+    // O primeiro vídeo do projeto define a grade de quadros e o tamanho
+    // (o preview mostra um quadro do projeto por vez; seção 9).
+    const bool firstVideo = std::none_of(
+        s.project().tracks.begin(), s.project().tracks.end(), [](const model::Track& t) {
+          return t.kind == model::TrackKind::Video && !t.clips.empty();
+        });
+    if (firstVideo) {
+      model::ProjectSettings& ps = tx.settings();
+      ps.frameRate = video->frameRate;
+      ps.width = video->width;
+      ps.height = video->height;
+    }
+  }
+  if (video != nullptr) {
+    if (targets->video == kNoId) {
+      targets->video = edits::addTrack(tx, model::TrackKind::Video,
+                                       nextTrackName(s.project(), model::TrackKind::Video),
+                                       s.project().tracks.size());
+    }
+    model::Clip c;
+    c.kind = model::ClipKind::Video;
+    c.media = media;
+    c.start = at;
+    c.length = video->duration > 0 ? video->duration : m->duration;
+    c.linkGroup = link;
+    clips.push_back(edits::addClip(tx, targets->video, c));
+  }
+  if (audio != nullptr) {
+    if (targets->audio == kNoId) {
+      const int afterIndex = s.project().trackIndex(after);
+      targets->audio = edits::addTrack(
+          tx, model::TrackKind::Audio, name,
+          afterIndex >= 0 ? static_cast<std::size_t>(afterIndex) + 1 : s.project().tracks.size());
+    }
+    model::Clip c;
+    c.media = media;
+    c.start = at;
+    c.length = audio->duration > 0 ? audio->duration : m->duration;
+    c.linkGroup = link;
+    clips.push_back(edits::addClip(tx, targets->audio, c));
+  }
+  return clips;
 }
 
 }  // namespace
@@ -98,9 +174,15 @@ void paste(Session& s, EditorState& e) {
   }
   std::vector<Id> pasted;
   s.edit("Colar", [&](model::Transaction& tx) {
-    Id track =
-        isAudioTrack(s.project(), e.selectedTrack) ? e.selectedTrack : firstAudioTrack(s.project());
-    if (track == kNoId) {
+    Id track = isAudioTrack(s.project(), e.selectedTrack) ||
+                       isTrackOf(s.project(), e.selectedTrack, model::TrackKind::Video)
+                   ? e.selectedTrack
+                   : firstAudioTrack(s.project());
+    const bool onlyVideo = std::all_of(e.clipboard.items.begin(), e.clipboard.items.end(),
+                                       [](const model::edits::Clipboard::Item& item) {
+                                         return item.clip.kind == model::ClipKind::Video;
+                                       });
+    if (track == kNoId && !onlyVideo) {
       track = edits::addTrack(tx, model::TrackKind::Audio,
                               nextTrackName(s.project(), model::TrackKind::Audio),
                               s.project().tracks.size());
@@ -302,7 +384,9 @@ std::vector<Id> importFiles(Session& s, EditorState& e,
                             std::string* errors) {
   std::vector<Id> clips;
   s.edit("Importar", [&](model::Transaction& tx) {
-    Id target = isAudioTrack(s.project(), track) ? track : kNoId;
+    Targets targets;
+    targets.audio = isAudioTrack(s.project(), track) ? track : kNoId;
+    targets.video = isTrackOf(s.project(), track, model::TrackKind::Video) ? track : kNoId;
     Flicks pos = std::max<Flicks>(0, at);
     for (const std::filesystem::path& f : files) {
       std::string error;
@@ -311,21 +395,12 @@ std::vector<Id> importFiles(Session& s, EditorState& e,
         *errors += platform::toUtf8(f.filename().wstring()) + ": " + error + "\n";
         continue;
       }
-      if (target == kNoId) {
-        target = edits::addTrack(tx, model::TrackKind::Audio, platform::toUtf8(f.stem().wstring()),
-                                 track != kNoId && s.project().trackIndex(track) >= 0
-                                     ? static_cast<std::size_t>(s.project().trackIndex(track)) + 1
-                                     : s.project().tracks.size());
-      }
-      const model::Media* m = s.project().findMedia(media);
-      model::Clip c;
-      c.media = media;
-      c.start = pos;
-      c.length = m->duration;
-      clips.push_back(edits::addClip(tx, target, c));
-      pos += m->duration;
+      const std::vector<Id> added =
+          addMediaClips(s, tx, media, &targets, track, platform::toUtf8(f.stem().wstring()), pos);
+      clips.insert(clips.end(), added.begin(), added.end());
+      pos += s.project().findMedia(media)->duration;
     }
-    e.selectedTrack = target;
+    e.selectedTrack = targets.audio != kNoId ? targets.audio : targets.video;
   });
   if (!clips.empty()) {
     e.selectedClips = clips;
@@ -338,25 +413,20 @@ Id placeMedia(Session& s, EditorState& e, Id media, Id track, Flicks at) {
   if (m == nullptr) {
     return kNoId;
   }
-  Id clip = kNoId;
+  std::vector<Id> clips;
   s.edit("Pôr mídia", [&](model::Transaction& tx) {
-    Id target = isAudioTrack(s.project(), track) ? track : kNoId;
-    if (target == kNoId) {
-      target = edits::addTrack(tx, model::TrackKind::Audio,
-                               nextTrackName(s.project(), model::TrackKind::Audio),
-                               s.project().tracks.size());
-    }
-    model::Clip c;
-    c.media = media;
-    c.start = std::max<Flicks>(0, at);
-    c.length = m->duration;
-    clip = edits::addClip(tx, target, c);
-    e.selectedTrack = target;
+    Targets targets;
+    targets.audio = isAudioTrack(s.project(), track) ? track : kNoId;
+    targets.video = isTrackOf(s.project(), track, model::TrackKind::Video) ? track : kNoId;
+    clips =
+        addMediaClips(s, tx, media, &targets, kNoId,
+                      nextTrackName(s.project(), model::TrackKind::Audio), std::max<Flicks>(0, at));
+    e.selectedTrack = targets.audio != kNoId ? targets.audio : targets.video;
   });
-  if (clip != kNoId) {
-    e.selectedClips = {clip};
+  if (!clips.empty()) {
+    e.selectedClips = clips;
   }
-  return clip;
+  return clips.empty() ? kNoId : clips.front();
 }
 
 bool isImportable(const std::filesystem::path& file) {
@@ -364,8 +434,8 @@ bool isImportable(const std::filesystem::path& file) {
   std::transform(ext.begin(), ext.end(), ext.begin(),
                  [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
   for (const wchar_t* e :
-       {L".wav", L".w64", L".aif", L".aiff", L".flac", L".mp3", L".m4a", L".aac", L".mp4", L".mov",
-        L".ogg", L".oga", L".opus", L".mka", L".mkv", L".webm"}) {
+       {L".wav", L".w64", L".aif", L".aiff", L".flac", L".mp3", L".m4a", L".aac", L".mp4", L".m4v",
+        L".mov", L".ogg", L".oga", L".opus", L".mka", L".mkv", L".webm"}) {
     if (ext == e) {
       return true;
     }

@@ -107,13 +107,18 @@ int TimelineView::rowAt(float y) const {
   return -1;
 }
 
-int TimelineView::audioIndex(const model::Project& p, Id track) const {
+int TimelineView::laneIndex(const model::Project& p, Id track) const {
+  const model::Track* target = p.findTrack(track);
+  if (target == nullptr ||
+      (target->kind != model::TrackKind::Audio && target->kind != model::TrackKind::Video)) {
+    return -1;
+  }
   int n = 0;
   for (const model::Track& t : p.tracks) {
     if (t.id == track) {
-      return t.kind == model::TrackKind::Audio ? n : -1;
+      return n;
     }
-    n += t.kind == model::TrackKind::Audio ? 1 : 0;
+    n += t.kind == target->kind ? 1 : 0;
   }
   return -1;
 }
@@ -126,7 +131,7 @@ TimelineView::Hit TimelineView::hitClip(const Session& s, ImVec2 p) const {
   }
   const Row& row = rows_[static_cast<std::size_t>(ri)];
   const model::Track* t = s.project().findTrack(row.track);
-  if (t == nullptr || !row.audio) {
+  if (t == nullptr || !row.clips) {
     return h;
   }
   const float k = scale();
@@ -167,7 +172,7 @@ bool TimelineView::hitTest(ImVec2 point, Flicks* time, Id* track) const {
   }
   *time = std::max<Flicks>(0, timeAt(point.x));
   const int ri = rowAt(point.y);
-  *track = ri >= 0 && rows_[static_cast<std::size_t>(ri)].audio
+  *track = ri >= 0 && rows_[static_cast<std::size_t>(ri)].clips
                ? rows_[static_cast<std::size_t>(ri)].track
                : kNoId;
   return true;
@@ -210,17 +215,25 @@ void TimelineView::draw(Session& s, EditorState& e, bool* open) {
   }
 
   const float th = trackHeight_ * k;
+  // Trilhas de vídeo primeiro (o modelo as mantém antes das outras), depois
+  // áudio e barramentos; o master fica no mixer.
+  const auto shown = [](const model::Track& t) {
+    return t.kind == model::TrackKind::Audio || t.kind == model::TrackKind::Bus ||
+           t.kind == model::TrackKind::Video;
+  };
   int count = 0;
   for (const model::Track& t : s.project().tracks) {
-    count += t.kind == model::TrackKind::Audio || t.kind == model::TrackKind::Bus ? 1 : 0;
+    count += shown(t) ? 1 : 0;
   }
   const float contentH = static_cast<float>(count) * th + th;  // espaço para soltar abaixo
   scrollY_ = std::clamp(scrollY_, 0.0f, std::max(0.0f, contentH - (lanesMax_.y - lanesMin_.y)));
   rows_.clear();
   float y = lanesMin_.y - scrollY_;
   for (const model::Track& t : s.project().tracks) {
-    if (t.kind == model::TrackKind::Audio || t.kind == model::TrackKind::Bus) {
-      rows_.push_back({t.id, y, t.kind == model::TrackKind::Audio});
+    if (shown(t)) {
+      rows_.push_back({t.id, y,
+                       t.kind == model::TrackKind::Audio || t.kind == model::TrackKind::Video,
+                       t.kind == model::TrackKind::Video});
       y += th;
     }
   }
@@ -292,6 +305,10 @@ void TimelineView::drawToolbar(Session& s, EditorState& e) {
   ImGui::SameLine();
   if (ImGui::Button("+ Barramento")) {
     actions::addTrack(s, e, model::TrackKind::Bus);
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Vídeo")) {
+    actions::addTrack(s, e, model::TrackKind::Video);
   }
   ImGui::SameLine();
   ImGui::Checkbox("Grade", &e.snap);
@@ -380,6 +397,7 @@ void TimelineView::drawRuler(Session& s, EditorState& e, ImDrawList* dl) {
                         ImVec2(xAt(std::max(loopFrom_, t)), b.y), IM_COL32(90, 140, 220, 90));
     } else if (!s.playing()) {
       s.locate(t);  // arrastar o cursor parado
+      s.scrub(t);   // só com o scrub de áudio ligado nas configurações
     }
   }
   if (rulerLoopDrag_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
@@ -541,6 +559,9 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
     if (t->kind == model::TrackKind::Bus) {
       dl->AddRectFilled(ImVec2(hMin.x, r.y), ImVec2(hMin.x + 4 * k, r.y + th - 1),
                         IM_COL32(200, 150, 70, 255));
+    } else if (t->kind == model::TrackKind::Video) {
+      dl->AddRectFilled(ImVec2(hMin.x, r.y), ImVec2(hMin.x + 4 * k, r.y + th - 1),
+                        IM_COL32(170, 110, 210, 255));
     }
     ImGui::SetCursorScreenPos(ImVec2(hMin.x, r.y));
     ImGui::SetNextItemAllowOverlap();
@@ -574,7 +595,7 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
         ImGui::EndPopup();
         ImGui::OpenPopup("renomear");
       } else {
-        if (ImGui::BeginMenu("Saída")) {
+        if (t->kind != model::TrackKind::Video && ImGui::BeginMenu("Saída")) {
           const Id track = t->id;
           if (ImGui::MenuItem("Master", nullptr, t->output == kNoId)) {
             s.edit("Saída", [&](model::Transaction& tx) { edits::setOutput(tx, track, kNoId); });
@@ -633,7 +654,9 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
     }
     const float bw = ImGui::GetFrameHeight();
     const bool audioTrack = t->kind == model::TrackKind::Audio;
-    float bx = hMax.x - static_cast<float>(audioTrack ? 5 : 3) * (bw + 2 * k) - 4 * k;
+    const bool videoTrack = t->kind == model::TrackKind::Video;
+    const int buttons = audioTrack ? 5 : videoTrack ? 1 : 3;
+    float bx = hMax.x - static_cast<float>(buttons) * (bw + 2 * k) - 4 * k;
     const auto toggle = [&](const char* label, bool on, ImU32 color) {
       ImGui::SetCursorScreenPos(ImVec2(bx, r.y + 4 * k + ImGui::GetTextLineHeight()));
       if (on) {
@@ -648,6 +671,13 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
     };
     if (toggle("M", t->mute, IM_COL32(200, 120, 40, 255))) {
       actions::toggleMute(s, t->id);
+    }
+    if (videoTrack && ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Esconder a trilha no preview");
+    }
+    if (videoTrack) {
+      ImGui::PopID();
+      continue;
     }
     if (toggle("S", t->solo, IM_COL32(200, 180, 40, 255))) {
       actions::toggleSolo(s, t->id);
@@ -713,7 +743,7 @@ void TimelineView::drawClips(Session& s, EditorState& e, ImDrawList* dl) {
     moving = edits::withLinked(p, e.selectedClips);
   }
   for (const Row& r : rows_) {
-    if (!r.audio || r.y > lanesMax_.y || r.y + th < lanesMin_.y) {
+    if (!r.clips || r.y > lanesMax_.y || r.y + th < lanesMin_.y) {
       continue;
     }
     const model::Track* t = p.findTrack(r.track);
@@ -740,15 +770,32 @@ void TimelineView::drawClips(Session& s, EditorState& e, ImDrawList* dl) {
   }
   // Fantasmas do arrasto.
   if (drag_ == DragKind::Move) {
+    // Como edits::moveClips: um deslocamento só para todos, que para na
+    // primeira e na última trilha do tipo de cada clip.
+    const auto lanesOf = [&](bool video) {
+      return static_cast<int>(std::count_if(
+          rows_.begin(), rows_.end(), [&](const Row& r) { return r.clips && r.video == video; }));
+    };
+    int delta = dragTrackDelta_;
+    for (const Id id : moving) {
+      Id trackId = kNoId;
+      std::size_t idx = 0;
+      if (p.findClip(id, &trackId, &idx)) {
+        const int ord = laneIndex(p, trackId);
+        const bool video = p.findTrack(trackId)->kind == model::TrackKind::Video;
+        delta = ord < 0 ? 0 : std::clamp(delta, -ord, lanesOf(video) - 1 - ord);
+      }
+    }
     for (const Id id : moving) {
       Id trackId = kNoId;
       std::size_t idx = 0;
       if (!p.findClip(id, &trackId, &idx)) {
         continue;
       }
-      const int target = audioIndex(p, trackId) + dragTrackDelta_;
+      const bool video = p.findTrack(trackId)->kind == model::TrackKind::Video;
+      const int target = laneIndex(p, trackId) + delta;
       for (const Row& r : rows_) {
-        if (r.audio && audioIndex(p, r.track) == target) {
+        if (r.clips && r.video == video && laneIndex(p, r.track) == target) {
           const model::Clip& c = *p.clip(id);
           drawClip(s, e, dl, c, r.y, std::max<Flicks>(0, c.start + dragDelta_), c.length, true);
         }
@@ -784,6 +831,26 @@ void TimelineView::drawClip(Session& s, EditorState& e, ImDrawList* dl, const mo
     drawMidi(dl, c, ImVec2(a.x, a.y + titleH), b, start);
     dl->PopClipRect();
     dl->AddRect(a, b, sel ? IM_COL32(210, 190, 250, 255) : IM_COL32(26, 22, 40, 255), 3.0f * k, 0,
+                sel ? 1.5f * k : 1.0f);
+    return;
+  }
+  if (c.kind == model::ClipKind::Video) {
+    std::string vtitle = mediaName(s.project(), c.media);
+    if (c.linkGroup != kNoId) {
+      vtitle += "  \xE2\x9B\x93";  // ⛓
+    }
+    dl->AddRectFilled(a, b, sel ? IM_COL32(112, 76, 132, 255) : IM_COL32(82, 56, 98, 255),
+                      3.0f * k);
+    if (online) {
+      drawThumbnails(s, dl, c, ImVec2(a.x, a.y + titleH), b, start);
+    } else {
+      dl->AddRectFilled(a, b, IM_COL32(90, 40, 40, 255), 3.0f * k);
+      dl->AddText(ImVec2(a.x + 4.0f * k, a.y + titleH), IM_COL32(255, 150, 140, 255),
+                  "mídia offline");
+    }
+    dl->AddText(ImVec2(a.x + 4.0f * k, a.y + 1.0f), IM_COL32(240, 230, 245, 255), vtitle.c_str());
+    dl->PopClipRect();
+    dl->AddRect(a, b, sel ? IM_COL32(220, 180, 240, 255) : IM_COL32(34, 20, 40, 255), 3.0f * k, 0,
                 sel ? 1.5f * k : 1.0f);
     return;
   }
@@ -891,6 +958,41 @@ void TimelineView::drawWaveform(Session& s, ImDrawList* dl, const model::Clip& c
   }
 }
 
+void TimelineView::drawThumbnails(Session& s, ImDrawList* dl, const model::Clip& c, ImVec2 a,
+                                  ImVec2 b, Flicks start) {
+  const float h = b.y - a.y;
+  if (h < 6.0f) {
+    return;
+  }
+  const model::Media* m = s.project().findMedia(c.media);
+  const model::MediaStream* st = m != nullptr ? m->clipStream(c) : nullptr;
+  if (st == nullptr || st->width <= 0 || st->height <= 0) {
+    return;
+  }
+  // Uma miniatura a cada w pixels do clip, presas ao começo do clip (não
+  // tremem ao rolar); só as visíveis são pedidas.
+  const float w =
+      std::max(8.0f, h * static_cast<float>(st->width) / static_cast<float>(st->height));
+  const float x0 = std::max(a.x, lanesMin_.x - w);
+  const float x1 = std::min(b.x, lanesMax_.x);
+  const float first = a.x + std::floor((x0 - a.x) / w) * w;
+  for (float x = first; x < x1; x += w) {
+    // A imagem mostra o quadro do começo da fatia.
+    const Flicks rel = std::max<Flicks>(timeAt(x) - start, 0);
+    const video::ThumbnailCache::Image img = s.thumbnail(c, c.sourceOffset + rel);
+    const ImVec2 p0(x, a.y);
+    const ImVec2 p1(std::min(x + w, b.x), b.y);
+    if (img.srv == nullptr) {
+      dl->AddRectFilled(p0, p1, IM_COL32(60, 44, 72, 255));
+      continue;
+    }
+    // Corta a última fatia em vez de espremer.
+    const float u1 = (p1.x - p0.x) / w;
+    const auto id = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(img.srv));
+    dl->AddImage(ImTextureRef(id), p0, p1, ImVec2(0, 0), ImVec2(u1, 1));
+  }
+}
+
 void TimelineView::drawMidi(ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b,
                             Flicks start) {
   if (c.notes.empty() || b.y - a.y < 4.0f) {
@@ -925,8 +1027,8 @@ void TimelineView::drawAutomation(Session& s, const EditorState& e, ImDrawList* 
   const float pad = 6.0f * k;
   for (const Row& r : rows_) {
     const model::Track* t = s.project().findTrack(r.track);
-    if (t == nullptr) {
-      continue;
+    if (t == nullptr || r.video) {
+      continue;  // vídeo não tem volume nem pan (opacidade: etapa 8)
     }
     const auto yOf = [&](double v) {
       return r.y + pad + static_cast<float>(1.0 - v) * (th - 2.0f * pad);
@@ -1110,7 +1212,10 @@ void TimelineView::handleLanes(Session& s, EditorState& e) {
         e.select(h.clip, false);
       }
       e.selectedTrack = h.track;
-      s.setKeyboardTrack(h.track);
+      if (const model::Track* ht = s.project().findTrack(h.track);
+          ht != nullptr && ht->kind == model::TrackKind::Audio) {
+        s.setKeyboardTrack(h.track);
+      }
       const model::Clip* hc = s.project().clip(h.clip);
       if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hc != nullptr &&
           hc->kind == model::ClipKind::Midi) {
@@ -1151,9 +1256,12 @@ void TimelineView::handleLanes(Session& s, EditorState& e) {
     const Flicks raw = timeAt(m.x) - timeAt(pressPos_.x);
     if (drag_ == DragKind::Move) {
       dragDelta_ = snap(s, e, c->start + raw) - c->start;
-      if (ri >= 0 && rows_[static_cast<std::size_t>(ri)].audio) {
-        dragTrackDelta_ = audioIndex(s.project(), rows_[static_cast<std::size_t>(ri)].track) -
-                          audioIndex(s.project(), pressTrack_);
+      // Só entre trilhas do mesmo tipo da que o clip pegado está.
+      const model::Track* from = s.project().findTrack(pressTrack_);
+      if (ri >= 0 && from != nullptr && rows_[static_cast<std::size_t>(ri)].clips &&
+          rows_[static_cast<std::size_t>(ri)].video == (from->kind == model::TrackKind::Video)) {
+        dragTrackDelta_ = laneIndex(s.project(), rows_[static_cast<std::size_t>(ri)].track) -
+                          laneIndex(s.project(), pressTrack_);
       }
     } else if (drag_ == DragKind::TrimStart) {
       dragDelta_ = snap(s, e, c->start + raw) - c->start;
@@ -1206,7 +1314,7 @@ void TimelineView::handleLanes(Session& s, EditorState& e) {
       menuClip_ = h.clip;
       ImGui::OpenPopup("clip_menu");
     } else {
-      menuTrack_ = ri >= 0 && rows_[static_cast<std::size_t>(ri)].audio
+      menuTrack_ = ri >= 0 && rows_[static_cast<std::size_t>(ri)].clips
                        ? rows_[static_cast<std::size_t>(ri)].track
                        : kNoId;
       menuTime_ = snap(s, e, timeAt(m.x));
@@ -1281,7 +1389,7 @@ void TimelineView::finishDrag(Session& s, EditorState& e) {
       }
       const float th = trackHeight_ * scale();
       for (const Row& r : rows_) {
-        if (!r.audio || r.y + th < y0 || r.y > y1) {
+        if (!r.clips || r.y + th < y0 || r.y > y1) {
           continue;
         }
         for (const model::Clip& c : s.project().findTrack(r.track)->clips) {
@@ -1394,11 +1502,16 @@ void TimelineView::laneMenu(Session& s, EditorState& e) {
   if (ImGui::MenuItem("Colar aqui", nullptr, false, !e.clipboard.empty())) {
     actions::paste(s, e);
   }
-  if (ImGui::MenuItem("Novo clip MIDI aqui", nullptr, false, menuTrack_ != kNoId)) {
+  const model::Track* mt = s.project().findTrack(menuTrack_);
+  if (ImGui::MenuItem("Novo clip MIDI aqui", nullptr, false,
+                      mt != nullptr && mt->kind == model::TrackKind::Audio)) {
     actions::addMidiClip(s, e, menuTrack_, menuTime_, 4);
   }
   if (ImGui::MenuItem("Nova trilha de áudio")) {
     actions::addTrack(s, e, model::TrackKind::Audio);
+  }
+  if (ImGui::MenuItem("Nova trilha de vídeo")) {
+    actions::addTrack(s, e, model::TrackKind::Video);
   }
   if (ImGui::MenuItem("Novo barramento")) {
     actions::addTrack(s, e, model::TrackKind::Bus);

@@ -117,8 +117,15 @@ void InspectorView::clipPanel(Session& s, EditorState& e) {
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("%s", m->path.c_str());
     }
-    if (const model::MediaStream* st = m->audioStream(c->stream)) {
-      ImGui::TextDisabled("%d Hz · %d canais", st->sampleRate, st->channels);
+    if (const model::MediaStream* st = m->clipStream(*c)) {
+      if (c->kind == model::ClipKind::Video) {
+        ImGui::TextDisabled("%d x %d · %.3f qps", st->width, st->height,
+                            st->frameRate.den > 0 ? static_cast<double>(st->frameRate.num) /
+                                                        static_cast<double>(st->frameRate.den)
+                                                  : 0.0);
+      } else {
+        ImGui::TextDisabled("%d Hz · %d canais", st->sampleRate, st->channels);
+      }
     }
     if (!s.mediaOnline(c->media)) {
       ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Mídia offline");
@@ -136,6 +143,17 @@ void InspectorView::clipPanel(Session& s, EditorState& e) {
     ImGui::Text("Clip MIDI · %zu notas", c->notes.size());
     if (ImGui::Button("Abrir no editor de notas")) {
       e.openNotes(c->id);
+    }
+    return;
+  }
+  if (c->kind == model::ClipKind::Video) {
+    // Opacidade, transformações e transições: etapa 8.
+    if (c->linkGroup != kNoId) {
+      if (ImGui::Button("Desvincular do áudio")) {
+        actions::unlinkSelection(s, e);
+      }
+    } else if (e.selectedClips.size() > 1 && ImGui::Button("Vincular a seleção")) {
+      actions::linkSelection(s, e);
     }
     return;
   }

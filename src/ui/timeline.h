@@ -48,8 +48,9 @@ class TimelineView {
   };
   struct Row {
     model::Id track = model::kNoId;
-    float y = 0.0f;  // topo, em coordenadas de tela
-    bool audio = true;
+    float y = 0.0f;      // topo, em coordenadas de tela
+    bool clips = true;   // trilha com clips (áudio ou vídeo)
+    bool video = false;  // trilha de vídeo (acima das de áudio)
   };
   struct Hit {
     model::Id clip = model::kNoId;
@@ -62,7 +63,9 @@ class TimelineView {
   Flicks snap(const Session& s, const EditorState& e, Flicks t) const;
   int rowAt(float y) const;
   Hit hitClip(const Session& s, ImVec2 p) const;
-  int audioIndex(const model::Project& p, model::Id track) const;
+  // Posição da trilha entre as do mesmo tipo de clip (áudio ou vídeo); -1 nas
+  // outras. Mover para outra trilha anda nessa ordem (edits::moveClips).
+  int laneIndex(const model::Project& p, model::Id track) const;
 
   void drawToolbar(Session& s, EditorState& e);
   void drawRuler(Session& s, EditorState& e, ImDrawList* dl);
@@ -74,6 +77,8 @@ class TimelineView {
   void drawWaveform(Session& s, ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b,
                     Flicks start);
   void drawMidi(ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b, Flicks start);
+  void drawThumbnails(Session& s, ImDrawList* dl, const model::Clip& c, ImVec2 a, ImVec2 b,
+                      Flicks start);
   void drawAutomation(Session& s, const EditorState& e, ImDrawList* dl);
   void drawScrollbar(Session& s);
   void handleLanes(Session& s, EditorState& e);

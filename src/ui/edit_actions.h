@@ -42,12 +42,14 @@ void toggleSolo(Session& s, model::Id track);
 void toggleArm(Session& s, model::Id track);
 void toggleMonitor(Session& s, model::Id track);
 
-// Importa os arquivos um depois do outro na trilha `track` (kNoId: uma trilha
-// de áudio nova) a partir de `at`. Devolve os clips novos; erros em *errors.
+// Importa os arquivos um depois do outro a partir de `at`: o áudio na trilha
+// `track` (se não é de áudio: numa trilha nova), o vídeo na trilha `track`
+// se é de vídeo (senão, numa nova acima das de áudio); áudio e vídeo do mesmo
+// arquivo ficam vinculados. Devolve os clips novos; erros em *errors.
 std::vector<model::Id> importFiles(Session& s, EditorState& e,
                                    const std::vector<std::filesystem::path>& files, model::Id track,
                                    Flicks at, std::string* errors);
-// Põe a mídia do projeto na trilha (kNoId: nova) em `at`.
+// Põe a mídia do projeto em `at`, como importFiles. Devolve o primeiro clip.
 model::Id placeMedia(Session& s, EditorState& e, model::Id media, model::Id track, Flicks at);
 
 // Extensões que a importação aceita (minúsculas, com ponto).
