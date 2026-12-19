@@ -85,7 +85,8 @@ bool lumaOf(IMFSample* sample, int width, int height, double t, std::ofstream& c
   } else {
     buffer->Unlock();
   }
-  csv << std::format("{:.9f},{:.5f}\n", t, count > 0 ? sum / (255.0 * count) : 0.0);
+  csv << std::format("{:.9f},{:.5f}\n", t,
+                     count > 0 ? sum / (255.0 * static_cast<double>(count)) : 0.0);
   return true;
 }
 
