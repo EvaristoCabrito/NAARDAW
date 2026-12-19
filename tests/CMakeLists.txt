@@ -33,6 +33,18 @@ target_link_libraries(naar_unit_tests PRIVATE version)
 add_dependencies(naar_unit_tests naar naar-scan naar-plughost)
 add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)
 
+# --- Vídeo (etapa 6): decodificação, cache, preview e sincronia --------------
+# Medem tempo real (seek, quadros perdidos): rodam sozinhos.
+add_executable(naar_video_tests
+  unit/main.cpp
+  video/video_support.h video/video_support.cpp
+  video/video_test.cpp)
+target_link_libraries(naar_video_tests PRIVATE naar_rtcheck naar_core naar_platform naar_audio
+  naar_video naar_studio naar_testmedia naar_test_support doctest::doctest)
+naar_target_defaults(naar_video_tests)
+add_test(NAME video COMMAND naar_video_tests --no-intro --duration=true)
+set_tests_properties(video PROPERTIES RUN_SERIAL TRUE)
+
 # --- Testes de integração: o naar.exe de verdade ----------------------------
 add_test(NAME integration.startup
   COMMAND ${CMAKE_COMMAND}
@@ -80,11 +92,15 @@ add_test(NAME integration.crash_dump
 
 # Critério 5 da etapa 2: matar o processo durante a edição e recuperar.
 add_executable(naar_recovery_test integration/recovery_test.cpp)
-target_link_libraries(naar_recovery_test PRIVATE naar_test_support)
+target_link_libraries(naar_recovery_test PRIVATE naar_test_support naar_testmedia)
 naar_target_defaults(naar_recovery_test)
 add_test(NAME integration.recovery
   COMMAND naar_recovery_test $<TARGET_FILE:naar>
     ${CMAKE_CURRENT_BINARY_DIR}/integration/recovery-$<CONFIG>)
+# Etapa 6: o mesmo com um vídeo (clips vinculados, preview e miniaturas na janela).
+add_test(NAME integration.recovery_video
+  COMMAND naar_recovery_test $<TARGET_FILE:naar>
+    ${CMAKE_CURRENT_BINARY_DIR}/integration/recovery-video-$<CONFIG> --video)
 # Critério 1 da etapa 2: 32 trilhas tocando com carga do callback < 10%.
 add_test(NAME integration.bench_audio32
   COMMAND ${CMAKE_COMMAND}

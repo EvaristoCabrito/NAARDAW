@@ -1,7 +1,10 @@
 // Critério 5 da etapa 2: matar o processo durante a edição e reabrir recupera
 // o salvamento automático.
 //
-//   naar_recovery_test <naar.exe> <pasta de trabalho>
+//   naar_recovery_test <naar.exe> <pasta de trabalho> [--video]
+//
+// Com --video (etapa 6) a mídia é um vídeo com áudio: a importação cria os
+// clips vinculados e a janela desenha o preview e as miniaturas enquanto edita.
 //
 // 1. Abre o naar.exe com --test-edits: ele aplica edições (importar, cortar,
 //    mover, volume, barramento com envio, automação, fade, ganho), força o
@@ -22,6 +25,7 @@
 #include <string>
 #include <thread>
 
+#include "gen_media/video_media.h"
 #include "render_support.h"
 
 namespace fs = std::filesystem;
@@ -51,20 +55,34 @@ std::wstring quote(const fs::path& p) {
 
 int wmain(int argc, wchar_t** argv) {
   if (argc < 3) {
-    std::fprintf(stderr, "uso: naar_recovery_test <naar.exe> <pasta>\n");
+    std::fprintf(stderr, "uso: naar_recovery_test <naar.exe> <pasta> [--video]\n");
     return 2;
   }
+  const bool video = argc >= 4 && std::wstring(argv[3]) == L"--video";
   const fs::path exe = argv[1];
   const fs::path work = argv[2];
   std::error_code ec;
   fs::remove_all(work, ec);
   fs::create_directories(work);
   const fs::path data = work / "dados";
-  const fs::path wav = work / "tom.wav";
+  const fs::path wav = work / (video ? "video.mp4" : "tom.wav");
   const fs::path ready = work / "pronto.json";
   const fs::path report = work / "recuperado.json";
-  naartest::writeWavPcm(wav, naartest::sine(std::size_t{48000} * 3, 330.0, 48000.0, 0.5f), 48000,
-                        24);
+  if (video) {
+    naar::testmedia::VideoSpec spec;
+    spec.width = 1280;
+    spec.height = 720;
+    spec.fpsNum = 30;
+    spec.seconds = 3.0;
+    std::string error;
+    if (!naar::testmedia::writeVideo(wav, spec, &error)) {
+      std::fprintf(stderr, "o vídeo de teste não foi gravado: %s\n", error.c_str());
+      return 1;
+    }
+  } else {
+    naartest::writeWavPcm(wav, naartest::sine(std::size_t{48000} * 3, 330.0, 48000.0, 0.5f), 48000,
+                          24);
+  }
 
   // 1 e 2: editar, esperar o salvamento automático, matar.
   PROCESS_INFORMATION pi{};
