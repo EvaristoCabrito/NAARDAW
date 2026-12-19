@@ -176,10 +176,12 @@ function(check_vlc file video)
     endif()
   endif()
   message(STATUS "${file} no VLC: ${got_frames} quadros, ${got_samples} amostras")
-  # O VLC desconta o atraso do codificador pela lista de edição ou não; nunca
-  # falta áudio.
+  # O VLC desconta o atraso do codificador pela lista de edição ou não. Ele
+  # toca em tempo real e pode descartar um bloco do áudio (no CI, 788
+  # amostras do H.264); mais que um bloco de AAC (1024) não falta. A contagem
+  # exata é a do FFmpeg (export_sync) e a do Media Foundation.
   math(EXPR extra "${got_samples} - ${samples}")
-  if(extra LESS -64 OR extra GREATER 4096)
+  if(extra LESS -1024 OR extra GREATER 4096)
     message(FATAL_ERROR "${file} no VLC: ${got_samples} amostras (exportadas ${samples})")
   endif()
   if(video AND NOT got_frames EQUAL frames)
