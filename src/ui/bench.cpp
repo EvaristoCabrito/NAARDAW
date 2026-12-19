@@ -4,6 +4,7 @@
 #include <ole2.h>
 #include <yyjson.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <string>
@@ -11,6 +12,7 @@
 
 #include "core/log.h"
 #include "platform/win/files.h"
+#include "platform/win/d3d11_device.h"
 #include "platform/win/null_audio_device.h"
 #include "platform/win/paths.h"
 #include "platform/win/process_stats.h"
@@ -46,6 +48,18 @@ int runBench(const BenchOptions& options, const fs::path& dataDir) {
     for (const model::Track& t : session.project().tracks) {
       clips += t.clips.size();
     }
+    // Vídeo: o mesmo dispositivo que a janela criaria, sem cadeia de troca.
+    platform::GraphicsDevice gfx;
+    const bool video = exitCode == 0 && session.hasVideo();
+    if (video) {
+      if (gfx.create()) {
+        session.setGraphics(&gfx);
+        session.video().setQuality(static_cast<video::Quality>(options.videoQuality));
+      } else {
+        log::error("--bench: sem Direct3D 11 para o vídeo");
+        exitCode = 5;
+      }
+    }
     double prepareMs = 0.0;
     double playedSeconds = 0.0;
     audio::Engine::LoadStats load;
@@ -63,6 +77,19 @@ int runBench(const BenchOptions& options, const fs::path& dataDir) {
     }
     if (exitCode == 0) {
       session.locate(0);
+      if (video) {
+        // Como na interface: parado no cursor, o quadro dele e os seguintes
+        // já estão decodificados quando o play chega.
+        const Flicks lastAhead = framesToFlicks(video::VideoPlayer::kReadAhead - 1,
+                                                session.project().settings.frameRate);
+        const auto videoUntil = Clock::now() + std::chrono::seconds(10);
+        while (!(session.video().ready(0) && session.video().ready(lastAhead)) &&
+               Clock::now() < videoUntil) {
+          session.tick();
+          session.video().present(0, false);
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+      }
       session.play();
       // Espera a pré-carga do disco antes de medir: o critério é tocar, não abrir.
       const auto waitUntil = Clock::now() + std::chrono::seconds(10);
@@ -72,14 +99,63 @@ int runBench(const BenchOptions& options, const fs::path& dataDir) {
       }
       session.engine().resetLoadStats();
       device->stats().reset();
+      session.video().resetStats();
       const std::uint64_t underrunsBefore = session.engine().diskUnderruns();
       const platform::ProcessSample start = platform::sampleProcess();
       const auto playStart = Clock::now();
       const auto playEnd = playStart + std::chrono::seconds(options.seconds);
-      while (Clock::now() < playEnd) {
+      // Com vídeo: 60 Hz, como o vsync da janela; sem: 30 Hz (seção 10).
+      const auto period = std::chrono::nanoseconds(video ? 1'000'000'000 / 60 : 33'000'000);
+      HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                            TIMER_ALL_ACCESS);
+      std::uint64_t frames = 0;
+      std::uint64_t pending = 0;
+      int maxDecoders = 0;
+      int hardwareDecoders = 0;
+      std::uint64_t cacheBytes = 0;
+      std::uint64_t cacheBudget = 0;
+      // Quadros da grade do projeto que nenhum vsync mostrou (o relógio andou
+      // dois quadros entre dois vsyncs), mesmo estando no cache.
+      std::uint64_t skipped = 0;
+      std::int64_t lastFrame = -1;
+      for (auto next = playStart; Clock::now() < playEnd;) {
+        next += period;
         session.tick();  // grafos devolvidos, como a interface faria
-        std::this_thread::sleep_for(std::chrono::milliseconds(33));
+        if (video) {
+          // O quadro do "vblank" agendado, como a janela faz com o do DWM.
+          const std::int64_t vblank =
+              std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count();
+          const video::VideoPlayer::Picture pic =
+              session.video().present(session.audibleTime(vblank), session.videoRolling());
+          if (lastFrame >= 0 && pic.projectFrame > lastFrame + 1) {
+            skipped += static_cast<std::uint64_t>(pic.projectFrame - lastFrame - 1);
+          }
+          lastFrame = pic.projectFrame;
+          const video::VideoPlayer::Stats vs = session.video().stats();
+          ++frames;
+          pending += static_cast<std::uint64_t>(vs.pending);
+          maxDecoders = std::max(maxDecoders, vs.decoders);
+          hardwareDecoders = std::max(hardwareDecoders, vs.hardwareDecoders);
+          cacheBytes = std::max(cacheBytes, vs.cacheBytes);
+          cacheBudget = vs.cacheBudget;
+        }
+        const auto left = next - Clock::now();
+        if (left.count() > 0) {
+          if (timer != nullptr) {
+            LARGE_INTEGER due;
+            due.QuadPart =
+                -std::chrono::duration_cast<std::chrono::nanoseconds>(left).count() / 100;
+            SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            WaitForSingleObject(timer, 1000);
+          } else {
+            std::this_thread::sleep_for(left);
+          }
+        }
       }
+      if (timer != nullptr) {
+        CloseHandle(timer);
+      }
+      const video::VideoPlayer::Stats videoStats = session.video().stats();
       playedSeconds = std::chrono::duration<double>(Clock::now() - playStart).count();
       load = session.engine().loadStats();
       end = platform::sampleProcess();
@@ -117,6 +193,28 @@ int runBench(const BenchOptions& options, const fs::path& dataDir) {
                               static_cast<double>(end.privateBytes) / (1024.0 * 1024.0));
       yyjson_mut_obj_add_uint(doc, root, "logical_processors", platform::logicalProcessorCount());
       yyjson_mut_obj_add_int(doc, root, "engine_workers", session.engine().workerThreads());
+      if (video) {
+        constexpr double kMb = 1024.0 * 1024.0;
+        yyjson_mut_obj_add_int(doc, root, "video_quality", options.videoQuality);
+        yyjson_mut_obj_add_uint(doc, root, "video_ui_frames", frames);
+        yyjson_mut_obj_add_uint(doc, root, "video_presented_frames", videoStats.presented);
+        yyjson_mut_obj_add_uint(doc, root, "video_dropped_frames", videoStats.dropped);
+        yyjson_mut_obj_add_uint(doc, root, "video_skipped_frames", skipped);
+        yyjson_mut_obj_add_int(doc, root, "video_decoders_max", maxDecoders);
+        yyjson_mut_obj_add_int(doc, root, "video_hardware_decoders", hardwareDecoders);
+        yyjson_mut_obj_add_real(
+            doc, root, "video_pending_mean",
+            frames > 0 ? static_cast<double>(pending) / static_cast<double>(frames) : 0.0);
+        yyjson_mut_obj_add_real(doc, root, "video_cache_mb", static_cast<double>(cacheBytes) / kMb);
+        yyjson_mut_obj_add_real(doc, root, "video_cache_budget_mb",
+                                static_cast<double>(cacheBudget) / kMb);
+        yyjson_mut_obj_add_strcpy(doc, root, "video_gpu", gfx.adapterName().c_str());
+        // Critério 4 da etapa 6: CPU numa máquina de 6 núcleos.
+        yyjson_mut_obj_add_real(doc, root, "process_cpu_percent_6_cores",
+                                cpu.percentOfOneCore / 6.0);
+        log::info("--bench {}: vídeo {} quadros, {} perdidos, {} decodificador(es) pela GPU",
+                  projectName, videoStats.presented, videoStats.dropped, hardwareDecoders);
+      }
       std::size_t len = 0;
       char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
       const fs::path out = options.out.empty() ? dataDir / L"bench.json" : options.out;
@@ -131,6 +229,7 @@ int runBench(const BenchOptions& options, const fs::path& dataDir) {
     }
     device.reset();
     session.shutdown();
+    gfx.reset();
   }
   if (ole) {
     OleUninitialize();

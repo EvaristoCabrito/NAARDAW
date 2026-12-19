@@ -7,6 +7,9 @@
   gerada pelo naar-gen-media na primeira vez. O plugins.naar (64 efeitos VST3
   desta máquina, D-057) entra quando existe: gere com
   naar-gen-media plugins tests/bench --vst3 <pasta dos plugins>.
+  Os vídeos do video1080.naar e do video4k.naar (etapa 6) também são gerados
+  na primeira vez; os dois tocam com o vídeo pedido 60 vezes por segundo num
+  dispositivo D3D11 sem janela (o 4K a 1/2 de qualidade).
 
 .EXAMPLE
   ./tools/bench.ps1 -Exe build/msvc/src/Release/naar.exe -Out bench.json
@@ -30,6 +33,8 @@ param(
   [int] $BenchMinutes = 5,
   # Etapa 2: "audio32.naar toca com carga do callback < 10% em bloco 128".
   [double] $CallbackLoadBudgetPercent = 10,
+  # Etapa 6: CPU tocando vídeo pela GPU < 10% numa máquina de 6 núcleos.
+  [double] $VideoCpuBudgetPercent6 = 10,
   # Seção 12: naar.exe < 8 MB; DLLs do FFmpeg < 25 MB.
   [double] $ExeBudgetMb = 8,
   [double] $FfmpegBudgetMb = 25
@@ -88,8 +93,14 @@ if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\pista32.wav"
   & (Resolve-Path $GenExe).Path bench $BenchDir --minutos $BenchMinutes --trilhas 32 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }
 }
+if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\video4k.mp4"))) {
+  Write-Host "Gerando os vídeos do video1080.naar e do video4k.naar"
+  & (Resolve-Path $GenExe).Path video-bench $BenchDir --segundos ($BenchSeconds + 10) | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }
+}
 $projects = [ordered]@{}
-foreach ($name in "vazio", "audio32", "plugins") {
+$quality = @{ video4k = 1 }
+foreach ($name in "vazio", "audio32", "plugins", "video1080", "video4k") {
   $project = Join-Path $BenchDir "$name.naar"
   if ($name -eq "plugins" -and -not (Test-Path $project)) {
     Write-Host "Sem plugins.naar: pulado (aponta para plugins desta máquina, fora do git)"
@@ -98,14 +109,15 @@ foreach ($name in "vazio", "audio32", "plugins") {
   if (-not (Test-Path $project)) { throw "Falta $project (rode com -GenExe)" }
   Write-Host "Bench $name.naar: $BenchSeconds s, bloco 128"
   $json = Join-Path $work "bench-$name.json"
+  $q = if ($quality.ContainsKey($name)) { $quality[$name] } else { 0 }
   Invoke-Naar @("--bench", "`"$project`"", "--seconds", "$BenchSeconds", "--block", "128",
-    "--out", "`"$json`"", "--data-dir", "`"$dataDir`"") ($BenchSeconds + 60)
+    "--quality", "$q", "--out", "`"$json`"", "--data-dir", "`"$dataDir`"") ($BenchSeconds + 60)
   $projects[$name] = Get-Content $json -Raw | ConvertFrom-Json
 }
 
 $exeDir = Split-Path -Parent $Exe
 $ffmpegDlls = Get-ChildItem (Join-Path $exeDir "*.dll") -File |
-  Where-Object { $_.Name -match '^(avcodec|avformat|avutil|swresample)-\d+\.dll$' }
+  Where-Object { $_.Name -match '^(avcodec|avformat|avutil|swresample|swscale)-\d+\.dll$' }
 if (-not $ffmpegDlls) { throw "DLLs do FFmpeg não encontradas ao lado de $Exe" }
 $ffmpegBytes = ($ffmpegDlls | Measure-Object Length -Sum).Sum
 
@@ -142,6 +154,14 @@ foreach ($name in $projects.Keys) {
   $result["${name}_cpu_percent_one_core"] = [math]::Round([double]$b.process_cpu_percent_one_core, 2)
   $result["${name}_ram_private_mb"] = [math]::Round([double]$b.private_mb, 1)
   $result["${name}_load_ms"] = [math]::Round([double]$b.project_load_ms, 2)
+  if ($null -ne $b.video_presented_frames) {
+    $result["${name}_video_presented_frames"] = [int]$b.video_presented_frames
+    $result["${name}_video_dropped_frames"] = [int]$b.video_dropped_frames
+    $result["${name}_video_skipped_frames"] = [int]$b.video_skipped_frames
+    $result["${name}_video_hardware_decoders"] = [int]$b.video_hardware_decoders
+    $result["${name}_video_cache_mb"] = [math]::Round([double]$b.video_cache_mb, 1)
+    $result["${name}_cpu_percent_6_cores"] = [math]::Round([double]$b.process_cpu_percent_6_cores, 2)
+  }
 }
 $result | ConvertTo-Json | Set-Content -Encoding utf8 $Out
 $result.GetEnumerator() | ForEach-Object { "{0,-28} {1}" -f $_.Key, $_.Value } | Write-Host
@@ -172,6 +192,30 @@ foreach ($name in $projects.Keys) {
     $failed = $true
   }
 }
+# Etapa 6: quadros perdidos e CPU só contam com a decodificação pela GPU (o
+# runner do CI não tem: WARP e software; D-080).
+foreach ($name in "video1080", "video4k") {
+  if ($null -eq $result["${name}_video_presented_frames"]) { continue }
+  if ($result["${name}_video_hardware_decoders"] -eq 0) {
+    Write-Host "$name sem decodificação pela GPU: metas de vídeo não conferidas"
+    continue
+  }
+  if ($result["${name}_video_dropped_frames"] -ne 0) {
+    Write-Host "META: $name perdeu $($result["${name}_video_dropped_frames"]) quadro(s)" -ForegroundColor Red
+    $failed = $true
+  }
+  # Pulado: no cache, mas nenhum vsync o mostrou. Um por rodada é o batimento
+  # entre o relógio do dispositivo de áudio e o do monitor (D-079).
+  if ($result["${name}_video_skipped_frames"] -gt 1) {
+    Write-Host "META: $name pulou $($result["${name}_video_skipped_frames"]) quadro(s)" -ForegroundColor Red
+    $failed = $true
+  }
+}
+if ($null -ne $result["video1080_cpu_percent_6_cores"] -and $result["video1080_video_hardware_decoders"] -gt 0 -and
+    $result["video1080_cpu_percent_6_cores"] -ge $VideoCpuBudgetPercent6) {
+  Write-Host "META: video1080 com CPU $($result.video1080_cpu_percent_6_cores)% de 6 núcleos >= $VideoCpuBudgetPercent6%" -ForegroundColor Red
+  $failed = $true
+}
 if ($result.naar_exe_bytes -ge $ExeBudgetMb * 1MB) {
   Write-Host "META: naar.exe com $($result.naar_exe_bytes) bytes >= $ExeBudgetMb MB" -ForegroundColor Red
   $failed = $true
@@ -195,7 +239,9 @@ $metrics = @(
   @{ name = "audio32_cpu_percent_one_core"; floor = 2 },
   @{ name = "audio32_ram_private_mb"; floor = 2 },
   @{ name = "vazio_load_p99_percent"; floor = 1 },
-  @{ name = "plugins_load_p99_percent"; floor = 1 }
+  @{ name = "plugins_load_p99_percent"; floor = 1 },
+  @{ name = "video1080_cpu_percent_6_cores"; floor = 1 },
+  @{ name = "video4k_cpu_percent_6_cores"; floor = 1 }
 )
 if ($Baseline -ne "" -and (Test-Path $Baseline)) {
   $base = Get-Content $Baseline -Raw | ConvertFrom-Json

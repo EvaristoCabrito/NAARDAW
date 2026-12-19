@@ -75,6 +75,8 @@ Options parseArguments() {
       o.benchOptions.seconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--workers" && hasValue) {
       o.benchOptions.workers = std::max(0, _wtoi(argv[++i]));
+    } else if (arg == L"--quality" && hasValue) {
+      o.benchOptions.videoQuality = std::clamp(_wtoi(argv[++i]), 0, 2);
     } else if (arg == L"--block" && hasValue) {
       o.benchOptions.blockSize = static_cast<std::uint32_t>(std::max(16, _wtoi(argv[++i])));
     } else if (arg == L"--rate" && hasValue) {
