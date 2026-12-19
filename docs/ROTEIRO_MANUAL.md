@@ -176,3 +176,20 @@ Também sem teste à mão. A mídia é gerada pelo `naar-gen-media` (D-075); os 
 $env:NAAR_TESTE_VIDEO_SOFTWARE = "1"
 build\msvc\tests\Release\naar_video_tests.exe
 ```
+## Etapa 7 — Exportação
+
+Também sem teste à mão. Os arquivos são exportados pela linha de comando (`naar.exe --export`, D-090), pela mesma sessão que a janela usa.
+
+### Automatizado
+
+- Critério 1 (flash+bip exportado com desvio zero): teste `integration.export_sync`, com o `tools/check_sync.py` em ProRes, num trecho, a 30 qps e em Web H.264, e pela leitura do Media Foundation (D-088, D-089).
+- Critério 2 (duas exportações de `audio32.naar` idênticas bit a bit): teste `integration.export_determinism`, WAV de 24 e de 16 bits.
+- Critério 3 (`export.naar` a 3x o tempo real ou mais com NVENC): teste `integration.export_speed`, em Release; pulado sem NVENC.
+- Critério 4 (abre no VLC e no player do Windows): testes `integration.export_player_windows` (Media Foundation: H.264, HEVC, WAV, FLAC, MP3) e `integration.export_player_vlc` (todas as predefinições; roda no CI, que instala o VLC).
+- Compensação de latência no arquivo e nos stems: teste `plugins`, caso "exportação: plugin de 1000 amostras de latência".
+- Janela de exportação num ImGui sem tela: Enter exporta, o progresso abre e fecha com o resultado, e editar e desfazer ficam bloqueados até o fim (teste `unit`, caso "janela de exportação").
+
+### Não verificado
+
+- O seletor de arquivo do Windows ("Escolher...") e as ações de "Ao terminar" (abrir a pasta no Explorer ou tocar no player padrão) abrem janelas de outros programas e não têm teste.
+- AMF e QSV: a máquina de desenvolvimento só tem NVIDIA. A escolha e as opções desses codificadores seguem as do NVENC (D-083).

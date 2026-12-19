@@ -316,7 +316,7 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 - As teclas de letra da seção 10 (S, M, L, G, R) e o teclado do computador da etapa 1 (D-024) usam as mesmas teclas. O teclado musical passou a ser ligado e desligado (Ctrl+K, ou o botão na barra de transporte). Ligado, as letras tocam notas; desligado, são atalhos.
 
 ### D-044 · Exportação na etapa 7
-- Ctrl+E (seção 10) já está no `atalhos.json`, e o item "Exportar" aparece desabilitado no menu Arquivo. A exportação em si é da etapa 7. Os muxers WAV e FLAC do FFmpeg já estão na lista fechada (D-032).
+- Ctrl+E (seção 10) já está no `atalhos.json` (não estava: corrigido no D-084), e o item "Exportar" aparece desabilitado no menu Arquivo. A exportação em si é da etapa 7. Os muxers WAV e FLAC do FFmpeg já estão na lista fechada (D-032).
 
 ### D-045 · Fim da trilha de teste
 - O `TestTrackEngine` e o sintetizador interno da etapa 1 (D-024) saíram. A medição `--measure-audio` (D-025) agora monta uma trilha "Medição" na sessão, com o plugin pedido e o teclado apontado para ela, e toca pelo motor de verdade.
@@ -681,3 +681,55 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Desligado por padrão. A caixa fica no painel Áudio e vale na hora, sem "Aplicar".
 - Com o transporte parado, arrastar o cursor na régua toca 70 ms a partir do mouse. Segurando o mouse parado, o trecho se repete. O cursor fica onde está o mouse.
 - O trecho usa o caminho normal de reprodução, com o disco. A primeira vez num lugar novo pode sair muda enquanto o disco carrega.
+## Etapa 7
+
+### D-083 · Codificadores do FFmpeg
+
+- A lista fechada (D-032, D-074) ganha os codificadores da seção 11: PCM de 16 e 24 bits e float de 32 bits, FLAC, AAC, MP3 (`libmp3lame`, LGPL), ProRes (`prores_ks`), DNxHR (`dnxhd`) e o H.264 e o HEVC por hardware: NVENC, AMF, QSV e o do Media Foundation. O MP3 ganha o muxer dele. Nenhum codificador GPL: sem x264 e sem x265.
+- O vcpkg traz os cabeçalhos do NVENC (`ffnvcodec`), do AMF (`amd-amf`) e o `libvpl` do QSV (MIT), todos carregados em tempo de execução: a máquina sem a GPU daquele fabricante só não tem o codificador. Ficam de fora o Opus e o AV1, que nenhuma predefinição usa.
+- As DLLs do FFmpeg passam de 8,2 MB para 9,4 MB, ainda abaixo de 40% do limite de 25 MB da seção 12.
+- A detecção roda uma vez por processo e tenta nesta ordem: NVENC, AMF, QSV, Media Foundation. Cada tentativa abre o codificador e codifica um quadro preto de 640x360: o codificador existir no FFmpeg não diz que o driver o aceita. O do Media Foundation conta como software (seção 11: "sem GPU dedicada"). A janela de exportação mostra o codificador escolhido e desabilita, com uma dica, a predefinição sem codificador.
+
+### D-084 · Motor da exportação
+
+- A exportação tem um `Engine` e um `DiskStreamer` próprios, sem dispositivo, que rodam o mais rápido que a CPU permite (`renderOffline`). O motor ao vivo fica com um grafo sem plugins enquanto isso; os plugins da sessão passam para o motor da exportação, preparados em modo offline (VST3 `kOffline`, CLAP não tempo real), e voltam ao tempo real quando ela acaba ou é cancelada.
+- A compensação de latência (D-059) é aplicada como na reprodução: o motor começa na posição pedida e as primeiras amostras, tantas quanto a latência total do grafo, são descartadas. A primeira amostra do arquivo é a do início do intervalo.
+- Durante a exportação a edição fica bloqueada: o `commit` recusa a transação e a reverte no modelo, desfazer e refazer não andam, tocar e gravar ficam desligados, e a janela mostra o progresso, o tempo restante e Cancelar num modal. Os arquivos são escritos com a extensão `.parcial` e renomeados (`MoveFileExW`) só no fim; cancelar ou falhar apaga os parciais.
+- Ctrl+E abre a janela de exportação. O D-044 dizia que o atalho já estava no `atalhos.json`; não estava, e entra agora (correção do D-044).
+
+### D-085 · Vídeo da exportação
+
+- Cada quadro N da saída leva exatamente as amostras de [N, N+1) da regra da seção 9: o quadro N começa na amostra `ceil(N · taxa · den / num)`. A soma não acumula erro em 29,97 nem em 23,976.
+- O quadro da timeline de cada quadro da saída é escolhido pela mesma função do preview (`locateClip`). O que se vê tocando é o que sai no arquivo.
+- Tamanho e taxa diferentes dos do projeto (seção 11) são feitos na GPU: a mesma conversão do preview desenha no tamanho da saída, esticando como o preview estica. Proporção diferente estica; barras pretas dependem do compositor (etapa 8).
+- Web H.264 e HEVC: a GPU converte para NV12 (BT.709, faixa limitada), que vai direto ao codificador. Masters: a GPU entrega BGRA de 8 bits e o `swscale` converte para o 4:2:2 do ProRes (10 bits) e do DNxHR (8 bits). Com fontes de 8 bits não se perde nada; fontes de 10 bits, que só chegam com o compositor da etapa 8, vão precisar de um intermediário de 16 bits.
+- A exportação com vídeo usa três threads: o áudio (motor), as imagens (decodificação e conversão na GPU) e a gravação (codificadores e contêiner), ligadas por filas curtas. Medido no `export.naar` com NVENC, em série: 2,1x o tempo real; com as três threads: 3,2x; reaproveitando o buffer de cada quadro em vez de alocar 3 MB por quadro: 4,5x.
+
+### D-086 · Stems
+
+- A predefinição Stems grava um WAV de 24 bits por trilha de áudio e por bus audíveis (mute e solo como na mixagem), com o som depois do fader e do pan, sem o master. O nome é `<arquivo> - NN <nome da trilha>.wav`, na ordem das trilhas.
+- Cada stem é copiado do grafo do motor da exportação a cada bloco (`OfflineTap`), descontando a latência daquele nó. Somar os stems de trilhas que vão direto ao master dá a mixagem, amostra por amostra até o arredondamento de 24 bits.
+
+### D-087 · Formatos de áudio
+
+- WAV de 16 bits leva dither TPDF (seção 11) com um gerador de números fixo: a mesma exportação dá os mesmos bytes (critério 2). O de 24 bits e o FLAC são inteiros de 24 bits sem dither; o float de 32 bits é o que sai do motor.
+- AAC e MP3 a 320 kbps. O MP3 só aceita 32, 44,1 e 48 kHz: projeto em 88,2 ou 96 kHz exporta MP3 em 44,1 ou 48 kHz, com o motor da exportação preparado nessa taxa (sem reamostrar depois).
+- A cauda padrão é de 2 s (seção 11), de 0 a 30 s na janela.
+
+### D-088 · MP4 que o Windows toca em sincronia
+
+- Os MP4 saem com `faststart` (o índice no começo, para tocar enquanto baixa) e `negative_cts_offsets`. Sem esta opção, os quadros B do NVENC deixam o primeiro quadro em 50 ms e uma lista de edição o puxa de volta para 0. O Media Foundation, que o player do Windows usa, ignora essa lista: o vídeo ficava 50 ms atrasado e o áudio 29 ms adiantado em relação a ele. Com os deslocamentos negativos, o primeiro quadro já está em 0.
+- O AAC tem um atraso de 1024 amostras no início que o próprio formato não marca: só a lista de edição o desconta. O FFmpeg, o VLC e os navegadores descontam; o Media Foundation não, e toca o áudio 21 ms atrasado, como todo MP4 com AAC. Fica assim: atraso de áudio é o lado tolerado (EBU R37: até 60 ms), e compensar no arquivo erraria nos players que descontam. O teste confere que pelo Media Foundation o desvio é exatamente essas 1024 amostras.
+
+### D-089 · Como os critérios são medidos
+
+- Critério 1: `tools/check_sync.py` (seção 15). O `naar-gen-media analisar` decodifica o arquivo com o FFmpeg e grava o brilho de cada quadro com o instante dele e o áudio em mono; o script acha os flashes e o começo de cada bip por correlação com o bip original, e mede em amostras. O teste exporta o flash+bip em ProRes, num trecho (2,5 s a 8 s), a 30 qps e em H.264, e exige desvio zero. Um desvio proposital de 100 amostras sai medido como 100.
+- Critério 2: dois WAV de 24 bits e dois de 16 bits seguidos do `audio32.naar` (pistas de 1 minuto no teste) com o mesmo SHA-256.
+- Critério 3: a velocidade do `export.naar` (2 minutos de 1080p60 e duas trilhas, gerado pelo `naar-gen-media exportacao`) em Release, exigida com NVENC. O runner do CI não tem GPU: lá o teste é pulado, como os de GPU do D-080.
+- Critério 4, player do Windows: o `naar-gen-media abrir-mf` decodifica o arquivo inteiro pelo Media Foundation, o caminho do player do Windows, e confere tamanho, quadros e amostras, e o `check_sync.py --leitor mf` mede a sincronia por ele. Vale para o que o Windows decodifica: MP4 H.264, MP4 HEVC (com a extensão HEVC da loja), WAV, FLAC e MP3. O Windows não tem decodificador de ProRes nem de DNxHR: os masters são conferidos só no VLC.
+- Critério 4, VLC: o VLC converte cada arquivo, com os demuxers e decodificadores dele, para AVI (MJPEG e PCM) ou WAV, e o resultado precisa ter todos os quadros e o áudio inteiro. O VLC não está na máquina de desenvolvimento; o CI o instala (`choco install vlc`) e o teste roda lá. Sem VLC, o teste é pulado.
+
+### D-090 · Exportação pela linha de comando
+
+- `naar.exe --export projeto.naar --preset <chave> --out arquivo` exporta sem janela, pela mesma sessão e com os mesmos plugins da janela. Opções: `--start`, `--end`, `--tail` (segundos), `--width`, `--height`, `--fps`, `--wav 16|24|32f`, `--software-decode`, `--workers` e `--report` (JSON com velocidade, codificador e arquivos). As chaves: `web-h264`, `web-hevc`, `master-prores`, `master-dnxhr`, `wav`, `flac`, `mp3`, `stems`.
+- Códigos de saída: 0 exportou, 2 o projeto não abriu, 3 opção inválida, 4 o relatório não foi gravado, 5 sem Direct3D 11, 6 a máquina não tem o codificador da predefinição, 7 a exportação falhou. Os testes usam o 6 para pular o que depende de GPU.
