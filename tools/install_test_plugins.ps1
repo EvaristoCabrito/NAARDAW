@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Instala os plugins gratuitos de terceiros da seção 15 da espec, para os
-  testes de terceiros das etapas 1 e 4 (VST3 e CLAP).
+  testes de terceiros das etapas 1 e 4 (VST3 e CLAP) e 8 (OpenFX).
 
 .DESCRIPTION
   Sem -Install, só mostra o que faria. Com -Install:
@@ -14,15 +14,23 @@
     oficial de cada um. Instale-os na pasta VST3 padrão.
   -Destination e -ClapDestination são acrescentadas às pastas do NAAR
   (settings.json). Com -ZipsOnly, só os dois .zip (sem instalador nem páginas).
+  Com -Ofx, só os plugins OpenFX: os exemplos do SDK (release 1.5.1 da
+  AcademySoftwareFoundation/openfx, sem CUDA) e o openfx-misc (pré-release
+  natron_testing da NatronGitHub/openfx-misc), com os *.ofx.bundle em
+  -OfxDestination. O NAAR acha essa pasta pelo OFX_PLUGIN_PATH e o teste de
+  terceiros pelo NAAR_THIRD_PARTY_OFX.
 
 .EXAMPLE
   ./tools/install_test_plugins.ps1             # lista o que seria feito
   ./tools/install_test_plugins.ps1 -Install
   ./tools/install_test_plugins.ps1 -Install -ZipsOnly
+  ./tools/install_test_plugins.ps1 -Install -Ofx
 #>
 param(
   [switch] $Install,
   [switch] $ZipsOnly,
+  [switch] $Ofx,
+  [string] $OfxDestination = (Join-Path $env:LOCALAPPDATA "NAAR\OFX-teste"),
   [string] $Destination = (Join-Path $env:LOCALAPPDATA "NAAR\VST3-teste"),
   [string] $ClapDestination = (Join-Path $env:LOCALAPPDATA "NAAR\CLAP-teste"),
   [string] $Settings = (Join-Path $env:LOCALAPPDATA "NAAR\settings.json")
@@ -41,6 +49,15 @@ $github = @(
      Asset = '^Odin2.*WinInstaller\.exe$'; Kind = "installer" }
 )
 
+# OpenFX (etapa 8): exemplos do SDK e openfx-misc. Kind "archive": .zip ou
+# .tar.gz com pastas *.ofx.bundle dentro.
+$ofxProjects = @(
+  @{ Name = "OpenFX SDK (exemplos)"; Repo = "AcademySoftwareFoundation/openfx";
+     Tag = "OFX_Release_1.5.1"; Asset = '^openfx_plugins-windows-no-cuda-.*\.tar\.gz$' },
+  @{ Name = "openfx-misc"; Repo = "NatronGitHub/openfx-misc"; Tag = "natron_testing";
+     Asset = '^openfx-misc-master-windows-x86_64-msvc-\d{8}-[0-9a-f]+\.zip$' }
+)
+
 $pages = @(
   @{ Name = "Vital"; Url = "https://vital.audio/" },
   @{ Name = "TDR Nova"; Url = "https://www.tokyodawn.net/tdr-nova/" },
@@ -52,9 +69,26 @@ function Get-ReleaseAsset($p) {
   $uri = if ($p.Tag) { "https://api.github.com/repos/$($p.Repo)/releases/tags/$($p.Tag)" }
          else { "https://api.github.com/repos/$($p.Repo)/releases/latest" }
   $release = Invoke-RestMethod -Uri $uri -Headers @{ "User-Agent" = "naar-install-test-plugins" }
-  $asset = $release.assets | Where-Object { $_.name -match $p.Asset } | Select-Object -First 1
+  # O mais novo: a pré-release do openfx-misc acumula um .zip por build.
+  $asset = $release.assets | Where-Object { $_.name -match $p.Asset } |
+    Sort-Object -Property updated_at -Descending | Select-Object -First 1
   if (-not $asset) { throw "$($p.Name): nenhum arquivo '$($p.Asset)' em $uri" }
+  $sum = $release.assets | Where-Object { $_.name -eq "$($asset.name).sha256" } |
+    Select-Object -First 1
+  $asset | Add-Member -NotePropertyName sha256_url -Force `
+    -NotePropertyValue $(if ($sum) { $sum.browser_download_url } else { "" })
   return $asset
+}
+
+# Confere o arquivo com o .sha256 publicado ao lado dele, se houver.
+function Test-Sha256($asset, [string] $file) {
+  if (-not $asset.sha256_url) { return }
+  $text = (Invoke-WebRequest -Uri $asset.sha256_url -UseBasicParsing).Content
+  if ($text -is [byte[]]) { $text = [Text.Encoding]::ASCII.GetString($text) }
+  $expected = ($text -split '\s+')[0].ToLowerInvariant()
+  $actual = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+  if ($expected -ne $actual) { throw "$($asset.name): SHA-256 não confere" }
+  Write-Host "  SHA-256 confere"
 }
 
 function Add-PluginFolder([string] $key, [string] $folder) {
@@ -70,6 +104,45 @@ function Add-PluginFolder([string] $key, [string] $folder) {
   [IO.File]::WriteAllText($Settings, ($json | ConvertTo-Json -Depth 5),
                           (New-Object Text.UTF8Encoding($false)))
   Write-Host "Pasta acrescentada ao NAAR: $folder"
+}
+
+if ($Ofx) {
+  Write-Host "Destino dos .ofx.bundle: $OfxDestination"
+  foreach ($p in $ofxProjects) {
+    $asset = Get-ReleaseAsset $p
+    $mb = [math]::Round($asset.size / 1MB, 1)
+    Write-Host ("{0}: {1} ({2} MB) de https://github.com/{3}" -f $p.Name, $asset.name, $mb, $p.Repo)
+    if (-not $Install) { continue }
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("naar-ofx-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $file = Join-Path $work $asset.name
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $file -UseBasicParsing
+    Test-Sha256 $asset $file
+    $unpacked = Join-Path $work "conteudo"
+    New-Item -ItemType Directory -Force $unpacked | Out-Null
+    if ($asset.name -like "*.zip") {
+      Expand-Archive -Path $file -DestinationPath $unpacked
+    } else {
+      tar -xzf $file -C $unpacked
+      if ($LASTEXITCODE -ne 0) { throw "$($p.Name): tar falhou ($LASTEXITCODE)" }
+    }
+    New-Item -ItemType Directory -Force $OfxDestination | Out-Null
+    # Pacotes *.ofx.bundle, sem descer para dentro deles.
+    $found = Get-ChildItem $unpacked -Recurse -Directory -Filter "*.ofx.bundle" |
+      Where-Object { $_.FullName -notmatch '\.ofx\.bundle\\' }
+    if (-not $found) { throw "$($p.Name): nenhum .ofx.bundle em $($asset.name)" }
+    foreach ($item in $found) {
+      $target = Join-Path $OfxDestination $item.Name
+      if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+      Copy-Item $item.FullName -Destination $OfxDestination -Recurse -Force
+      Write-Host "  instalado: $($item.Name)"
+    }
+    Remove-Item -Recurse -Force $work
+  }
+  if (-not $Install) {
+    Write-Host "`nNada foi baixado. Rode de novo com -Install para instalar."
+  }
+  return
 }
 
 Write-Host "Destino dos .vst3: $Destination"

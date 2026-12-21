@@ -47,6 +47,14 @@ jobs:
       - name: VLC (para o teste de exportação)
         run: choco install vlc -y --no-progress
 
+      # Critério 1 da etapa 8: exemplos do SDK do OpenFX e openfx-misc para o
+      # teste de terceiros do host OFX (tests/ofx).
+      - name: Plugins OFX de terceiros
+        shell: pwsh
+        run: |
+          ./tools/install_test_plugins.ps1 -Install -Ofx
+          "NAAR_THIRD_PARTY_OFX=$env:LOCALAPPDATA\NAAR\OFX-teste" >> $env:GITHUB_ENV
+
       # "plugins" carrega os plugins VST3 de teste (tests/plugins). Os testes de
       # áudio de verdade são pulados: o runner não tem dispositivo de áudio.
       - name: Testes Debug (unitários, plugins e integração)
