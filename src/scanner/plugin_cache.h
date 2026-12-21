@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ofx/host.h"
 #include "plugins/plugin_types.h"
 
 namespace naar::scanner {
@@ -31,6 +32,7 @@ struct ModuleEntry {
   std::string reason;  // motivo da falha ou do bloqueio
   std::string source;  // "moduleinfo" ou "scan"
   std::vector<plugins::PluginDescription> plugins;
+  std::vector<ofx::PluginInfo> effects;  // OFX: os efeitos do binário
 };
 
 struct PluginCache {
@@ -56,6 +58,9 @@ std::string serializeDescriptions(const std::vector<plugins::PluginDescription>&
                                   std::string_view error);
 bool parseDescriptions(std::string_view json, std::vector<plugins::PluginDescription>& out,
                        std::string* error);
+// O mesmo para um binário OFX: os efeitos com os parâmetros de cada contexto.
+std::string serializeEffects(const std::vector<ofx::PluginInfo>& list, std::string_view error);
+bool parseEffects(std::string_view json, std::vector<ofx::PluginInfo>& out, std::string* error);
 
 // Lê Contents/Resources/moduleinfo.json de um pacote VST3 sem carregar a DLL.
 // Devolve false se o arquivo não existir ou for inválido.

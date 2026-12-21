@@ -2,6 +2,7 @@
 //
 //   naar-scan.exe --vst3 <módulo> --out <arquivo.json>
 //   naar-scan.exe --clap <módulo> --out <arquivo.json>
+//   naar-scan.exe --ofx <binário .ofx> --out <arquivo.json>
 //
 // Saída: 0 = ok; 2 = o módulo não pôde ser lido; 3 = o plugin caiu (exceção
 // capturada). Qualquer outro código é uma queda do processo. O processo que
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "ofx/host.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
 #include "plugins/clap/clap_instance.h"
@@ -37,18 +39,30 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring module;
   std::wstring out;
   bool clap = false;
+  bool ofx = false;
   for (int i = 1; i + 1 < argc; ++i) {
     const std::wstring arg = argv[i];
-    if (arg == L"--vst3" || arg == L"--clap") {
+    if (arg == L"--vst3" || arg == L"--clap" || arg == L"--ofx") {
       clap = arg == L"--clap";
+      ofx = arg == L"--ofx";
       module = argv[++i];
     } else if (arg == L"--out") {
       out = argv[++i];
     }
   }
   if (module.empty() || out.empty()) {
-    std::fputs("uso: naar-scan.exe --vst3|--clap <modulo> --out <arquivo.json>\n", stderr);
+    std::fputs("uso: naar-scan.exe --vst3|--clap|--ofx <modulo> --out <arquivo.json>\n", stderr);
     return kExitUsage;
+  }
+
+  if (ofx) {
+    // Load, Describe e DescribeInContext aqui: um plugin que cai derruba só
+    // este processo, e o módulo vai para a lista de bloqueio.
+    std::vector<naar::ofx::PluginInfo> effects;
+    std::string error;
+    const bool ok = naar::ofx::describeBinary(module, &effects, &error);
+    naar::platform::writeFileAtomic(out, naar::scanner::serializeEffects(effects, error));
+    return ok ? kExitOk : kExitFailed;
   }
 
   // Plugins esperam OLE iniciado na thread principal, como no host.

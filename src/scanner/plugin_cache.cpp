@@ -2,8 +2,11 @@
 
 #include <yyjson.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
@@ -89,6 +92,163 @@ bool readDescription(yyjson_val* o, PluginDescription& d) {
   return !d.id.empty() && !d.path.empty();
 }
 
+// --- Efeitos OFX -------------------------------------------------------------
+
+const char* contextKey(video::EffectHost::Context c) {
+  switch (c) {
+    case video::EffectHost::Context::Filter:
+      return "filter";
+    case video::EffectHost::Context::Generator:
+      return "generator";
+    case video::EffectHost::Context::Transition:
+      return "transition";
+  }
+  return "filter";
+}
+
+bool parseContextKey(const std::string& s, video::EffectHost::Context* out) {
+  if (s == "filter") {
+    *out = video::EffectHost::Context::Filter;
+  } else if (s == "generator") {
+    *out = video::EffectHost::Context::Generator;
+  } else if (s == "transition") {
+    *out = video::EffectHost::Context::Transition;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+void addNumbers(yyjson_mut_doc* doc, yyjson_mut_val* o, const char* key,
+                const std::vector<double>& v) {
+  yyjson_mut_val* a = yyjson_mut_obj_add_arr(doc, o, key);
+  for (const double x : v) {
+    yyjson_mut_arr_add_real(doc, a, x);
+  }
+}
+
+void addStrings(yyjson_mut_doc* doc, yyjson_mut_val* o, const char* key,
+                const std::vector<std::string>& v) {
+  yyjson_mut_val* a = yyjson_mut_obj_add_arr(doc, o, key);
+  for (const std::string& s : v) {
+    yyjson_mut_arr_add_strcpy(doc, a, s.c_str());
+  }
+}
+
+std::vector<double> numbers(yyjson_val* obj, const char* key) {
+  std::vector<double> out;
+  std::size_t i = 0;
+  std::size_t n = 0;
+  yyjson_val* v = nullptr;
+  yyjson_arr_foreach(yyjson_obj_get(obj, key), i, n, v) {
+    out.push_back(yyjson_get_num(v));
+  }
+  return out;
+}
+
+std::vector<std::string> strings(yyjson_val* obj, const char* key) {
+  std::vector<std::string> out;
+  std::size_t i = 0;
+  std::size_t n = 0;
+  yyjson_val* v = nullptr;
+  yyjson_arr_foreach(yyjson_obj_get(obj, key), i, n, v) {
+    const char* s = yyjson_get_str(v);
+    out.emplace_back(s != nullptr ? s : "");
+  }
+  return out;
+}
+
+void writeEffect(yyjson_mut_doc* doc, yyjson_mut_val* arr, const ofx::PluginInfo& e) {
+  yyjson_mut_val* o = yyjson_mut_arr_add_obj(doc, arr);
+  yyjson_mut_obj_add_strcpy(doc, o, "id", e.id.c_str());
+  yyjson_mut_obj_add_int(doc, o, "versionMajor", e.versionMajor);
+  yyjson_mut_obj_add_int(doc, o, "versionMinor", e.versionMinor);
+  yyjson_mut_obj_add_strcpy(doc, o, "label", e.label.c_str());
+  yyjson_mut_obj_add_strcpy(doc, o, "grouping", e.grouping.c_str());
+  yyjson_mut_obj_add_strcpy(doc, o, "description", e.description.c_str());
+  yyjson_mut_obj_add_strcpy(doc, o, "path", e.path.c_str());
+  yyjson_mut_val* contexts = yyjson_mut_obj_add_arr(doc, o, "contexts");
+  for (const ofx::PluginInfo::Context& c : e.contexts) {
+    yyjson_mut_val* co = yyjson_mut_arr_add_obj(doc, contexts);
+    yyjson_mut_obj_add_str(doc, co, "context", contextKey(c.context));
+    yyjson_mut_val* params = yyjson_mut_obj_add_arr(doc, co, "params");
+    for (const ofx::ParamInfo& p : c.params) {
+      yyjson_mut_val* po = yyjson_mut_arr_add_obj(doc, params);
+      yyjson_mut_obj_add_strcpy(doc, po, "name", p.name.c_str());
+      yyjson_mut_obj_add_strcpy(doc, po, "label", p.label.c_str());
+      yyjson_mut_obj_add_strcpy(doc, po, "hint", p.hint.c_str());
+      yyjson_mut_obj_add_strcpy(doc, po, "parent", p.parent.c_str());
+      yyjson_mut_obj_add_str(doc, po, "kind", ofx::paramKindName(p.kind));
+      yyjson_mut_obj_add_int(doc, po, "dimension", p.dimension);
+      yyjson_mut_obj_add_bool(doc, po, "secret", p.secret);
+      yyjson_mut_obj_add_bool(doc, po, "enabled", p.enabled);
+      yyjson_mut_obj_add_bool(doc, po, "animates", p.animates);
+      addNumbers(doc, po, "defaults", p.defaults);
+      yyjson_mut_obj_add_strcpy(doc, po, "defaultText", p.defaultText.c_str());
+      addNumbers(doc, po, "low", p.low);
+      addNumbers(doc, po, "high", p.high);
+      yyjson_mut_obj_add_bool(doc, po, "integer", p.integer);
+      addStrings(doc, po, "options", p.options);
+      addStrings(doc, po, "optionValues", p.optionValues);
+      addStrings(doc, po, "dimensionLabels", p.dimensionLabels);
+      yyjson_mut_obj_add_int(doc, po, "digits", p.digits);
+      yyjson_mut_obj_add_bool(doc, po, "multiline", p.multiline);
+    }
+  }
+}
+
+bool readEffect(yyjson_val* o, ofx::PluginInfo& e) {
+  if (!yyjson_is_obj(o)) {
+    return false;
+  }
+  e.id = str(o, "id");
+  e.versionMajor = static_cast<int>(integer(o, "versionMajor", 1));
+  e.versionMinor = static_cast<int>(integer(o, "versionMinor", 0));
+  e.label = str(o, "label");
+  e.grouping = str(o, "grouping");
+  e.description = str(o, "description");
+  e.path = str(o, "path");
+  std::size_t i = 0;
+  std::size_t n = 0;
+  yyjson_val* c = nullptr;
+  yyjson_arr_foreach(yyjson_obj_get(o, "contexts"), i, n, c) {
+    ofx::PluginInfo::Context ctx;
+    if (!parseContextKey(str(c, "context"), &ctx.context)) {
+      continue;
+    }
+    std::size_t j = 0;
+    std::size_t jn = 0;
+    yyjson_val* po = nullptr;
+    yyjson_arr_foreach(yyjson_obj_get(c, "params"), j, jn, po) {
+      ofx::ParamInfo p;
+      p.name = str(po, "name");
+      if (p.name.empty() || !ofx::parseParamKind(str(po, "kind"), &p.kind)) {
+        continue;
+      }
+      p.label = str(po, "label");
+      p.hint = str(po, "hint");
+      p.parent = str(po, "parent");
+      p.dimension = static_cast<int>(std::clamp<std::int64_t>(integer(po, "dimension", 0), 0, 4));
+      p.secret = boolean(po, "secret");
+      p.enabled = boolean(po, "enabled");
+      p.animates = boolean(po, "animates");
+      p.defaults = numbers(po, "defaults");
+      p.defaultText = str(po, "defaultText");
+      p.low = numbers(po, "low");
+      p.high = numbers(po, "high");
+      p.integer = boolean(po, "integer");
+      p.options = strings(po, "options");
+      p.optionValues = strings(po, "optionValues");
+      p.dimensionLabels = strings(po, "dimensionLabels");
+      p.digits = static_cast<int>(integer(po, "digits", 2));
+      p.multiline = boolean(po, "multiline");
+      ctx.params.push_back(std::move(p));
+    }
+    e.contexts.push_back(std::move(ctx));
+  }
+  return !e.id.empty() && !e.path.empty() && !e.contexts.empty();
+}
+
 std::string writeDoc(yyjson_mut_doc* doc) {
   std::size_t len = 0;
   char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
@@ -164,6 +324,12 @@ std::string serializeCache(const PluginCache& cache) {
     for (const PluginDescription& d : m.plugins) {
       writeDescription(doc.get(), list, d);
     }
+    if (m.format == PluginFormat::Ofx) {
+      yyjson_mut_val* effects = yyjson_mut_obj_add_arr(doc.get(), o, "effects");
+      for (const ofx::PluginInfo& e : m.effects) {
+        writeEffect(doc.get(), effects, e);
+      }
+    }
   }
   return writeDoc(doc.get());
 }
@@ -207,6 +373,13 @@ bool parseCache(std::string_view json, PluginCache& out) {
       PluginDescription d;
       if (readDescription(p, d)) {
         e.plugins.push_back(std::move(d));
+      }
+    }
+    yyjson_val* effects = yyjson_obj_get(m, "effects");
+    yyjson_arr_foreach(effects, j, jn, p) {
+      ofx::PluginInfo info;
+      if (readEffect(p, info)) {
+        e.effects.push_back(std::move(info));
       }
     }
     if (!e.path.empty()) {
@@ -261,6 +434,45 @@ bool parseDescriptions(std::string_view json, std::vector<PluginDescription>& ou
     PluginDescription d;
     if (readDescription(p, d)) {
       out.push_back(std::move(d));
+    }
+  }
+  return true;
+}
+
+std::string serializeEffects(const std::vector<ofx::PluginInfo>& list, std::string_view error) {
+  MutDoc doc(yyjson_mut_doc_new(nullptr));
+  yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+  yyjson_mut_doc_set_root(doc.get(), root);
+  const std::string err(error);
+  yyjson_mut_obj_add_strcpy(doc.get(), root, "error", err.c_str());
+  yyjson_mut_val* arr = yyjson_mut_obj_add_arr(doc.get(), root, "effects");
+  for (const ofx::PluginInfo& e : list) {
+    writeEffect(doc.get(), arr, e);
+  }
+  return writeDoc(doc.get());
+}
+
+bool parseEffects(std::string_view json, std::vector<ofx::PluginInfo>& out, std::string* error) {
+  Doc doc = readJson(json);
+  if (!doc) {
+    return false;
+  }
+  yyjson_val* root = yyjson_doc_get_root(doc.get());
+  if (error != nullptr) {
+    *error = str(root, "error");
+  }
+  yyjson_val* arr = yyjson_obj_get(root, "effects");
+  if (!yyjson_is_arr(arr)) {
+    return false;
+  }
+  out.clear();
+  std::size_t i = 0;
+  std::size_t n = 0;
+  yyjson_val* p = nullptr;
+  yyjson_arr_foreach(arr, i, n, p) {
+    ofx::PluginInfo e;
+    if (readEffect(p, e)) {
+      out.push_back(std::move(e));
     }
   }
   return true;

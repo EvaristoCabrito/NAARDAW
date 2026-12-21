@@ -136,6 +136,10 @@ fs::path vst3Binary(const fs::path& module) {
   return module;
 }
 
+std::vector<fs::path> defaultOfxFolders() {
+  return ofx::pluginFolders();
+}
+
 ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
                             std::chrono::milliseconds timeout, plugins::PluginFormat format) {
   ScanResult result;
@@ -144,7 +148,9 @@ ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
   GetTempPathW(MAX_PATH, tempDir);
   const fs::path outFile =
       fs::path(tempDir) / std::format(L"naar-scan-{}-{}.json", GetCurrentProcessId(), ++counter);
-  const wchar_t* flag = format == plugins::PluginFormat::Clap ? L" --clap " : L" --vst3 ";
+  const wchar_t* flag = format == plugins::PluginFormat::Clap  ? L" --clap "
+                        : format == plugins::PluginFormat::Ofx ? L" --ofx "
+                                                               : L" --vst3 ";
   std::wstring cmd = quote(scanExe.wstring()) + flag + quote(module.wstring()) + L" --out " +
                      quote(outFile.wstring());
 
@@ -179,8 +185,11 @@ ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
   if (result.status != ModuleStatus::Blocked) {
     std::string error;
     const auto text = platform::readFile(outFile);
-    const bool parsed = text && parseDescriptions(*text, result.plugins, &error);
-    if (exitCode == kExitOk && parsed && !result.plugins.empty()) {
+    const bool ofx = format == plugins::PluginFormat::Ofx;
+    const bool parsed = text && (ofx ? parseEffects(*text, result.effects, &error)
+                                     : parseDescriptions(*text, result.plugins, &error));
+    if (exitCode == kExitOk && parsed &&
+        (ofx ? !result.effects.empty() : !result.plugins.empty())) {
       result.status = ModuleStatus::Ok;
     } else if (exitCode == kExitFailed) {
       result.status = ModuleStatus::Failed;
@@ -194,6 +203,7 @@ ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
     }
     if (result.status != ModuleStatus::Ok) {
       result.plugins.clear();
+      result.effects.clear();
     }
   }
   std::error_code ec;
@@ -287,6 +297,9 @@ void Scanner::run(bool rescanAll) {
   for (fs::path& m : findClapModules(config_.clapFolders)) {
     modules.push_back({std::move(m), plugins::PluginFormat::Clap});
   }
+  for (fs::path& m : ofx::findBinaries(config_.ofxFolders)) {
+    modules.push_back({std::move(m), plugins::PluginFormat::Ofx});
+  }
 
   // Primeiro passo: o que mudou desde o cache.
   struct Work {
@@ -314,7 +327,8 @@ void Scanner::run(bool rescanAll) {
     // Módulos que sumiram do disco saem do cache.
     const std::size_t before = cache_.modules.size();
     std::erase_if(cache_.modules, [&](const ModuleEntry& e) {
-      return (e.format == plugins::PluginFormat::Vst3 || e.format == plugins::PluginFormat::Clap) &&
+      return (e.format == plugins::PluginFormat::Vst3 || e.format == plugins::PluginFormat::Clap ||
+              e.format == plugins::PluginFormat::Ofx) &&
              present.count(e.path) == 0;
     });
     if (cache_.modules.size() != before) {
@@ -324,7 +338,7 @@ void Scanner::run(bool rescanAll) {
   total_ = static_cast<std::uint32_t>(work.size());
   done_ = 0;
   if (!work.empty()) {
-    log::info("Varredura: {} de {} módulos VST3 e CLAP novos ou alterados", work.size(),
+    log::info("Varredura: {} de {} módulos VST3, CLAP e OFX novos ou alterados", work.size(),
               modules.size());
   }
 
@@ -352,6 +366,7 @@ void Scanner::run(bool rescanAll) {
       entry.status = r.status;
       entry.reason = std::move(r.reason);
       entry.plugins = std::move(r.plugins);
+      entry.effects = std::move(r.effects);
       entry.source = "scan";
       if (entry.status == ModuleStatus::Blocked) {
         log::warn("Varredura: \"{}\" foi para a lista de bloqueio: {}", w.path, entry.reason);

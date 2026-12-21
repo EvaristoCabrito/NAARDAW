@@ -10,10 +10,12 @@
 
 namespace naar::plugins {
 
-enum class PluginFormat : std::uint8_t { Vst3, Clap, Vst2, Lv2 };
+// Ofx: efeitos de vídeo OpenFX (etapa 8). Só entram no cache de plugins; o
+// áudio não os abre.
+enum class PluginFormat : std::uint8_t { Vst3, Clap, Vst2, Lv2, Ofx };
 
 const char* formatName(PluginFormat format) noexcept;
-// Chave do formato nos arquivos (.naar, plugins.json): "vst3", "clap", "vst2", "lv2".
+// Chave do formato nos arquivos (.naar, plugins.json): "vst3", "clap", "vst2", "lv2", "ofx".
 const char* formatKey(PluginFormat format) noexcept;
 bool parseFormatKey(std::string_view key, PluginFormat& out) noexcept;
 

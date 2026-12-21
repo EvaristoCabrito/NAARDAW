@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 
+#include "ofx_support.h"
 #include "scanner/scanner.h"
 #include "test_support.h"
 
@@ -231,4 +232,73 @@ TEST_CASE("varredura: CLAP sempre em processo separado, com bloqueio do que cai 
   again.scanNow(false);
   CHECK(again.processesSpawned() == 0);
   CHECK(again.snapshot().modules.size() == 4);
+}
+
+TEST_CASE("varredura: OFX com Describe no naar-scan; o que cai vai para o bloqueio") {
+  TempDir work("varredura-ofx");
+  const fs::path ofxDir = work.path() / L"OFX";
+  const fs::path bundles =
+      test::ofxTestBinary().parent_path().parent_path().parent_path().parent_path();
+  fs::create_directories(ofxDir / L"sub");
+  fs::copy(bundles / L"naar-ofx-test.ofx.bundle", ofxDir / L"sub" / L"naar-ofx-test.ofx.bundle",
+           fs::copy_options::recursive);
+  fs::copy(bundles / L"naar-ofx-crash.ofx.bundle", ofxDir / L"naar-ofx-crash.ofx.bundle",
+           fs::copy_options::recursive);
+  fs::create_directories(ofxDir / L"falso.ofx.bundle" / L"Contents" / L"Win64");
+  {
+    std::ofstream bogus(ofxDir / L"falso.ofx.bundle" / L"Contents" / L"Win64" / L"falso.ofx",
+                        std::ios::binary);
+    bogus << "isto não é uma DLL";
+  }
+
+  scanner::ScanConfig config = configFor(work.path(), std::chrono::milliseconds(5000));
+  config.ofxFolders = {ofxDir};
+  {
+    scanner::Scanner s(config);
+    s.scanNow(false);
+    CHECK(s.processesSpawned() == 3);
+    const scanner::PluginCache cache = s.snapshot();
+    REQUIRE(cache.modules.size() == 3);
+
+    const auto* good = findByName(cache, "naar-ofx-test.ofx");
+    REQUIRE(good != nullptr);
+    CHECK(good->format == plugins::PluginFormat::Ofx);
+    CHECK(good->status == scanner::ModuleStatus::Ok);
+    CHECK(good->plugins.empty());  // nada para o áudio
+    REQUIRE(good->effects.size() == 4);
+    const ofx::PluginInfo* filter = nullptr;
+    for (const ofx::PluginInfo& e : good->effects) {
+      if (e.id == test::kOfxFilter) {
+        filter = &e;
+      }
+    }
+    REQUIRE(filter != nullptr);
+    CHECK(filter->label == "NAAR Teste: Filtro");
+    const auto* ctx = filter->find(video::EffectHost::Context::Filter);
+    REQUIRE(ctx != nullptr);
+    CHECK(ctx->params.size() == 5);  // página, valor, zerar, modo, rótulo
+
+    const auto* crash = findByName(cache, "naar-ofx-crash.ofx");
+    REQUIRE(crash != nullptr);
+    CHECK(crash->status == scanner::ModuleStatus::Blocked);
+
+    const auto* bogus = findByName(cache, "falso.ofx");
+    REQUIRE(bogus != nullptr);
+    CHECK(bogus->status == scanner::ModuleStatus::Failed);
+  }
+  // O cache guarda os parâmetros: a segunda abertura lê igual, sem processo.
+  scanner::Scanner again(config);
+  REQUIRE(again.loadCache());
+  again.scanNow(false);
+  CHECK(again.processesSpawned() == 0);
+  const scanner::PluginCache cache = again.snapshot();
+  const auto* good = findByName(cache, "naar-ofx-test.ofx");
+  REQUIRE(good != nullptr);
+  std::vector<ofx::PluginInfo> direct;
+  std::string error;
+  REQUIRE(ofx::describeBinary(test::ofxTestBinary(), &direct, &error));
+  REQUIRE(good->effects.size() == direct.size());
+  for (std::size_t i = 0; i < direct.size(); ++i) {
+    CHECK(good->effects[i].contexts == direct[i].contexts);
+  }
 }

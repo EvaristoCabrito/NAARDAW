@@ -6,6 +6,8 @@
 // - VST3 com Contents/Resources/moduleinfo.json: lido sem carregar a DLL.
 // - Sem moduleinfo.json, e todo CLAP: um processo naar-scan.exe por módulo, um
 //   de cada vez, com limite de tempo. Travou ou caiu: lista de bloqueio.
+// - OFX (etapa 8, seção 8): o mesmo, com Describe e DescribeInContext no
+//   processo de varredura; o cache guarda os parâmetros de cada contexto.
 
 #include <atomic>
 #include <chrono>
@@ -26,6 +28,7 @@ struct ScanConfig {
   std::filesystem::path scanExe;    // naar-scan.exe
   std::vector<std::filesystem::path> vst3Folders;
   std::vector<std::filesystem::path> clapFolders;
+  std::vector<std::filesystem::path> ofxFolders;
   std::chrono::milliseconds timeout{15000};
 };
 
@@ -46,10 +49,14 @@ std::vector<std::filesystem::path> defaultClapFolders();
 std::vector<std::filesystem::path> findClapModules(
     const std::vector<std::filesystem::path>& folders);
 
+// %CommonProgramFiles%\OFX\Plugins e as pastas do OFX_PLUGIN_PATH.
+std::vector<std::filesystem::path> defaultOfxFolders();
+
 struct ScanResult {
   ModuleStatus status = ModuleStatus::Ok;
   std::string reason;
   std::vector<plugins::PluginDescription> plugins;
+  std::vector<ofx::PluginInfo> effects;  // OFX
 };
 
 // Roda naar-scan.exe para um módulo e espera até timeout.

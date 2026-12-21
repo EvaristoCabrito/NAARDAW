@@ -16,6 +16,8 @@ const char* formatName(PluginFormat format) noexcept {
       return "VST2";
     case PluginFormat::Lv2:
       return "LV2";
+    case PluginFormat::Ofx:
+      return "OFX";
   }
   return "?";
 }
@@ -30,6 +32,8 @@ const char* formatKey(PluginFormat format) noexcept {
       return "vst2";
     case PluginFormat::Lv2:
       return "lv2";
+    case PluginFormat::Ofx:
+      return "ofx";
   }
   return "vst3";
 }
@@ -43,6 +47,8 @@ bool parseFormatKey(std::string_view key, PluginFormat& out) noexcept {
     out = PluginFormat::Vst2;
   } else if (key == "lv2") {
     out = PluginFormat::Lv2;
+  } else if (key == "ofx") {
+    out = PluginFormat::Ofx;
   } else {
     return false;
   }
