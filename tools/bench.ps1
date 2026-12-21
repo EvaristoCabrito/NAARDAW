@@ -9,7 +9,9 @@
   naar-gen-media plugins tests/bench --vst3 <pasta dos plugins>.
   Os vídeos do video1080.naar e do video4k.naar (etapa 6) também são gerados
   na primeira vez; os dois tocam com o vídeo pedido 60 vezes por segundo num
-  dispositivo D3D11 sem janela (o 4K a 1/2 de qualidade).
+  dispositivo D3D11 sem janela (o 4K a 1/2 de qualidade). Desde a etapa 8, o
+  video1080.naar tem três trilhas sobrepostas, as duas de cima com opacidade
+  0,6 (seção 12); sem a terceira cópia do vídeo, os dois são regerados.
   Exportação (etapa 7): o audio32.naar em WAV e o export.naar (2 min de
   1080p60, gerado na primeira vez) em Web H.264, em x tempo real. A meta de
   3x vale com NVENC; sem codificador H.264, o export.naar é pulado.
@@ -98,7 +100,8 @@ if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\pista32.wav"
   & (Resolve-Path $GenExe).Path bench $BenchDir --minutos $BenchMinutes --trilhas 32 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }
 }
-if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\video4k.mp4"))) {
+# video1080_3.mp4: a terceira camada do video1080.naar (etapa 8).
+if ($GenExe -ne "" -and -not (Test-Path (Join-Path $BenchDir "media\video1080_3.mp4"))) {
   Write-Host "Gerando os vídeos do video1080.naar e do video4k.naar"
   & (Resolve-Path $GenExe).Path video-bench $BenchDir --segundos ($BenchSeconds + 10) | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "naar-gen-media terminou com $LASTEXITCODE" }

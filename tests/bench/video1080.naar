@@ -1,5 +1,5 @@
 {
-  "format": 4,
+  "format": 5,
   "settings": {
     "sampleRate": 48000,
     "frameRate": [
@@ -17,14 +17,62 @@
       }
     ]
   },
-  "nextId": 5,
+  "nextId": 11,
   "media": [
     {
       "id": 2,
       "path": "media/video1080.mp4",
       "size": 66064305,
-      "time": 134421212189477156,
-      "hash": "8d45b04726678db5",
+      "time": 134423651209272457,
+      "hash": "44f7270e70ef5293",
+      "duration": 28224000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "video",
+          "index": 0,
+          "sampleRate": 0,
+          "channels": 0,
+          "width": 1920,
+          "height": 1080,
+          "frameRate": [
+            60,
+            1
+          ],
+          "duration": 28224000000
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "path": "media/video1080_2.mp4",
+      "size": 66064305,
+      "time": 134423651209272457,
+      "hash": "44f7270e70ef5293",
+      "duration": 28224000000,
+      "proxy": "",
+      "streams": [
+        {
+          "kind": "video",
+          "index": 0,
+          "sampleRate": 0,
+          "channels": 0,
+          "width": 1920,
+          "height": 1080,
+          "frameRate": [
+            60,
+            1
+          ],
+          "duration": 28224000000
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "path": "media/video1080_3.mp4",
+      "size": 66064305,
+      "time": 134423651209272457,
+      "hash": "44f7270e70ef5293",
       "duration": 28224000000,
       "proxy": "",
       "streams": [
@@ -45,6 +93,126 @@
     }
   ],
   "tracks": [
+    {
+      "id": 9,
+      "kind": "video",
+      "name": "Vídeo 3",
+      "volumeDb": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 10,
+          "kind": "video",
+          "media": 8,
+          "stream": 0,
+          "start": 0,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0,
+          "video": {
+            "opacity": 0.6,
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 1.0,
+            "rotation": 0.0,
+            "crop": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "blend": "normal",
+            "effects": [],
+            "transition": {
+              "kind": "cut"
+            },
+            "automation": []
+          }
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
+    {
+      "id": 6,
+      "kind": "video",
+      "name": "Vídeo 2",
+      "volumeDb": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output": 0,
+      "input": {
+        "kind": "none",
+        "channel": 0,
+        "stereo": false
+      },
+      "armed": false,
+      "monitor": false,
+      "clips": [
+        {
+          "id": 7,
+          "kind": "video",
+          "media": 5,
+          "stream": 0,
+          "start": 0,
+          "length": 28224000000,
+          "offset": 0,
+          "gainDb": 0.0,
+          "fadeIn": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "fadeOut": {
+            "length": 0,
+            "curve": "linear"
+          },
+          "link": 0,
+          "video": {
+            "opacity": 0.6,
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 1.0,
+            "rotation": 0.0,
+            "crop": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "blend": "normal",
+            "effects": [],
+            "transition": {
+              "kind": "cut"
+            },
+            "automation": []
+          }
+        }
+      ],
+      "inserts": [],
+      "sends": [],
+      "automation": []
+    },
     {
       "id": 3,
       "kind": "video",
@@ -79,7 +247,26 @@
             "length": 0,
             "curve": "linear"
           },
-          "link": 0
+          "link": 0,
+          "video": {
+            "opacity": 1.0,
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 1.0,
+            "rotation": 0.0,
+            "crop": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "blend": "normal",
+            "effects": [],
+            "transition": {
+              "kind": "cut"
+            },
+            "automation": []
+          }
         }
       ],
       "inserts": [],

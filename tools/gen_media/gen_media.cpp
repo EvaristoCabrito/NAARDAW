@@ -21,10 +21,13 @@
 //       só H.264). Cada quadro leva o próprio número gravado na última fileira
 //       de blocos de 16x16 (h264_writer.h).
 //   naar-gen-media video-bench <pasta> [--segundos 40]
-//       pasta/video1080.naar e pasta/video4k.naar (etapa 6): uma trilha de
-//       vídeo com pasta/media/video1080.mp4 (1920x1080, 60 qps) ou
+//       pasta/video1080.naar e pasta/video4k.naar (etapa 6):
+//       pasta/media/video1080.mp4 (1920x1080, 60 qps) ou
 //       pasta/media/video4k.mp4 (3840x2160, 30 qps), H.264 com ruído em
-//       movimento e um quadro-chave por segundo, sem áudio.
+//       movimento e um quadro-chave por segundo, sem áudio. O video4k.naar
+//       tem uma trilha; o video1080.naar, três sobrepostas (cópias do
+//       arquivo, video1080_2.mp4 e video1080_3.mp4), as duas de cima com
+//       opacidade 0,6 (seção 12, etapa 8).
 //   naar-gen-media sincronia <pasta>
 //       pasta/sync_1080p60.mp4 e as variantes de 59,94, 50, 29,97, 25 e 23,976
 //       quadros por segundo, mais sync_1080p25_prores.mov e
@@ -42,6 +45,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <numbers>
 #include <string>
@@ -462,48 +466,74 @@ int commandVideo(const std::vector<std::string>& argv) {
 
 // Projeto com uma trilha de vídeo e o arquivo inteiro como um clip; a grade e
 // o tamanho do projeto são os do vídeo.
-bool writeVideoProject(const fs::path& media, const fs::path& project) {
-  naar::model::Media m;
-  std::string error;
-  if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(media).wstring()), &m, &error)) {
-    std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(media.wstring()).c_str(),
-                 error.c_str());
-    return false;
-  }
-  const naar::model::MediaStream* v = m.videoStream(0);
-  if (v == nullptr) {
-    return false;
+// layers > 1 (video1080.naar da seção 12, etapa 8): uma trilha por arquivo,
+// com as de cima em opacidade 0,6. Cada camada é uma cópia do arquivo, para
+// ter o próprio decodificador como três vídeos diferentes.
+bool writeVideoProject(const fs::path& media, const fs::path& project, int layers = 1) {
+  std::vector<fs::path> files = {media};
+  for (int i = 2; i <= layers; ++i) {
+    fs::path copy = media;
+    copy.replace_filename(
+        std::format(L"{}_{}{}", media.stem().wstring(), i, media.extension().wstring()));
+    std::error_code ec;
+    fs::copy_file(media, copy, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+      std::fprintf(stderr, "não copiou %s\n", naar::platform::toUtf8(copy.wstring()).c_str());
+      return false;
+    }
+    files.push_back(copy);
   }
   naar::model::Project p = naar::model::makeEmptyProject();
-  p.settings.frameRate = v->frameRate;
-  p.settings.width = v->width;
-  p.settings.height = v->height;
-  m.id = p.newId();
-  naar::model::Track t;
-  t.id = p.newId();
-  t.kind = naar::model::TrackKind::Video;
-  t.name = "Vídeo 1";
-  naar::model::Clip c;
-  c.id = p.newId();
-  c.kind = naar::model::ClipKind::Video;
-  c.media = m.id;
-  c.length = v->duration > 0 ? v->duration : m.duration;
-  // Com áudio (flash+bip): o clip de áudio vinculado, como a importação faz.
-  if (m.audioStream(0) != nullptr) {
-    c.linkGroup = p.newId();
-    naar::model::Track a;
-    a.id = p.newId();
-    a.kind = naar::model::TrackKind::Audio;
-    a.name = "Áudio 1";
-    naar::model::Clip ac = c;
-    ac.id = p.newId();
-    ac.kind = naar::model::ClipKind::Audio;
-    a.clips.push_back(ac);
-    p.tracks.push_back(std::move(a));
+  for (std::size_t layer = 0; layer < files.size(); ++layer) {
+    naar::model::Media m;
+    std::string error;
+    if (!naar::audio::probeMedia(naar::platform::toUtf8(fs::absolute(files[layer]).wstring()), &m,
+                                 &error)) {
+      std::fprintf(stderr, "%s: %s\n", naar::platform::toUtf8(files[layer].wstring()).c_str(),
+                   error.c_str());
+      return false;
+    }
+    const naar::model::MediaStream* v = m.videoStream(0);
+    if (v == nullptr) {
+      return false;
+    }
+    p.settings.frameRate = v->frameRate;
+    p.settings.width = v->width;
+    p.settings.height = v->height;
+    m.id = p.newId();
+    naar::model::Track t;
+    t.id = p.newId();
+    t.kind = naar::model::TrackKind::Video;
+    t.name = std::format("Vídeo {}", layer + 1);
+    naar::model::Clip c;
+    c.id = p.newId();
+    c.kind = naar::model::ClipKind::Video;
+    c.media = m.id;
+    c.length = v->duration > 0 ? v->duration : m.duration;
+    c.video.opacity = layer == 0 ? 1.0 : 0.6;
+    if (layer > 0) {
+      t.clips.push_back(c);
+      p.media.push_back(std::move(m));
+      p.tracks.insert(p.tracks.begin(), std::move(t));  // a última fica em cima
+      continue;
+    }
+    // Com áudio (flash+bip): o clip de áudio vinculado, como a importação faz.
+    if (m.audioStream(0) != nullptr) {
+      c.linkGroup = p.newId();
+      naar::model::Track a;
+      a.id = p.newId();
+      a.kind = naar::model::TrackKind::Audio;
+      a.name = "Áudio 1";
+      naar::model::Clip ac = c;
+      ac.id = p.newId();
+      ac.kind = naar::model::ClipKind::Audio;
+      a.clips.push_back(ac);
+      p.tracks.push_back(std::move(a));
+    }
+    t.clips.push_back(c);
+    p.media.push_back(std::move(m));
+    p.tracks.insert(p.tracks.begin(), std::move(t));
   }
-  t.clips.push_back(c);
-  p.media.push_back(std::move(m));
-  p.tracks.insert(p.tracks.begin(), std::move(t));
   return writeProject(p, project);
 }
 
@@ -604,8 +634,10 @@ int commandVideoBench(const fs::path& dir, double seconds) {
     int width;
     int height;
     int fps;
+    int layers;  // seção 12: o video1080 tem 3 trilhas sobrepostas, com opacidade
   };
-  static constexpr Bench kBench[] = {{"video1080", 1920, 1080, 60}, {"video4k", 3840, 2160, 30}};
+  static constexpr Bench kBench[] = {{"video1080", 1920, 1080, 60, 3},
+                                     {"video4k", 3840, 2160, 30, 1}};
   std::error_code ec;
   fs::create_directories(dir / "media", ec);
   for (const Bench& b : kBench) {
@@ -620,7 +652,7 @@ int commandVideoBench(const fs::path& dir, double seconds) {
     spec.gop = b.fps;
     const fs::path media = dir / "media" / (std::string(b.name) + ".mp4");
     if (writeVideoFile(media, spec) != 0 ||
-        !writeVideoProject(media, dir / (std::string(b.name) + ".naar"))) {
+        !writeVideoProject(media, dir / (std::string(b.name) + ".naar"), b.layers)) {
       std::fprintf(stderr, "não gravou %s\n", b.name);
       return 1;
     }

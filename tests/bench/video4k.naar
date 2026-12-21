@@ -1,5 +1,5 @@
 {
-  "format": 4,
+  "format": 5,
   "settings": {
     "sampleRate": 48000,
     "frameRate": [
@@ -23,8 +23,8 @@
       "id": 2,
       "path": "media/video4k.mp4",
       "size": 161584904,
-      "time": 134421212244929266,
-      "hash": "02a8fac62efa5009",
+      "time": 134423651265786631,
+      "hash": "d1ab95b3d229d2f7",
       "duration": 28224000000,
       "proxy": "",
       "streams": [
@@ -79,7 +79,26 @@
             "length": 0,
             "curve": "linear"
           },
-          "link": 0
+          "link": 0,
+          "video": {
+            "opacity": 1.0,
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 1.0,
+            "rotation": 0.0,
+            "crop": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "blend": "normal",
+            "effects": [],
+            "transition": {
+              "kind": "cut"
+            },
+            "automation": []
+          }
         }
       ],
       "inserts": [],
