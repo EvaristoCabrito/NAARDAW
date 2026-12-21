@@ -116,6 +116,7 @@ void setColor(AVCodecParameters* par) {
 void fillFrame(AVFrame* f, const VideoSpec& s, std::uint8_t background, std::uint32_t code) {
   const bool tenBit = s.codec == VideoCodec::ProRes;
   const bool full = s.codec == VideoCodec::Mjpeg;
+  const bool nv12 = s.codec == VideoCodec::Hevc;
   const auto map = [&](int v) {
     if (full) {
       v = ((v - 16) * 255 + 109) / 219;
@@ -143,6 +144,12 @@ void fillFrame(AVFrame* f, const VideoSpec& s, std::uint8_t background, std::uin
   }
   const int chromaH = tenBit ? s.height : (s.height + 1) / 2;
   const int chromaW = (s.width + 1) / 2;
+  if (nv12) {  // U e V intercalados num plano só
+    for (int y = 0; y < chromaH; ++y) {
+      std::fill_n(f->data[1] + std::ptrdiff_t{y} * f->linesize[1], chromaW * 2, std::uint8_t{128});
+    }
+    return;
+  }
   for (int p = 1; p <= 2; ++p) {
     for (int y = 0; y < chromaH; ++y) {
       std::uint8_t* row = f->data[p] + std::ptrdiff_t{y} * f->linesize[p];
@@ -208,6 +215,44 @@ bool writeVideo(const std::filesystem::path& path, const VideoSpec& s, std::stri
     std::memcpy(par->extradata, headers.data(), headers.size());
     par->extradata_size = static_cast<int>(headers.size());
     m.videoStream->time_base = frameTb;
+  } else if (s.codec == VideoCodec::Hevc) {
+    // O primeiro codificador de hardware que abrir.
+    for (const char* encoder : {"hevc_nvenc", "hevc_amf", "hevc_qsv", "hevc_mf"}) {
+      const AVCodec* codec = avcodec_find_encoder_by_name(encoder);
+      if (codec == nullptr) {
+        continue;
+      }
+      AVCodecContext* c = avcodec_alloc_context3(codec);
+      c->width = s.width;
+      c->height = s.height;
+      c->time_base = frameTb;
+      c->framerate = AVRational{s.fpsNum, s.fpsDen};
+      c->pix_fmt = AV_PIX_FMT_NV12;
+      c->gop_size = gop;
+      c->max_b_frames = 0;
+      c->bit_rate = 20'000'000;
+      c->color_range = AVCOL_RANGE_MPEG;
+      c->color_primaries = AVCOL_PRI_BT709;
+      c->color_trc = AVCOL_TRC_BT709;
+      c->colorspace = AVCOL_SPC_BT709;
+      if ((m.fmt->oformat->flags & AVFMT_GLOBALHEADER) != 0) {
+        c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+      }
+      if (avcodec_open2(c, codec, nullptr) >= 0) {
+        m.video = c;
+        break;
+      }
+      avcodec_free_context(&c);
+    }
+    if (m.video == nullptr) {
+      *error = kNoHevcEncoder;
+      return false;
+    }
+    if (avcodec_parameters_from_context(m.videoStream->codecpar, m.video) < 0) {
+      *error = "parâmetros do HEVC";
+      return false;
+    }
+    m.videoStream->time_base = m.video->time_base;
   } else {
     const bool prores = s.codec == VideoCodec::ProRes;
     const AVCodec* codec = avcodec_find_encoder_by_name(prores ? "prores_ks" : "mjpeg");
@@ -346,8 +391,8 @@ bool writeVideo(const std::filesystem::path& path, const VideoSpec& s, std::stri
         }
       }
       const auto sample = static_cast<std::int16_t>(std::lround(v * 32767.0));
-      out[2 * i] = sample;
-      out[2 * i + 1] = sample;
+      out[2 * static_cast<std::size_t>(i)] = sample;
+      out[2 * static_cast<std::size_t>(i) + 1] = sample;
     }
     m.frame->pts = audioPos;
     rc = avcodec_send_frame(m.audio, m.frame);
