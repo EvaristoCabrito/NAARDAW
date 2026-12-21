@@ -161,6 +161,10 @@ const char* targetKindName(AutomationTargetKind k) {
       return "pan";
     case AutomationTargetKind::PluginParam:
       return "param";
+    case AutomationTargetKind::Opacity:
+      return "opacity";
+    case AutomationTargetKind::OfxParam:
+      return "ofxParam";
   }
   return "volume";
 }
@@ -178,6 +182,84 @@ class Writer {
     yyjson_mut_val* o = yyjson_mut_obj(doc_);
     yyjson_mut_obj_add_int(doc_, o, "length", f.length);
     yyjson_mut_obj_add_str(doc_, o, "curve", curveName(f.curve));
+    return o;
+  }
+
+  yyjson_mut_val* lane(const AutomationLane& l) {
+    yyjson_mut_doc* d = doc_;
+    yyjson_mut_val* lo = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_uint(d, lo, "id", l.id);
+    yyjson_mut_val* target = yyjson_mut_obj_add_obj(d, lo, "target");
+    yyjson_mut_obj_add_str(d, target, "kind", targetKindName(l.target.kind));
+    yyjson_mut_obj_add_uint(d, target, "slot", l.target.slot);
+    yyjson_mut_obj_add_uint(d, target, "param", l.target.param);
+    if (l.target.kind == AutomationTargetKind::OfxParam) {
+      yyjson_mut_obj_add_strncpy(d, target, "name", l.target.name.data(), l.target.name.size());
+    }
+    yyjson_mut_obj_add_str(d, lo, "mode", automationModeName(l.mode));
+    yyjson_mut_obj_add_bool(d, lo, "visible", l.visible);
+    yyjson_mut_val* pts = yyjson_mut_obj_add_arr(d, lo, "points");
+    for (const AutomationPoint& p : l.points) {
+      yyjson_mut_val* po = yyjson_mut_arr_add_arr(d, pts);
+      yyjson_mut_arr_add_int(d, po, p.time);
+      yyjson_mut_arr_add_real(d, po, p.value);
+      yyjson_mut_arr_add_str(d, po, curveName(p.curve));
+    }
+    return lo;
+  }
+
+  yyjson_mut_val* ofxSlot(const OfxSlot& s) {
+    yyjson_mut_doc* d = doc_;
+    yyjson_mut_val* so = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_uint(d, so, "id", s.id);
+    yyjson_mut_obj_add_strncpy(d, so, "pluginId", s.pluginId.data(), s.pluginId.size());
+    yyjson_mut_obj_add_int(d, so, "version", s.versionMajor);
+    yyjson_mut_obj_add_strncpy(d, so, "name", s.name.data(), s.name.size());
+    yyjson_mut_obj_add_strncpy(d, so, "path", s.path.data(), s.path.size());
+    yyjson_mut_obj_add_bool(d, so, "bypass", s.bypass);
+    yyjson_mut_val* params = yyjson_mut_obj_add_arr(d, so, "params");
+    for (const OfxParamValue& v : s.params) {
+      yyjson_mut_val* po = yyjson_mut_arr_add_obj(d, params);
+      yyjson_mut_obj_add_strncpy(d, po, "name", v.name.data(), v.name.size());
+      yyjson_mut_val* nums = yyjson_mut_obj_add_arr(d, po, "numbers");
+      for (const double x : v.numbers) {
+        yyjson_mut_arr_add_real(d, nums, x);
+      }
+      yyjson_mut_obj_add_strncpy(d, po, "text", v.text.data(), v.text.size());
+    }
+    return so;
+  }
+
+  yyjson_mut_val* video(const Clip& c) {
+    yyjson_mut_doc* d = doc_;
+    const VideoProps& v = c.video;
+    yyjson_mut_val* o = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_real(d, o, "opacity", v.opacity);
+    yyjson_mut_obj_add_real(d, o, "x", v.x);
+    yyjson_mut_obj_add_real(d, o, "y", v.y);
+    yyjson_mut_obj_add_real(d, o, "scale", v.scale);
+    yyjson_mut_obj_add_real(d, o, "rotation", v.rotation);
+    yyjson_mut_val* crop = yyjson_mut_obj_add_arr(d, o, "crop");
+    for (const double x : {v.cropLeft, v.cropTop, v.cropRight, v.cropBottom}) {
+      yyjson_mut_arr_add_real(d, crop, x);
+    }
+    yyjson_mut_obj_add_str(d, o, "blend", blendModeName(v.blend));
+    yyjson_mut_val* effects = yyjson_mut_obj_add_arr(d, o, "effects");
+    for (const OfxSlot& s : v.effects) {
+      yyjson_mut_arr_append(effects, ofxSlot(s));
+    }
+    if (c.kind == ClipKind::Generator) {
+      yyjson_mut_obj_add_val(d, o, "generator", ofxSlot(v.generator));
+    }
+    yyjson_mut_val* tr = yyjson_mut_obj_add_obj(d, o, "transition");
+    yyjson_mut_obj_add_str(d, tr, "kind", transitionKindName(v.transition.kind));
+    if (v.transition.kind == TransitionKind::Ofx) {
+      yyjson_mut_obj_add_val(d, tr, "plugin", ofxSlot(v.transition.plugin));
+    }
+    yyjson_mut_val* lanes = yyjson_mut_obj_add_arr(d, o, "automation");
+    for (const AutomationLane& l : v.automation) {
+      yyjson_mut_arr_append(lanes, lane(l));
+    }
     return o;
   }
 
@@ -227,6 +309,9 @@ class Writer {
           yyjson_mut_arr_add_int(d, no, n.channel);
         }
       }
+      if (c.kind == ClipKind::Video || c.kind == ClipKind::Generator) {
+        yyjson_mut_obj_add_val(d, co, "video", video(c));
+      }
     }
 
     yyjson_mut_val* inserts = yyjson_mut_obj_add_arr(d, o, "inserts");
@@ -269,21 +354,7 @@ class Writer {
 
     yyjson_mut_val* lanes = yyjson_mut_obj_add_arr(d, o, "automation");
     for (const AutomationLane& l : t.automation) {
-      yyjson_mut_val* lo = yyjson_mut_arr_add_obj(d, lanes);
-      yyjson_mut_obj_add_uint(d, lo, "id", l.id);
-      yyjson_mut_val* target = yyjson_mut_obj_add_obj(d, lo, "target");
-      yyjson_mut_obj_add_str(d, target, "kind", targetKindName(l.target.kind));
-      yyjson_mut_obj_add_uint(d, target, "slot", l.target.slot);
-      yyjson_mut_obj_add_uint(d, target, "param", l.target.param);
-      yyjson_mut_obj_add_str(d, lo, "mode", automationModeName(l.mode));
-      yyjson_mut_obj_add_bool(d, lo, "visible", l.visible);
-      yyjson_mut_val* pts = yyjson_mut_obj_add_arr(d, lo, "points");
-      for (const AutomationPoint& p : l.points) {
-        yyjson_mut_val* po = yyjson_mut_arr_add_arr(d, pts);
-        yyjson_mut_arr_add_int(d, po, p.time);
-        yyjson_mut_arr_add_real(d, po, p.value);
-        yyjson_mut_arr_add_str(d, po, curveName(p.curve));
-      }
+      yyjson_mut_arr_append(lanes, lane(l));
     }
     return o;
   }
@@ -332,7 +403,11 @@ SerializedProject serializeProject(const Project& project, const fs::path& proje
     const std::string hash = std::format("{:016x}", m.quickHash);
     yyjson_mut_obj_add_strncpy(d, mo, "hash", hash.data(), hash.size());
     yyjson_mut_obj_add_int(d, mo, "duration", m.duration);
-    yyjson_mut_obj_add_strncpy(d, mo, "proxy", m.proxyPath.data(), m.proxyPath.size());
+    // Etapa 8: relativo ao projeto, como o da mídia (os proxies ficam em
+    // Projeto_dados/proxies/).
+    const std::string proxy =
+        m.proxyPath.empty() ? std::string() : mediaPathForFile(m.proxyPath, projectDir);
+    yyjson_mut_obj_add_strncpy(d, mo, "proxy", proxy.data(), proxy.size());
     yyjson_mut_val* streams = yyjson_mut_obj_add_arr(d, mo, "streams");
     for (const MediaStream& st : m.streams) {
       yyjson_mut_val* sto = yyjson_mut_arr_add_obj(d, streams);
@@ -505,6 +580,179 @@ bool parseKind(const std::string& s, TrackKind* out) {
   return false;
 }
 
+bool parseLane(Reader& r, yyjson_val* lo, AutomationLane* out) {
+  const char* lw = "automação";
+  if (!yyjson_is_obj(lo)) {
+    return r.fail("automação: não é objeto");
+  }
+  AutomationLane l;
+  l.id = r.id(lo, "id", lw);
+  if (yyjson_val* target = r.object(lo, "target", lw)) {
+    const std::string kind = r.string(target, "kind", lw);
+    if (kind == "volume") {
+      l.target.kind = AutomationTargetKind::Volume;
+    } else if (kind == "pan") {
+      l.target.kind = AutomationTargetKind::Pan;
+    } else if (kind == "param") {
+      l.target.kind = AutomationTargetKind::PluginParam;
+    } else if (kind == "opacity" && r.format >= 5) {
+      l.target.kind = AutomationTargetKind::Opacity;
+    } else if (kind == "ofxParam" && r.format >= 5) {
+      l.target.kind = AutomationTargetKind::OfxParam;
+      l.target.name = r.string(target, "name", lw);
+    } else {
+      return r.fail("automação: alvo desconhecido");
+    }
+    l.target.slot = r.id(target, "slot", lw);
+    const std::uint64_t param = r.id(target, "param", lw);
+    if (param > 0xFFFFFFFFull) {
+      return r.fail("automação: parâmetro inválido");
+    }
+    l.target.param = static_cast<std::uint32_t>(param);
+  }
+  const std::string mode = r.string(lo, "mode", lw);
+  if (!parseAutomationMode(mode.c_str(), &l.mode) ||
+      (r.format < 3 && l.mode != AutomationMode::Read && l.mode != AutomationMode::Off)) {
+    return r.fail("automação: modo desconhecido");
+  }
+  l.visible = r.boolean(lo, "visible", lw);
+  if (yyjson_val* pts = r.array(lo, "points", lw)) {
+    std::size_t k = 0;
+    std::size_t m = 0;
+    yyjson_val* po = nullptr;
+    yyjson_arr_foreach(pts, k, m, po) {
+      if (!yyjson_is_arr(po) || yyjson_arr_size(po) != 3 || !yyjson_is_int(yyjson_arr_get(po, 0)) ||
+          !yyjson_is_num(yyjson_arr_get(po, 1)) || !yyjson_is_str(yyjson_arr_get(po, 2))) {
+        return r.fail("automação: ponto inválido");
+      }
+      AutomationPoint p;
+      p.time = yyjson_get_sint(yyjson_arr_get(po, 0));
+      p.value = yyjson_get_num(yyjson_arr_get(po, 1));
+      p.curve = r.curve(yyjson_get_str(yyjson_arr_get(po, 2)), lw);
+      if (p.time < 0 || !(p.value >= 0.0 && p.value <= 1.0) ||
+          (!l.points.empty() && p.time < l.points.back().time)) {
+        return r.fail("automação: ponto fora de ordem ou da faixa");
+      }
+      l.points.push_back(p);
+    }
+  }
+  *out = std::move(l);
+  return r.ok();
+}
+
+bool parseOfxSlot(Reader& r, yyjson_val* so, OfxSlot* out) {
+  const char* sw = "plugin OFX";
+  if (!yyjson_is_obj(so)) {
+    return r.fail("plugin OFX: não é objeto");
+  }
+  OfxSlot s;
+  s.id = r.id(so, "id", sw);
+  s.pluginId = r.string(so, "pluginId", sw);
+  s.versionMajor = static_cast<int>(r.integer(so, "version", sw));
+  s.name = r.string(so, "name", sw);
+  s.path = r.string(so, "path", sw);
+  s.bypass = r.boolean(so, "bypass", sw);
+  if (yyjson_val* params = r.array(so, "params", sw)) {
+    std::size_t i = 0;
+    std::size_t n = 0;
+    yyjson_val* po = nullptr;
+    yyjson_arr_foreach(params, i, n, po) {
+      if (!yyjson_is_obj(po)) {
+        return r.fail("parâmetro OFX: não é objeto");
+      }
+      OfxParamValue v;
+      v.name = r.string(po, "name", sw);
+      if (yyjson_val* nums = r.array(po, "numbers", sw)) {
+        std::size_t k = 0;
+        std::size_t m = 0;
+        yyjson_val* x = nullptr;
+        yyjson_arr_foreach(nums, k, m, x) {
+          if (!yyjson_is_num(x) || !std::isfinite(yyjson_get_num(x))) {
+            return r.fail("parâmetro OFX: número inválido");
+          }
+          v.numbers.push_back(yyjson_get_num(x));
+        }
+      }
+      v.text = r.string(po, "text", sw);
+      s.params.push_back(std::move(v));
+    }
+  }
+  *out = std::move(s);
+  return r.ok();
+}
+
+bool parseVideoProps(Reader& r, yyjson_val* o, Clip* c) {
+  const char* vw = "vídeo do clip";
+  VideoProps& v = c->video;
+  v.opacity = r.number(o, "opacity", vw);
+  v.x = r.number(o, "x", vw);
+  v.y = r.number(o, "y", vw);
+  v.scale = r.number(o, "scale", vw);
+  v.rotation = r.number(o, "rotation", vw);
+  if (yyjson_val* crop = r.array(o, "crop", vw)) {
+    double* sides[4] = {&v.cropLeft, &v.cropTop, &v.cropRight, &v.cropBottom};
+    if (yyjson_arr_size(crop) != 4) {
+      return r.fail("vídeo do clip: recorte inválido");
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+      yyjson_val* x = yyjson_arr_get(crop, i);
+      if (!yyjson_is_num(x) || !(yyjson_get_num(x) >= 0.0 && yyjson_get_num(x) <= 1.0)) {
+        return r.fail("vídeo do clip: recorte inválido");
+      }
+      *sides[i] = yyjson_get_num(x);
+    }
+  }
+  if (r.ok() && (!(v.opacity >= 0.0 && v.opacity <= 1.0) || !(v.scale > 0.0) ||
+                 v.cropLeft + v.cropRight >= 1.0 || v.cropTop + v.cropBottom >= 1.0)) {
+    return r.fail("vídeo do clip: valores fora da faixa");
+  }
+  if (!parseBlendMode(r.string(o, "blend", vw).c_str(), &v.blend)) {
+    return r.fail("vídeo do clip: mistura desconhecida");
+  }
+  if (yyjson_val* effects = r.array(o, "effects", vw)) {
+    std::size_t i = 0;
+    std::size_t n = 0;
+    yyjson_val* so = nullptr;
+    yyjson_arr_foreach(effects, i, n, so) {
+      OfxSlot s;
+      if (!parseOfxSlot(r, so, &s)) {
+        return false;
+      }
+      v.effects.push_back(std::move(s));
+    }
+  }
+  if (c->kind == ClipKind::Generator) {
+    if (yyjson_val* g = r.object(o, "generator", vw);
+        g == nullptr || !parseOfxSlot(r, g, &v.generator)) {
+      return r.fail("clip gerador: sem plugin");
+    }
+  }
+  if (yyjson_val* tr = r.object(o, "transition", vw)) {
+    if (!parseTransitionKind(r.string(tr, "kind", vw).c_str(), &v.transition.kind)) {
+      return r.fail("vídeo do clip: transição desconhecida");
+    }
+    if (v.transition.kind == TransitionKind::Ofx) {
+      yyjson_val* plugin = r.object(tr, "plugin", vw);
+      if (plugin == nullptr || !parseOfxSlot(r, plugin, &v.transition.plugin)) {
+        return r.fail("transição OFX: sem plugin");
+      }
+    }
+  }
+  if (yyjson_val* lanes = r.array(o, "automation", vw)) {
+    std::size_t i = 0;
+    std::size_t n = 0;
+    yyjson_val* lo = nullptr;
+    yyjson_arr_foreach(lanes, i, n, lo) {
+      AutomationLane l;
+      if (!parseLane(r, lo, &l)) {
+        return false;
+      }
+      v.automation.push_back(std::move(l));
+    }
+  }
+  return r.ok();
+}
+
 bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t) {
   if (!yyjson_is_obj(o)) {
     return r.fail("trilha: não é objeto");
@@ -568,6 +816,8 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
           c.kind = ClipKind::Midi;
         } else if (kind == "video" && r.format >= 4) {
           c.kind = ClipKind::Video;
+        } else if (kind == "generator" && r.format >= 5) {
+          c.kind = ClipKind::Generator;
         } else if (kind != "audio") {
           return r.fail("clip: tipo desconhecido");
         }
@@ -610,7 +860,14 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
         }
         edits::sortNotes(c);
       }
-      t->clips.push_back(c);
+      // 4 -> 5: clips de vídeo com as propriedades padrão.
+      if ((c.kind == ClipKind::Video && r.format >= 5) || c.kind == ClipKind::Generator) {
+        yyjson_val* vo = r.object(co, "video", cw);
+        if (vo == nullptr || !parseVideoProps(r, vo, &c)) {
+          return false;
+        }
+      }
+      t->clips.push_back(std::move(c));
     }
   }
 
@@ -699,62 +956,51 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
     std::size_t n = 0;
     yyjson_val* lo = nullptr;
     yyjson_arr_foreach(lanes, i, n, lo) {
-      const char* lw = "automação";
-      if (!yyjson_is_obj(lo)) {
-        return r.fail("automação: não é objeto");
-      }
       AutomationLane l;
-      l.id = r.id(lo, "id", lw);
-      if (yyjson_val* target = r.object(lo, "target", lw)) {
-        const std::string kind = r.string(target, "kind", lw);
-        if (kind == "volume") {
-          l.target.kind = AutomationTargetKind::Volume;
-        } else if (kind == "pan") {
-          l.target.kind = AutomationTargetKind::Pan;
-        } else if (kind == "param") {
-          l.target.kind = AutomationTargetKind::PluginParam;
-        } else {
-          return r.fail("automação: alvo desconhecido");
-        }
-        l.target.slot = r.id(target, "slot", lw);
-        const std::uint64_t param = r.id(target, "param", lw);
-        if (param > 0xFFFFFFFFull) {
-          return r.fail("automação: parâmetro inválido");
-        }
-        l.target.param = static_cast<std::uint32_t>(param);
-      }
-      const std::string mode = r.string(lo, "mode", lw);
-      if (!parseAutomationMode(mode.c_str(), &l.mode) ||
-          (r.format < 3 && l.mode != AutomationMode::Read && l.mode != AutomationMode::Off)) {
-        return r.fail("automação: modo desconhecido");
-      }
-      l.visible = r.boolean(lo, "visible", lw);
-      if (yyjson_val* pts = r.array(lo, "points", lw)) {
-        std::size_t k = 0;
-        std::size_t m = 0;
-        yyjson_val* po = nullptr;
-        yyjson_arr_foreach(pts, k, m, po) {
-          if (!yyjson_is_arr(po) || yyjson_arr_size(po) != 3 ||
-              !yyjson_is_int(yyjson_arr_get(po, 0)) || !yyjson_is_num(yyjson_arr_get(po, 1)) ||
-              !yyjson_is_str(yyjson_arr_get(po, 2))) {
-            return r.fail("automação: ponto inválido");
-          }
-          AutomationPoint p;
-          p.time = yyjson_get_sint(yyjson_arr_get(po, 0));
-          p.value = yyjson_get_num(yyjson_arr_get(po, 1));
-          p.curve = r.curve(yyjson_get_str(yyjson_arr_get(po, 2)), lw);
-          if (p.time < 0 || !(p.value >= 0.0 && p.value <= 1.0) ||
-              (!l.points.empty() && p.time < l.points.back().time)) {
-            return r.fail("automação: ponto fora de ordem ou da faixa");
-          }
-          l.points.push_back(p);
-        }
+      if (!parseLane(r, lo, &l)) {
+        return false;
       }
       t->automation.push_back(std::move(l));
     }
   }
   edits::sortClips(*t);
   return r.ok();
+}
+
+// Ids dos slots OFX e das faixas de um clip de vídeo, e os alvos das faixas.
+template <typename Claim>
+bool validateVideo(Reader& r, const Clip& c, const Claim& claim) {
+  const VideoProps& v = c.video;
+  std::vector<const OfxSlot*> slots;
+  slots.reserve(v.effects.size() + 1);
+  for (const OfxSlot& s : v.effects) {
+    slots.push_back(&s);
+  }
+  if (c.kind == ClipKind::Generator) {
+    slots.push_back(&v.generator);
+  }
+  if (v.transition.kind == TransitionKind::Ofx) {
+    slots.push_back(&v.transition.plugin);
+  }
+  for (const OfxSlot* s : slots) {
+    if (!claim(s->id, "plugin OFX")) {
+      return false;
+    }
+  }
+  for (const AutomationLane& l : v.automation) {
+    if (!claim(l.id, "automação")) {
+      return false;
+    }
+    if (l.target.kind == AutomationTargetKind::Opacity) {
+      continue;
+    }
+    if (l.target.kind != AutomationTargetKind::OfxParam ||
+        std::none_of(slots.begin(), slots.end(),
+                     [&](const OfxSlot* s) { return s->id == l.target.slot; })) {
+      return r.fail(std::format("automação {}: alvo inválido no clip {}", l.id, c.id));
+    }
+  }
+  return true;
 }
 
 // Ids únicos, referências válidas, roteamento sem ciclo.
@@ -797,10 +1043,19 @@ bool validate(Reader& r, const Project& p) {
         }
       }
       const Media* m = p.findMedia(c.media);
-      if (m == nullptr && c.kind != ClipKind::Midi) {
+      const bool noMedia = c.kind == ClipKind::Midi || c.kind == ClipKind::Generator;
+      if (m == nullptr && !noMedia) {
         return r.fail(std::format("clip {}: mídia {} não existe", c.id, c.media));
       }
-      const TrackKind home = c.kind == ClipKind::Video ? TrackKind::Video : TrackKind::Audio;
+      if (noMedia && c.media != kNoId) {
+        return r.fail(std::format("clip {}: com mídia", c.id));
+      }
+      if (!validateVideo(r, c, claim)) {
+        return false;
+      }
+      const TrackKind home = c.kind == ClipKind::Video || c.kind == ClipKind::Generator
+                                 ? TrackKind::Video
+                                 : TrackKind::Audio;
       if (t->kind != home) {
         return r.fail(std::format("clip {}: em trilha de outro tipo", c.id));
       }
@@ -818,6 +1073,10 @@ bool validate(Reader& r, const Project& p) {
     for (const AutomationLane& l : t->automation) {
       if (!claim(l.id, "automação")) {
         return false;
+      }
+      if (l.target.kind == AutomationTargetKind::Opacity ||
+          l.target.kind == AutomationTargetKind::OfxParam) {
+        return r.fail(std::format("automação {}: alvo de clip de vídeo numa trilha", l.id));
       }
       if (l.target.kind == AutomationTargetKind::PluginParam &&
           std::none_of(t->inserts.begin(), t->inserts.end(),
@@ -989,6 +1248,9 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
       }
       m.duration = r.integer(mo, "duration", mw);
       m.proxyPath = r.string(mo, "proxy", mw);
+      if (!m.proxyPath.empty()) {
+        m.proxyPath = mediaPathFromFile(m.proxyPath, options.projectDir);
+      }
       if (yyjson_val* streams = r.array(mo, "streams", mw)) {
         std::size_t k = 0;
         std::size_t c = 0;

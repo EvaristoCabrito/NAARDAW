@@ -157,6 +157,44 @@ void setTrackInput(Transaction& tx, Id track, TrackInput input);
 void setArmed(Transaction& tx, Id track, bool armed);
 void setMonitor(Transaction& tx, Id track, bool monitor);
 
+// --- Vídeo (etapa 8) -------------------------------------------------------------
+
+inline constexpr double kMinScale = 0.01;
+inline constexpr double kMaxScale = 100.0;
+inline constexpr double kMaxOffset = 100000.0;  // pixels do projeto
+inline constexpr double kMaxCrop = 0.99;
+
+// Valores dentro das faixas (opacidade 0..1, escala positiva, recortes que
+// deixam imagem).
+void sanitize(VideoProps& props);
+// Opacidade, posição, escala, rotação, recorte e mistura de `layout` (o resto
+// dos clips fica).
+void setVideoLayout(Transaction& tx, std::span<const Id> clips, const VideoProps& layout);
+// Efeito novo (id novo) na posição `index` da cadeia do clip de vídeo ou
+// gerador. kNoId se o clip não for de vídeo.
+Id addOfxEffect(Transaction& tx, Id clip, std::size_t index, OfxSlot slot);
+// Também apaga as faixas de automação do efeito.
+void removeOfxEffect(Transaction& tx, Id clip, Id slot);
+void moveOfxEffect(Transaction& tx, Id clip, Id slot, std::size_t newIndex);
+// Vale para efeitos, gerador e transição OFX do clip.
+void setOfxBypass(Transaction& tx, Id clip, Id slot, bool bypass);
+void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value);
+// Volta o parâmetro ao padrão do plugin.
+void resetOfxParam(Transaction& tx, Id clip, Id slot, const std::string& name);
+// Troca a transição de entrada do clip (a OFX ganha id novo). Devolve o id do
+// plugin da transição (kNoId se não for OFX).
+Id setTransition(Transaction& tx, Id clip, VideoTransition transition);
+// Clip gerador numa trilha de vídeo. kNoId se a trilha não for de vídeo.
+Id addGeneratorClip(Transaction& tx, Id track, Flicks start, Flicks length, OfxSlot generator);
+
+// Faixas de automação do clip de vídeo (opacidade e parâmetros OFX). Tempo a
+// partir de Clip::origin().
+Id ensureClipLane(Transaction& tx, Id clip, const AutomationTarget& target);
+void setClipLanePoints(Transaction& tx, Id clip, Id lane, std::vector<AutomationPoint> points);
+// Off ou Read (as faixas de clip não gravam).
+void setClipLaneMode(Transaction& tx, Id clip, Id lane, AutomationMode mode);
+void removeClipLane(Transaction& tx, Id clip, Id lane);
+
 // Ordena os clips de uma trilha por início (e id, para empates).
 void sortClips(Track& track);
 

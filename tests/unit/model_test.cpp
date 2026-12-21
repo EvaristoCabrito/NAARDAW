@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
+#include <limits>
 #include <map>
 #include <random>
 #include <regex>
@@ -78,10 +80,11 @@ Project makeTestProject(UndoStack* undo = nullptr) {
   }
   big.state = Blob(std::move(bytes));
   edits::insertPlugin(tx, bus, 0, big);
-  const Id lane = edits::ensureLane(tx, tracks[1], {AutomationTargetKind::PluginParam, slot, 3});
+  const Id lane =
+      edits::ensureLane(tx, tracks[1], {AutomationTargetKind::PluginParam, slot, 3, {}});
   edits::setLanePoints(tx, tracks[1], lane,
                        {{0, 0.25, CurveShape::Linear}, {2 * kSec, 0.75, CurveShape::Fast}});
-  const Id vol = edits::ensureLane(tx, tracks[0], {AutomationTargetKind::Volume, kNoId, 0});
+  const Id vol = edits::ensureLane(tx, tracks[0], {AutomationTargetKind::Volume, kNoId, 0, {}});
   edits::setLanePoints(tx, tracks[0], vol, {{kSec, 0.5, CurveShape::Slow}});
   tx.settings().tempo.points.push_back({8 * kSec, 90.0, 3, 4});
   auto cmd = tx.finish();
@@ -270,8 +273,10 @@ struct Fuzzer {
         const Id t = pick(p.tracks).id;
         const Id lane = edits::ensureLane(
             tx, t,
-            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume, kNoId,
-             0});
+            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume,
+             kNoId,
+             0,
+             {}});
         std::vector<AutomationPoint> pts;
         Flicks at = 0;
         for (int i = range(0, 5); i > 0; --i) {
@@ -392,7 +397,10 @@ struct Fuzzer {
         }
         edits::recordAutomation(
             tx, t,
-            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume, kNoId, 0},
+            {range(0, 1) == 1 ? AutomationTargetKind::Pan : AutomationTargetKind::Volume,
+             kNoId,
+             0,
+             {}},
             from, to, rec, kSec / 20);
         break;
       }
@@ -610,7 +618,7 @@ TEST_CASE("arquivos corrompidos são recusados") {
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
   SUBCASE("formato mais novo") {
-    mutate("\"format\": 4", "\"format\": 5");
+    mutate("\"format\": 5", "\"format\": 6");
   }
   SUBCASE("tipo errado") {
     mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
@@ -783,7 +791,25 @@ TEST_CASE("controladores MIDI: mesmo CC e canal troca de parâmetro; outro canal
 
 // O arquivo como o formato 3 o gravava: fluxos sem "width", "height" e
 // "frameRate" (projeto sem vídeo).
+// O arquivo como o formato 4 o gravava: clips de vídeo sem "video".
+void toFormat4(std::string& j) {
+  j = std::regex_replace(j, std::regex(R"("format": 5)"), R"("format": 4)");
+  const std::regex video(R"re(,\s*"video":\s*\{)re");
+  for (std::smatch m; std::regex_search(j, m, video);) {
+    const auto at = static_cast<std::size_t>(m.position(0));
+    std::size_t end = at + static_cast<std::size_t>(m.length(0)) - 1;  // a chave que abre
+    for (int depth = 0; end < j.size(); ++end) {
+      depth += j[end] == '{' ? 1 : j[end] == '}' ? -1 : 0;
+      if (depth == 0) {
+        break;
+      }
+    }
+    j.erase(at, end - at + 1);
+  }
+}
+
 void toFormat3(std::string& j) {
+  toFormat4(j);
   j = std::regex_replace(j, std::regex(R"("format": 4)"), R"("format": 3)");
   j = std::regex_replace(
       j, std::regex(R"re(,\s*"width":\s*0,\s*"height":\s*0,\s*"frameRate":\s*\[\s*0,\s*1\s*\])re"),
@@ -901,7 +927,7 @@ TEST_CASE("clips MIDI: notas, modos de automação e entrada salvam e abrem igua
   edits::setTrackInput(tx, track, {InputKind::Audio, 2, true});
   edits::setArmed(tx, track, true);
   edits::setMonitor(tx, track, true);
-  const Id lane = edits::ensureLane(tx, track, {AutomationTargetKind::Pan, kNoId, 0});
+  const Id lane = edits::ensureLane(tx, track, {AutomationTargetKind::Pan, kNoId, 0, {}});
   edits::setLaneMode(tx, track, lane, AutomationMode::Latch);
   // Bus não tem entrada nem arma; trilha de bus não recebe clip MIDI.
   const Id bus = tracksOfKind(p, TrackKind::Bus)[0];
@@ -1294,15 +1320,24 @@ TEST_CASE("vídeo: clips vinculados se movem juntos e cada um fica no seu tipo d
   CHECK(p.clip(v.vclip)->start == kSec);
 }
 
-TEST_CASE("vídeo: formato 4 salva e abre igual; o 3 abre como 4; trilha errada é recusada") {
+TEST_CASE("vídeo: formato 5 salva e abre igual; o 4 e o 3 abrem como 5; trilha errada é recusada") {
   const VideoProject v = makeVideoProject();
   const SerializedProject s = serializeProject(v.p, "C:/proj");
-  REQUIRE(s.json.find("\"format\": 4") != std::string::npos);
+  REQUIRE(s.json.find("\"format\": 5") != std::string::npos);
   REQUIRE(s.json.find("\"video\"") != std::string::npos);
   Project loaded;
   std::string error;
   REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
   CHECK(loaded == v.p);
+
+  // Formato 4: clips de vídeo sem "video" abrem com as propriedades padrão.
+  SerializedProject s4 = s;
+  toFormat4(s4.json);
+  REQUIRE(s4.json.find("\"video\": {") == std::string::npos);
+  REQUIRE(s4.json.find("\"format\": 4") != std::string::npos);
+  Project from4;
+  REQUIRE_MESSAGE(parseWithStates(s4, &from4, &error), error);
+  CHECK(from4 == v.p);
 
   // Projeto de áudio do formato 3: fluxos sem tamanho nem taxa.
   const Project audio = makeTestProject();
@@ -1314,7 +1349,7 @@ TEST_CASE("vídeo: formato 4 salva e abre igual; o 3 abre como 4; trilha errada 
   CHECK(old == audio);
   // No formato 3 não existia clip de vídeo.
   SerializedProject bad3 = s;
-  bad3.json.replace(bad3.json.find("\"format\": 4"), 11, "\"format\": 3");
+  bad3.json.replace(bad3.json.find("\"format\": 5"), 11, "\"format\": 3");
   CHECK_FALSE(parseWithStates(bad3, &old, &error));
 
   // Clip de vídeo em trilha de áudio.
@@ -1330,4 +1365,237 @@ TEST_CASE("vídeo: formato 4 salva e abre igual; o 3 abre como 4; trilha errada 
                    at > audioAt ? "\"kind\": \"video\"" : "\"kind\": \"audio\"");
   CHECK_FALSE(parseWithStates(bad, &old, &error));
   CHECK(error.find("trilha") != std::string::npos);
+}
+// --- Etapa 8: composição, OFX, transições, geradores ---------------------------
+
+namespace {
+
+OfxSlot testOfx(const char* id) {
+  OfxSlot s;
+  s.pluginId = id;
+  s.versionMajor = 1;
+  s.name = std::string("Efeito ") + id;
+  s.path = "C:/OFX/teste.ofx.bundle/Contents/Win64/teste.ofx";
+  return s;
+}
+
+// Clip de vídeo com tudo o que a etapa 8 grava: composição, dois efeitos com
+// parâmetros, transição OFX, faixas de opacidade e de parâmetro; e um gerador
+// na mesma trilha.
+struct RichVideo {
+  VideoProject v = makeVideoProject();
+  Id fx = kNoId;
+  Id fx2 = kNoId;
+  Id transition = kNoId;
+  Id lane = kNoId;
+  Id generator = kNoId;
+};
+
+RichVideo makeRichVideo() {
+  RichVideo r;
+  Project& p = r.v.p;
+  Transaction tx(p, "vídeo");
+  VideoProps layout;
+  layout.opacity = 0.75;
+  layout.x = -120.5;
+  layout.y = 40.0;
+  layout.scale = 0.5;
+  layout.rotation = 30.0;
+  layout.cropLeft = 0.1;
+  layout.cropBottom = 0.25;
+  layout.blend = BlendMode::Screen;
+  const Id clips[] = {r.v.vclip};
+  edits::setVideoLayout(tx, clips, layout);
+  OfxSlot a = testOfx("net.naar.ofxtest.filter");
+  a.params = {{"valor", {0.25}, ""}, {"texto", {}, "olá"}};
+  r.fx = edits::addOfxEffect(tx, r.v.vclip, 0, a);
+  r.fx2 = edits::addOfxEffect(tx, r.v.vclip, 9, testOfx("org.exemplo.cor"));
+  edits::setOfxParam(tx, r.v.vclip, r.fx2, {"cor", {0.1, 0.2, 0.3, 1.0}, ""});
+  VideoTransition tr;
+  tr.kind = TransitionKind::Ofx;
+  tr.plugin = testOfx("net.naar.ofxtest.transition");
+  r.transition = edits::setTransition(tx, r.v.vclip, tr);
+  AutomationTarget op;
+  op.kind = AutomationTargetKind::Opacity;
+  const Id opLane = edits::ensureClipLane(tx, r.v.vclip, op);
+  edits::setClipLanePoints(tx, r.v.vclip, opLane,
+                           {{0, 0.0, CurveShape::Linear}, {kSec, 1.0, CurveShape::Smooth}});
+  AutomationTarget param;
+  param.kind = AutomationTargetKind::OfxParam;
+  param.slot = r.fx;
+  param.name = "valor";
+  r.lane = edits::ensureClipLane(tx, r.v.vclip, param);
+  edits::setClipLanePoints(tx, r.v.vclip, r.lane, {{kSec / 2, 0.5, CurveShape::Linear}});
+  r.generator = edits::addGeneratorClip(tx, r.v.video, 6 * kSec, 2 * kSec,
+                                        testOfx("net.naar.ofxtest.generator"));
+  tx.finish();
+  return r;
+}
+
+const Clip* clipNamed(const Project& p, Id id) {
+  const Clip* c = p.clip(id);
+  REQUIRE(c != nullptr);
+  return c;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "vídeo (etapa 8): composição, efeitos, gerador, transição e automação salvam e abrem iguais") {
+  const RichVideo r = makeRichVideo();
+  const Clip* c = clipNamed(r.v.p, r.v.vclip);
+  CHECK(c->video.opacity == 0.75);
+  CHECK(c->video.blend == BlendMode::Screen);
+  REQUIRE(c->video.effects.size() == 2);
+  CHECK(c->video.effects[0].id == r.fx);
+  CHECK(c->video.effects[1].params.size() == 1);
+  CHECK(c->video.transition.plugin.id == r.transition);
+  CHECK(c->video.automation.size() == 2);
+  const Clip* g = clipNamed(r.v.p, r.generator);
+  CHECK(g->kind == ClipKind::Generator);
+  CHECK(g->media == kNoId);
+  CHECK(g->video.generator.id != kNoId);
+
+  const SerializedProject s = serializeProject(r.v.p, "C:/proj");
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  CHECK(loaded == r.v.p);
+
+  // O formato 4 não tinha gerador.
+  SerializedProject old = s;
+  old.json.replace(old.json.find("\"format\": 5"), 11, "\"format\": 4");
+  CHECK_FALSE(parseWithStates(old, &loaded, &error));
+
+  const auto refused = [&](const std::string& from, const std::string& to) {
+    SerializedProject bad = s;
+    const std::size_t at = bad.json.find(from);
+    REQUIRE_MESSAGE(at != std::string::npos, from);
+    bad.json.replace(at, from.size(), to);
+    Project out;
+    std::string err;
+    CHECK_MESSAGE(!parseWithStates(bad, &out, &err), from << " -> " << to);
+  };
+  refused("\"opacity\": 0.75", "\"opacity\": 1.5");
+  refused("\"scale\": 0.5", "\"scale\": 0");
+  refused("\"blend\": \"screen\"", "\"blend\": \"burn\"");
+  refused("\"kind\": \"ofx\"", "\"kind\": \"wipe\"");
+  refused("\"kind\": \"ofxParam\"", "\"kind\": \"volume2\"");
+  // Faixa de parâmetro que aponta para um efeito que não existe.
+  refused(std::format("\"slot\": {}", r.fx), "\"slot\": 999999");
+}
+
+TEST_CASE("vídeo (etapa 8): copiar, duplicar e cortar dão ids novos aos efeitos e às faixas") {
+  RichVideo r = makeRichVideo();
+  Project& p = r.v.p;
+  UndoStack undo;
+  std::vector<Id> created;
+  {
+    Transaction tx(p, "duplicar");
+    const Id one[] = {r.v.vclip};
+    created = edits::duplicateClips(tx, one);
+    undo.push(tx.finish());
+  }
+  const Clip* orig = clipNamed(p, r.v.vclip);
+  const Clip* copy = nullptr;
+  for (const Id id : created) {
+    if (p.clip(id)->kind == ClipKind::Video) {
+      copy = p.clip(id);
+    }
+  }
+  REQUIRE(copy != nullptr);
+  REQUIRE(copy->video.effects.size() == 2);
+  CHECK(copy->video.effects[0].id != orig->video.effects[0].id);
+  CHECK(copy->video.effects[0].params == orig->video.effects[0].params);
+  CHECK(copy->video.transition.plugin.id != orig->video.transition.plugin.id);
+  for (const AutomationLane& l : copy->video.automation) {
+    CHECK(std::none_of(orig->video.automation.begin(), orig->video.automation.end(),
+                       [&](const AutomationLane& o) { return o.id == l.id; }));
+    if (l.target.kind == AutomationTargetKind::OfxParam) {
+      CHECK(l.target.slot == copy->video.effects[0].id);
+    }
+  }
+  // O projeto continua válido (ids únicos) depois de salvar e abrir.
+  {
+    const SerializedProject s = serializeProject(p, "C:/proj");
+    Project loaded;
+    std::string error;
+    REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  }
+  {
+    Transaction tx(p, "cortar");
+    const Id one[] = {r.v.vclip};
+    const std::vector<Id> right = edits::splitClips(tx, one, 3 * kSec);
+    undo.push(tx.finish());
+    REQUIRE_FALSE(right.empty());
+    const Clip* half = nullptr;
+    for (const Id id : right) {
+      if (p.clip(id)->kind == ClipKind::Video) {
+        half = p.clip(id);
+      }
+    }
+    REQUIRE(half != nullptr);
+    CHECK(half->video.transition.kind == TransitionKind::Cut);
+    CHECK(half->video.effects[0].id != clipNamed(p, r.v.vclip)->video.effects[0].id);
+    CHECK(half->video.automation.size() == 2);
+  }
+  {
+    const SerializedProject s = serializeProject(p, "C:/proj");
+    Project loaded;
+    std::string error;
+    REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  }
+  while (undo.canUndo()) {
+    undo.undo(p);
+  }
+  CHECK(p == makeRichVideo().v.p);
+}
+
+TEST_CASE("vídeo (etapa 8): limites da composição; apagar efeito apaga as faixas dele") {
+  RichVideo r = makeRichVideo();
+  Project& p = r.v.p;
+  {
+    Transaction tx(p, "limites");
+    VideoProps wild;
+    wild.opacity = 2.0;
+    wild.scale = -1.0;
+    wild.x = std::numeric_limits<double>::quiet_NaN();
+    wild.cropLeft = 0.7;
+    wild.cropRight = 0.7;
+    const Id one[] = {r.v.vclip};
+    edits::setVideoLayout(tx, one, wild);
+    tx.finish();
+  }
+  const VideoProps& v = clipNamed(p, r.v.vclip)->video;
+  CHECK(v.opacity == 1.0);
+  CHECK(v.scale == edits::kMinScale);
+  CHECK(v.x == 0.0);
+  CHECK(v.cropLeft + v.cropRight <= edits::kMaxCrop + 1e-12);
+  CHECK(v.effects.size() == 2);  // a composição não mexe nos efeitos
+  {
+    Transaction tx(p, "apagar efeito");
+    edits::removeOfxEffect(tx, r.v.vclip, r.fx);
+    tx.finish();
+  }
+  const VideoProps& after = clipNamed(p, r.v.vclip)->video;
+  CHECK(after.effects.size() == 1);
+  CHECK(std::none_of(
+      after.automation.begin(), after.automation.end(),
+      [&](const AutomationLane& l) { return l.target.kind == AutomationTargetKind::OfxParam; }));
+  // Faixa de clip só toca ou desliga; numa trilha de áudio não existe.
+  {
+    Transaction tx(p, "modo");
+    const Id lane = clipNamed(p, r.v.vclip)->video.automation.front().id;
+    edits::setClipLaneMode(tx, r.v.vclip, lane, AutomationMode::Write);
+    tx.finish();
+  }
+  CHECK(clipNamed(p, r.v.vclip)->video.automation.front().mode == AutomationMode::Read);
+  {
+    Transaction tx(p, "faixa no áudio");
+    AutomationTarget op;
+    op.kind = AutomationTargetKind::Opacity;
+    CHECK(edits::ensureClipLane(tx, r.v.aclip, op) == kNoId);
+    CHECK(edits::addOfxEffect(tx, r.v.aclip, 0, testOfx("x")) == kNoId);
+    CHECK(edits::addGeneratorClip(tx, r.v.audio, 0, kSec, testOfx("x")) == kNoId);
+  }
 }

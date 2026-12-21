@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "core/curve.h"
 #include "core/time.h"
 
 namespace naar::model {
@@ -20,16 +21,9 @@ namespace naar::model {
 using Id = std::uint64_t;
 inline constexpr Id kNoId = 0;
 
-// Forma de uma curva de 0 a 1 (fades e segmentos de automação).
-enum class CurveShape : std::uint8_t {
-  Linear,
-  Smooth,  // S (cosseno): começa e termina devagar
-  Fast,    // sobe rápido e assenta: 1 - (1 - x)^2
-  Slow,    // começa devagar: x^2
-};
-
-// x em [0, 1] -> [0, 1].
-double curveValue(CurveShape shape, double x) noexcept;
+// Forma de uma curva de 0 a 1 e o valor dela (core/curve.h).
+using naar::CurveShape;
+using naar::curveValue;
 const char* curveName(CurveShape shape) noexcept;
 bool parseCurve(const char* name, CurveShape* out) noexcept;
 
@@ -53,30 +47,6 @@ struct MidiNote {
 
   Flicks end() const noexcept { return start + length; }
   friend bool operator==(const MidiNote&, const MidiNote&) = default;
-};
-
-// Video: só em trilhas de vídeo (etapa 6); os outros, em trilhas de áudio.
-enum class ClipKind : std::uint8_t { Audio, Midi, Video };
-const char* clipKindName(ClipKind kind) noexcept;
-
-struct Clip {
-  Id id = kNoId;
-  ClipKind kind = ClipKind::Audio;
-  Id media = kNoId;  // Midi: kNoId
-  int stream = 0;    // índice entre os fluxos do tipo do clip (áudio ou vídeo) no arquivo
-  Flicks start = 0;
-  Flicks length = 0;
-  Flicks sourceOffset = 0;
-  float gainDb = 0.0f;
-  Fade fadeIn;
-  Fade fadeOut;
-  Id linkGroup = kNoId;         // clips do mesmo grupo se movem e se cortam juntos
-  std::vector<MidiNote> notes;  // Midi: ordenadas por início (e tecla)
-
-  Flicks end() const noexcept { return start + length; }
-  // Instante da timeline onde fica o tempo 0 do conteúdo (pode ser negativo).
-  Flicks origin() const noexcept { return start - sourceOffset; }
-  friend bool operator==(const Clip&, const Clip&) = default;
 };
 
 // Bytes imutáveis compartilhados: copiar um projeto (desfazer, salvamento
@@ -137,12 +107,14 @@ struct PluginSlot {
   friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };
 
-enum class AutomationTargetKind : std::uint8_t { Volume, Pan, PluginParam };
+// Opacity e OfxParam (etapa 8): faixas de clips de vídeo (VideoProps).
+enum class AutomationTargetKind : std::uint8_t { Volume, Pan, PluginParam, Opacity, OfxParam };
 
 struct AutomationTarget {
   AutomationTargetKind kind = AutomationTargetKind::Volume;
-  Id slot = kNoId;          // PluginParam: o slot da cadeia de inserts
-  std::uint32_t param = 0;  // PluginParam: id do parâmetro
+  Id slot = kNoId;          // PluginParam: o slot da cadeia de inserts; OfxParam: o OfxSlot
+  std::uint32_t param = 0;  // PluginParam: id do parâmetro; OfxParam: componente
+  std::string name;         // OfxParam: nome do parâmetro
 
   friend bool operator==(const AutomationTarget&, const AutomationTarget&) = default;
 };
@@ -155,13 +127,8 @@ enum class AutomationMode : std::uint8_t { Off, Read, Write, Touch, Latch };
 const char* automationModeName(AutomationMode mode) noexcept;
 bool parseAutomationMode(const char* name, AutomationMode* out) noexcept;
 
-struct AutomationPoint {
-  Flicks time = 0;
-  double value = 0.0;                     // normalizado 0..1
-  CurveShape curve = CurveShape::Linear;  // forma até o próximo ponto
-
-  friend bool operator==(const AutomationPoint&, const AutomationPoint&) = default;
-};
+// Tempo, valor normalizado 0..1 e forma até o próximo ponto.
+using AutomationPoint = naar::CurvePoint;
 
 struct AutomationLane {
   Id id = kNoId;
@@ -171,6 +138,104 @@ struct AutomationLane {
   std::vector<AutomationPoint> points;  // ordenados por tempo
 
   friend bool operator==(const AutomationLane&, const AutomationLane&) = default;
+};
+
+// Video: só em trilhas de vídeo (etapa 6); os outros, em trilhas de áudio.
+// Generator (etapa 8): imagem de um plugin OFX gerador, sem mídia, numa
+// trilha de vídeo.
+enum class ClipKind : std::uint8_t { Audio, Midi, Video, Generator };
+const char* clipKindName(ClipKind kind) noexcept;
+
+// --- Vídeo (etapa 8, seções 7 e 8) ------------------------------------------------
+
+// Modo de mistura de uma camada sobre as de baixo.
+enum class BlendMode : std::uint8_t { Normal, Add, Multiply, Screen };
+const char* blendModeName(BlendMode mode) noexcept;
+bool parseBlendMode(const char* name, BlendMode* out) noexcept;
+
+// Valor de um parâmetro OFX, pelo nome do parâmetro. Os numéricos (double,
+// inteiro, escolha, booleano, cor, 2D e 3D) guardam um número por componente;
+// texto e custom guardam o texto.
+struct OfxParamValue {
+  std::string name;
+  std::vector<double> numbers;
+  std::string text;
+
+  friend bool operator==(const OfxParamValue&, const OfxParamValue&) = default;
+};
+
+// Efeito, gerador ou transição OFX de um clip.
+struct OfxSlot {
+  Id id = kNoId;
+  std::string pluginId;  // identificador OFX do plugin
+  int versionMajor = 1;
+  std::string name;
+  std::string path;  // binário .ofx (UTF-8), para carregar sem varrer de novo
+  bool bypass = false;
+  std::vector<OfxParamValue> params;  // só os que o usuário mudou
+
+  const OfxParamValue* param(const std::string& paramName) const noexcept;
+  friend bool operator==(const OfxSlot&, const OfxSlot&) = default;
+};
+
+// Passagem do clip anterior da trilha para este, na sobreposição dos dois.
+// Cut: este cobre o anterior desde o próprio início.
+enum class TransitionKind : std::uint8_t { Cut, Dissolve, FadeToBlack, Ofx };
+const char* transitionKindName(TransitionKind kind) noexcept;
+bool parseTransitionKind(const char* name, TransitionKind* out) noexcept;
+
+struct VideoTransition {
+  TransitionKind kind = TransitionKind::Cut;
+  OfxSlot plugin;  // Ofx: o plugin no contexto de transição
+
+  friend bool operator==(const VideoTransition&, const VideoTransition&) = default;
+};
+
+// Propriedades de um clip de vídeo ou gerador (seção 4, VideoClip). Ordem na
+// composição: efeitos OFX, recorte, transformação, opacidade, mistura.
+struct VideoProps {
+  double opacity = 1.0;  // 0..1
+  // Deslocamento do centro da imagem a partir do centro do quadro, em pixels
+  // do projeto (y para baixo).
+  double x = 0.0;
+  double y = 0.0;
+  double scale = 1.0;     // 1: a imagem cabe inteira no quadro
+  double rotation = 0.0;  // graus, sentido horário
+  // Recorte de cada borda, em fração da imagem (0..1).
+  double cropLeft = 0.0;
+  double cropTop = 0.0;
+  double cropRight = 0.0;
+  double cropBottom = 0.0;
+  BlendMode blend = BlendMode::Normal;
+  std::vector<OfxSlot> effects;  // filtros, na ordem
+  OfxSlot generator;             // Generator: o plugin
+  VideoTransition transition;    // vinda do clip anterior da trilha
+  // Opacidade e parâmetros OFX animados. Tempo a partir da origem do clip
+  // (Clip::origin()): a automação anda com o clip.
+  std::vector<AutomationLane> automation;
+
+  friend bool operator==(const VideoProps&, const VideoProps&) = default;
+};
+
+struct Clip {
+  Id id = kNoId;
+  ClipKind kind = ClipKind::Audio;
+  Id media = kNoId;  // Midi e Generator: kNoId
+  int stream = 0;    // índice entre os fluxos do tipo do clip (áudio ou vídeo) no arquivo
+  Flicks start = 0;
+  Flicks length = 0;
+  Flicks sourceOffset = 0;
+  float gainDb = 0.0f;
+  Fade fadeIn;
+  Fade fadeOut;
+  Id linkGroup = kNoId;         // clips do mesmo grupo se movem e se cortam juntos
+  std::vector<MidiNote> notes;  // Midi: ordenadas por início (e tecla)
+  VideoProps video;             // Video e Generator
+
+  Flicks end() const noexcept { return start + length; }
+  // Instante da timeline onde fica o tempo 0 do conteúdo (pode ser negativo).
+  Flicks origin() const noexcept { return start - sourceOffset; }
+  friend bool operator==(const Clip&, const Clip&) = default;
 };
 
 struct Send {
@@ -298,7 +363,9 @@ struct Project {
   // 3: clips MIDI, entrada e armar das trilhas, modos de gravação da
   //    automação (etapa 5).
   // 4: clips de vídeo; fluxos de vídeo com tamanho e taxa de quadros (etapa 6).
-  static constexpr int kFormat = 4;
+  // 5: propriedades de vídeo dos clips (composição, OFX, transição, automação)
+  //    e clips geradores (etapa 8).
+  static constexpr int kFormat = 5;
 
   ProjectSettings settings;
   std::vector<Media> media;

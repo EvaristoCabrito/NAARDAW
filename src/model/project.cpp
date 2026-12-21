@@ -7,21 +7,6 @@
 
 namespace naar::model {
 
-double curveValue(CurveShape shape, double x) noexcept {
-  x = std::clamp(x, 0.0, 1.0);
-  switch (shape) {
-    case CurveShape::Linear:
-      return x;
-    case CurveShape::Smooth:
-      return 0.5 - 0.5 * std::cos(std::numbers::pi * x);
-    case CurveShape::Fast:
-      return 1.0 - (1.0 - x) * (1.0 - x);
-    case CurveShape::Slow:
-      return x * x;
-  }
-  return x;
-}
-
 namespace {
 constexpr const char* kCurveNames[] = {"linear", "smooth", "fast", "slow"};
 }  // namespace
@@ -48,8 +33,51 @@ const char* clipKindName(ClipKind kind) noexcept {
       return "midi";
     case ClipKind::Video:
       return "video";
+    case ClipKind::Generator:
+      return "generator";
   }
   return "audio";
+}
+
+namespace {
+constexpr const char* kBlendNames[] = {"normal", "add", "multiply", "screen"};
+constexpr const char* kTransitionNames[] = {"cut", "dissolve", "fadeToBlack", "ofx"};
+
+template <typename E, std::size_t N>
+bool parseName(const char* name, const char* const (&names)[N], E* out) noexcept {
+  for (std::size_t i = 0; i < N; ++i) {
+    if (name != nullptr && std::strcmp(name, names[i]) == 0) {
+      *out = static_cast<E>(i);
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+const char* blendModeName(BlendMode mode) noexcept {
+  return kBlendNames[static_cast<int>(mode)];
+}
+
+bool parseBlendMode(const char* name, BlendMode* out) noexcept {
+  return parseName(name, kBlendNames, out);
+}
+
+const char* transitionKindName(TransitionKind kind) noexcept {
+  return kTransitionNames[static_cast<int>(kind)];
+}
+
+bool parseTransitionKind(const char* name, TransitionKind* out) noexcept {
+  return parseName(name, kTransitionNames, out);
+}
+
+const OfxParamValue* OfxSlot::param(const std::string& paramName) const noexcept {
+  for (const OfxParamValue& p : params) {
+    if (p.name == paramName) {
+      return &p;
+    }
+  }
+  return nullptr;
 }
 
 const char* trackKindName(TrackKind kind) noexcept {
@@ -129,6 +157,7 @@ const MediaStream* Media::clipStream(const Clip& c) const noexcept {
     case ClipKind::Video:
       return videoStream(c.stream);
     case ClipKind::Midi:
+    case ClipKind::Generator:
       break;
   }
   return nullptr;
@@ -376,24 +405,7 @@ double automationValue(const AutomationLane& lane, Flicks time) noexcept {
 }
 
 double automationValue(std::span<const AutomationPoint> pts, Flicks time) noexcept {
-  if (pts.empty()) {
-    return 0.0;
-  }
-  if (time <= pts.front().time) {
-    return pts.front().value;
-  }
-  if (time >= pts.back().time) {
-    return pts.back().value;
-  }
-  const auto it = std::upper_bound(pts.begin(), pts.end(), time,
-                                   [](Flicks t, const AutomationPoint& p) { return t < p.time; });
-  const AutomationPoint& b = *it;
-  const AutomationPoint& a = *(it - 1);
-  if (b.time == a.time) {
-    return b.value;
-  }
-  const double x = static_cast<double>(time - a.time) / static_cast<double>(b.time - a.time);
-  return a.value + (b.value - a.value) * curveValue(a.curve, x);
+  return curveAt(pts, time);
 }
 
 std::vector<AutomationPoint> overwriteAutomation(std::span<const AutomationPoint> old, Flicks from,

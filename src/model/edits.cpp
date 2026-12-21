@@ -30,7 +30,7 @@ int ordinal(const std::vector<Id>& list, Id track) {
 // As edições que trocam de trilha andam nas trilhas do tipo de cada clip.
 constexpr std::size_t kLanes = 2;
 std::size_t laneOf(const Clip& c) {
-  return c.kind == ClipKind::Video ? 1 : 0;
+  return c.kind == ClipKind::Video || c.kind == ClipKind::Generator ? 1 : 0;
 }
 TrackKind laneKind(std::size_t lane) {
   return lane == 1 ? TrackKind::Video : TrackKind::Audio;
@@ -49,6 +49,36 @@ Flicks sourceLength(const Project& p, const Clip& c) {
     return s->duration;
   }
   return m->duration;
+}
+
+// Ids novos para os slots OFX e as faixas de um clip copiado; as faixas
+// acompanham os slots.
+void renumberVideo(Transaction& tx, Clip& c) {
+  std::map<Id, Id> slots;
+  const auto renumber = [&](OfxSlot& s) {
+    const Id id = tx.newId();
+    slots[s.id] = id;
+    s.id = id;
+  };
+  for (OfxSlot& s : c.video.effects) {
+    renumber(s);
+  }
+  if (c.kind == ClipKind::Generator) {
+    renumber(c.video.generator);
+  }
+  if (c.video.transition.kind == TransitionKind::Ofx) {
+    renumber(c.video.transition.plugin);
+  }
+  for (AutomationLane& l : c.video.automation) {
+    l.id = tx.newId();
+    if (l.target.kind == AutomationTargetKind::OfxParam) {
+      const auto it = slots.find(l.target.slot);
+      l.target.slot = it != slots.end() ? it->second : kNoId;
+    }
+  }
+  std::erase_if(c.video.automation, [](const AutomationLane& l) {
+    return l.target.kind == AutomationTargetKind::OfxParam && l.target.slot == kNoId;
+  });
 }
 
 void clampFades(Clip& c) {
@@ -311,6 +341,14 @@ Id addClip(Transaction& tx, Id track, Clip clip) {
   } else {
     clip.notes.clear();
   }
+  if (clip.kind == ClipKind::Generator) {
+    clip.media = kNoId;
+  }
+  if (clip.kind == ClipKind::Video || clip.kind == ClipKind::Generator) {
+    renumberVideo(tx, clip);
+  } else {
+    clip.video = VideoProps{};
+  }
   t->clips.push_back(clip);
   sortClips(*t);
   return clip.id;
@@ -408,6 +446,10 @@ std::vector<Id> splitClips(Transaction& tx, std::span<const Id> selection, Flick
     right.sourceOffset = left->sourceOffset + (at - left->start);
     right.length = left->end() - at;
     right.fadeIn = Fade{};
+    // A metade da direita encosta na da esquerda: sem sobreposição, sem
+    // transição.
+    right.video.transition = VideoTransition{};
+    renumberVideo(tx, right);
     left->length = at - left->start;
     left->fadeOut = Fade{};
     if (left->kind == ClipKind::Midi) {
@@ -1114,6 +1156,240 @@ void setMonitor(Transaction& tx, Id track, bool monitor) {
   const Track* t = tx.project().findTrack(track);
   if (t != nullptr && t->kind == TrackKind::Audio) {
     tx.track(track)->monitor = monitor;
+  }
+}
+
+// --- Vídeo (etapa 8) -------------------------------------------------------------
+
+namespace {
+
+Clip* videoClip(Transaction& tx, Id clip) {
+  Id track = kNoId;
+  if (!tx.project().findClip(clip, &track, nullptr)) {
+    return nullptr;
+  }
+  Clip* c = clipIn(*tx.track(track), clip);
+  return c->kind == ClipKind::Video || c->kind == ClipKind::Generator ? c : nullptr;
+}
+
+OfxSlot* slotIn(Clip& c, Id slot) {
+  for (OfxSlot& s : c.video.effects) {
+    if (s.id == slot) {
+      return &s;
+    }
+  }
+  if (c.kind == ClipKind::Generator && c.video.generator.id == slot) {
+    return &c.video.generator;
+  }
+  if (c.video.transition.kind == TransitionKind::Ofx && c.video.transition.plugin.id == slot) {
+    return &c.video.transition.plugin;
+  }
+  return nullptr;
+}
+
+void dropLanesOf(Clip& c, Id slot) {
+  std::erase_if(c.video.automation, [&](const AutomationLane& l) {
+    return l.target.kind == AutomationTargetKind::OfxParam && l.target.slot == slot;
+  });
+}
+
+double finiteOr(double x, double fallback) {
+  return std::isfinite(x) ? x : fallback;
+}
+
+}  // namespace
+
+void sanitize(VideoProps& v) {
+  v.opacity = std::clamp(finiteOr(v.opacity, 1.0), 0.0, 1.0);
+  v.x = std::clamp(finiteOr(v.x, 0.0), -kMaxOffset, kMaxOffset);
+  v.y = std::clamp(finiteOr(v.y, 0.0), -kMaxOffset, kMaxOffset);
+  v.scale = std::clamp(finiteOr(v.scale, 1.0), kMinScale, kMaxScale);
+  v.rotation = std::clamp(finiteOr(v.rotation, 0.0), -3600.0, 3600.0);
+  double* sides[4] = {&v.cropLeft, &v.cropTop, &v.cropRight, &v.cropBottom};
+  for (double* s : sides) {
+    *s = std::clamp(finiteOr(*s, 0.0), 0.0, kMaxCrop);
+  }
+  // Sobra pelo menos 1% da imagem em cada eixo.
+  if (v.cropLeft + v.cropRight > kMaxCrop) {
+    v.cropRight = kMaxCrop - v.cropLeft;
+  }
+  if (v.cropTop + v.cropBottom > kMaxCrop) {
+    v.cropBottom = kMaxCrop - v.cropTop;
+  }
+}
+
+void setVideoLayout(Transaction& tx, std::span<const Id> clips, const VideoProps& layout) {
+  VideoProps clean = layout;
+  sanitize(clean);
+  for (const Id id : clips) {
+    if (Clip* c = videoClip(tx, id)) {
+      VideoProps& v = c->video;
+      v.opacity = clean.opacity;
+      v.x = clean.x;
+      v.y = clean.y;
+      v.scale = clean.scale;
+      v.rotation = clean.rotation;
+      v.cropLeft = clean.cropLeft;
+      v.cropTop = clean.cropTop;
+      v.cropRight = clean.cropRight;
+      v.cropBottom = clean.cropBottom;
+      v.blend = clean.blend;
+    }
+  }
+}
+
+Id addOfxEffect(Transaction& tx, Id clip, std::size_t index, OfxSlot slot) {
+  Clip* c = videoClip(tx, clip);
+  if (c == nullptr) {
+    return kNoId;
+  }
+  slot.id = tx.newId();
+  index = std::min(index, c->video.effects.size());
+  c->video.effects.insert(c->video.effects.begin() + static_cast<std::ptrdiff_t>(index), slot);
+  return slot.id;
+}
+
+void removeOfxEffect(Transaction& tx, Id clip, Id slot) {
+  if (Clip* c = videoClip(tx, clip)) {
+    std::erase_if(c->video.effects, [&](const OfxSlot& s) { return s.id == slot; });
+    dropLanesOf(*c, slot);
+  }
+}
+
+void moveOfxEffect(Transaction& tx, Id clip, Id slot, std::size_t newIndex) {
+  Clip* c = videoClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  auto& fx = c->video.effects;
+  const auto it =
+      std::find_if(fx.begin(), fx.end(), [&](const OfxSlot& s) { return s.id == slot; });
+  if (it == fx.end()) {
+    return;
+  }
+  OfxSlot s = std::move(*it);
+  fx.erase(it);
+  newIndex = std::min(newIndex, fx.size());
+  fx.insert(fx.begin() + static_cast<std::ptrdiff_t>(newIndex), std::move(s));
+}
+
+void setOfxBypass(Transaction& tx, Id clip, Id slot, bool bypass) {
+  if (Clip* c = videoClip(tx, clip)) {
+    if (OfxSlot* s = slotIn(*c, slot)) {
+      s->bypass = bypass;
+    }
+  }
+}
+
+void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value) {
+  Clip* c = videoClip(tx, clip);
+  OfxSlot* s = c != nullptr ? slotIn(*c, slot) : nullptr;
+  if (s == nullptr || value.name.empty()) {
+    return;
+  }
+  for (double& x : value.numbers) {
+    x = finiteOr(x, 0.0);
+  }
+  for (OfxParamValue& p : s->params) {
+    if (p.name == value.name) {
+      p = std::move(value);
+      return;
+    }
+  }
+  s->params.push_back(std::move(value));
+}
+
+void resetOfxParam(Transaction& tx, Id clip, Id slot, const std::string& name) {
+  Clip* c = videoClip(tx, clip);
+  if (OfxSlot* s = c != nullptr ? slotIn(*c, slot) : nullptr) {
+    std::erase_if(s->params, [&](const OfxParamValue& p) { return p.name == name; });
+  }
+}
+
+Id setTransition(Transaction& tx, Id clip, VideoTransition transition) {
+  Clip* c = videoClip(tx, clip);
+  if (c == nullptr) {
+    return kNoId;
+  }
+  if (c->video.transition.kind == TransitionKind::Ofx) {
+    dropLanesOf(*c, c->video.transition.plugin.id);
+  }
+  if (transition.kind == TransitionKind::Ofx) {
+    transition.plugin.id = tx.newId();
+  } else {
+    transition.plugin = OfxSlot{};
+  }
+  c->video.transition = std::move(transition);
+  return c->video.transition.plugin.id;
+}
+
+Id addGeneratorClip(Transaction& tx, Id track, Flicks start, Flicks length, OfxSlot generator) {
+  Clip c;
+  c.kind = ClipKind::Generator;
+  c.start = start;
+  c.length = std::max(length, kMinClipLength);
+  c.video.generator = std::move(generator);
+  return addClip(tx, track, std::move(c));
+}
+
+Id ensureClipLane(Transaction& tx, Id clip, const AutomationTarget& target) {
+  if (target.kind != AutomationTargetKind::Opacity &&
+      target.kind != AutomationTargetKind::OfxParam) {
+    return kNoId;
+  }
+  if (const Clip* c = tx.project().clip(clip)) {
+    for (const AutomationLane& l : c->video.automation) {
+      if (l.target == target) {
+        return l.id;
+      }
+    }
+  }
+  Clip* c = videoClip(tx, clip);
+  if (c == nullptr ||
+      (target.kind == AutomationTargetKind::OfxParam && slotIn(*c, target.slot) == nullptr)) {
+    return kNoId;
+  }
+  AutomationLane lane;
+  lane.id = tx.newId();
+  lane.target = target;
+  c->video.automation.push_back(lane);
+  return lane.id;
+}
+
+void setClipLanePoints(Transaction& tx, Id clip, Id lane, std::vector<AutomationPoint> points) {
+  Clip* c = videoClip(tx, clip);
+  if (c == nullptr) {
+    return;
+  }
+  for (AutomationPoint& pt : points) {
+    pt.value = std::clamp(finiteOr(pt.value, 0.0), 0.0, 1.0);
+    pt.time = std::max<Flicks>(0, pt.time);
+  }
+  std::stable_sort(
+      points.begin(), points.end(),
+      [](const AutomationPoint& a, const AutomationPoint& b) { return a.time < b.time; });
+  for (AutomationLane& l : c->video.automation) {
+    if (l.id == lane) {
+      l.points = std::move(points);
+      return;
+    }
+  }
+}
+
+void setClipLaneMode(Transaction& tx, Id clip, Id lane, AutomationMode mode) {
+  if (Clip* c = videoClip(tx, clip)) {
+    for (AutomationLane& l : c->video.automation) {
+      if (l.id == lane) {
+        // Faixas de clip só tocam ou ficam desligadas.
+        l.mode = mode == AutomationMode::Off ? AutomationMode::Off : AutomationMode::Read;
+      }
+    }
+  }
+}
+
+void removeClipLane(Transaction& tx, Id clip, Id lane) {
+  if (Clip* c = videoClip(tx, clip)) {
+    std::erase_if(c->video.automation, [&](const AutomationLane& l) { return l.id == lane; });
   }
 }
 
