@@ -6,3 +6,6 @@
 *.dmp
 /tests/bench/media/
 /tests/bench/plugins.naar
+
+# Log da biblioteca de suporte do SDK do OpenFX (plugins de exemplo)
+ofxTestLog.txt

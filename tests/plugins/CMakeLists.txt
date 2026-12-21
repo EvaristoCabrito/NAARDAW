@@ -66,7 +66,27 @@ naar_test_plugin_clap(naar-nan        5)
 naar_test_plugin_clap(naar-crash-scan 6)
 naar_test_plugin_clap(naar-hang-scan  7)
 
-add_custom_target(naar_test_plugins DEPENDS
+# Plugin OFX de teste (seção 15):
+#   ${NAAR_TEST_OFX_DIR}/<config>/naar-ofx-test.ofx.bundle/Contents/Win64/naar-ofx-test.ofx
+set(NAAR_TEST_OFX_DIR "${CMAKE_CURRENT_BINARY_DIR}/ofx" CACHE INTERNAL "")
+function(naar_test_ofx name)
+  add_library(${name} MODULE naar_ofx_test.cpp)
+  # A biblioteca de suporte do OpenFX 1.4 ainda usa std::auto_ptr nos headers.
+  target_compile_definitions(${name} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+    _HAS_AUTO_PTR_ETC=1 _SILENCE_CXX17_ADAPTOR_TYPEDEFS_DEPRECATION_WARNING ${ARGN})
+  target_compile_options(${name} PRIVATE /W3 /utf-8 /permissive-)
+  target_link_libraries(${name} PRIVATE unofficial::openfx::OfxSupport)
+  set_target_properties(${name} PROPERTIES
+    PREFIX ""
+    SUFFIX ".ofx"
+    LIBRARY_OUTPUT_DIRECTORY "${NAAR_TEST_OFX_DIR}/$<CONFIG>/${name}.ofx.bundle/Contents/Win64"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ofx-lib/$<CONFIG>"
+    FOLDER "tests/plugins")
+endfunction()
+naar_test_ofx(naar-ofx-test)
+naar_test_ofx(naar-ofx-crash NAAR_OFX_CRASH)
+
+add_custom_target(naar_test_plugins DEPENDS naar-ofx-test naar-ofx-crash
   naar-params naar-crash naar-hang naar-latency naar-nan naar-crash-scan naar-hang-scan
   naar-params-clap naar-crash-clap naar-hang-clap naar-latency-clap naar-nan-clap
   naar-crash-scan-clap naar-hang-scan-clap)
@@ -81,6 +101,7 @@ target_link_libraries(naar_plugin_tests PRIVATE
 target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_TEST_VST3_DIR="${NAAR_TEST_VST3_DIR}/$<CONFIG>"
   NAAR_TEST_CLAP_DIR="${NAAR_TEST_CLAP_DIR}/$<CONFIG>"
+  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>"
   NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>"
   NAAR_PLUGHOST_EXE="$<TARGET_FILE:naar-plughost>")
 naar_target_defaults(naar_plugin_tests)

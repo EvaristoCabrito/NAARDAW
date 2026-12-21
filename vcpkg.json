@@ -16,6 +16,7 @@
       "default-features": false,
       "features": [ "avcodec", "avformat", "swresample", "swscale", "amf", "mp3lame", "nvcodec", "qsv" ]
     },
+    "openfx",
     "vst3sdk",
     "yyjson"
   ],
