@@ -531,3 +531,77 @@ Pioras acima de 10%:
 | total | 251,5 s |
 
 Os testes rodam também em Debug (15 de 16, o do VLC pulado, 275 s). Com a máquina carregada, o `integration.bench_audio32` em Release passou em 4 de 6 rodadas (p99 de 6% a 11%; meta < 10%). O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
+
+## Etapa 8 — 2026-12-21
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas, RTX 3060 de 12 GB, monitor de 60 Hz). Durante as medições, um processo Python do usuário usava de 8 a 12 núcleos o tempo todo (D-099).
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Plugins OFX da seção 15 (exemplos do SDK, openfx-misc, naar-ofx-test) carregam, mostram os parâmetros e renderizam no preview e na exportação | `naar_video_tests` "OFX: filtro animado, gerador e transição do naar-ofx-test no preview e na exportação" e `naar_ofx_tests` "terceiros" (D-097) | naar-ofx-test: o número do quadro e o valor automatizado lidos certos no preview e no ProRes exportado, nos três contextos. Terceiros: 24 binários, 244 plugins, 5 162 parâmetros, 244 contextos renderizados em 640x360; os 11 exigidos (4 do SDK, 7 do openfx-misc, com gerador e transição) passam. As 6 recusas são as esperadas: PIK (precisa da entrada C), o exemplo só OpenGL e o PropertyTest (D-097) | ok |
+| 2. 3 camadas 1080p com opacidade + 1 efeito OFX a 30 qps ou mais | `naar_video_tests` "composição: 3 camadas 1080p…": 8 s num relógio de 60 Hz, decodificação pela GPU (D-099) | 30 qps mostrados, 0 perdido, 480 composições, na 1ª tentativa, em todas as 4 rodadas registradas depois da correção da trava (D-100), e o teste passou nas suítes completas de Release. Antes dela: de 23 a 29 qps | ok |
+| 3. Proxy de 4K HEVC em segundo plano sem travar a interface | `naar_video_tests` "proxies: 4K HEVC importado…" | importar 2,2 ms; proxy MJPEG 1080p pronto em 3,2 s a 4,0 s; pior volta da interface 0,28 ms (limite de 100 ms) | ok |
+
+Medidas do critério 2 em Release, para chegar aos 30 qps (D-100):
+
+| Versão | qps mostrados |
+|---|---|
+| Uma thread por camada com efeitos, sempre no quadro do relógio | 4,3 |
+| Meio float com F16C, `Flush` depois das cópias, duas pistas, sem limpar a saída inteira | de 23 a 30 (com perdas) |
+| E prefetch do próximo quadro de cada pista | de 23 a 29 (com perdas) |
+| E a trava do dispositivo só no `Map`/`Unmap`, leitura antecipada de 16 quadros | 30, sem perda |
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa7.json` (bruto em `docs/medicoes/etapa8.json`).
+
+| Métrica | Etapa 7 (19/12) | Etapa 8 (21/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 46,7 ms | 42,6 ms | −8,8% | ok |
+| Janela utilizável, mediana | 523,6 ms | 542,2 ms | +3,6% | ok |
+| RAM ao abrir | 45,8 MB | 46,0 MB | +0,4% | ok |
+| CPU parado (máquina) | 0,0008% | 0,0033% | +0,0025 ponto | ok; meta < 0,1% |
+| RAM privada parado | 60,8 MB | 59,6 MB | −2,0% | ok |
+| `naar.exe` | 2 500 096 bytes | 2 920 960 bytes | +16,8% | esperado; ver abaixo |
+| DLLs do FFmpeg | 9,4 MB | 9,4 MB | 0% | ok |
+| `audio32.naar`: carga p99 | 6,0% | 8,0% | +33% | máquina; ver abaixo |
+| `audio32.naar`: CPU do processo | 17,2% de um núcleo | 18,1% de um núcleo | +5,5% | ok |
+| `audio32.naar`: RAM privada | 45,7 MB | 40,3 MB | −11,8% | ok |
+| `plugins.naar`: carga p99 | 35,0% | 39,5% | +12,9% | máquina; ver abaixo |
+| `video1080.naar`: quadros (vsyncs / perdidos / pulados) | 1 799 / 0 / 0 | 1 799 / 0 / 0 | — | ok, agora com 3 camadas |
+| `video1080.naar`: CPU, de 6 núcleos | 0,87% (1 camada) | 2,26% (3 camadas) | +1,39 ponto | esperado; ver abaixo; meta 10% |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | 0,84% | 0,74% | −11,9% | ok |
+| `audio32.naar` exportado em WAV | 7,65 s (39,5x) | 7,57 s (39,9x) | −1,0% | ok |
+| `export.naar` exportado em Web H.264 | 30,1 s (4,05x) | 29,2 s (4,18x) | −3,1% | ok; meta 3x |
+
+Pioras acima de 10%:
+- **`naar.exe`**: o host OpenFX, a composição, as transições e os proxies (D-092 a D-096). Continua abaixo de 37% do limite de 8 MB.
+- **`video1080.naar`**: desde esta etapa o projeto tem três trilhas sobrepostas com opacidade (D-101), com três decodificadores; antes tinha uma. Por camada, 0,75% de 6 núcleos, abaixo dos 0,87% da camada única da etapa 7. A RAM privada (2 723 MB, antes 2 299 MB) é quase toda o cache de quadros, que fica no orçamento de 2 041 MB.
+- **`audio32.naar` e `plugins.naar`, carga p99**: são da máquina. Nenhum arquivo do caminho do áudio mudou nesta etapa (`src/audio`, `src/platform`, `src/sandbox`); em `src/plugins` só entrou o valor `Ofx` na lista de formatos, que o áudio não abre. Os dois ficam dentro das faixas medidas na etapa 7 com o mesmo tipo de carga: de 8% a 12% no `audio32.naar` e de 38,5% a 44,5% no `plugins.naar`.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit (com o formato 5 do projeto e as curvas) | 7,8 s |
+| video (com a composição, o OFX e os proxies) | 71,2 s |
+| ofx (host, naar-ofx-test e terceiros) | 7,8 s |
+| integration.startup | 2,2 s |
+| integration.audio_shared | 5,4 s |
+| integration.audio_exclusive | 5,2 s |
+| integration.audio_ks | 5,2 s |
+| integration.crash_dump | 0,3 s |
+| integration.recovery | 2,7 s |
+| integration.recovery_video | 2,9 s |
+| integration.bench_audio32 | 10,2 s |
+| integration.export_sync | 39,7 s |
+| integration.export_determinism | 7,8 s |
+| integration.export_speed | 32,9 s |
+| integration.export_player_windows | 10,6 s |
+| integration.export_player_vlc | pulado (sem VLC; roda no CI) |
+| plugins (com o naar-scan descrevendo OFX) | 77,7 s |
+| total | 289,7 s |
+
+Os testes rodam também em Debug (16 de 17, o do VLC pulado, 349 s). O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
