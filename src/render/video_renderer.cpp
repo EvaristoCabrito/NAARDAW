@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <bit>
 #include <format>
 
 #include "core/log.h"
@@ -31,6 +32,14 @@ float main(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+// Composição em float para BGRA de 8 bits.
+constexpr char kCopyShader[] = R"(
+Texture2D<float4> rgb : register(t0);
+float4 main(float4 pos : SV_Position) : SV_Target {
+  return float4(saturate(rgb.Load(int3(pos.xy, 0)).rgb), 1.0);
+}
+)";
+
 constexpr char kChromaShader[] = R"(
 Texture2D<float4> rgb : register(t0);
 float2 main(float4 pos : SV_Position) : SV_Target {
@@ -53,6 +62,11 @@ bool compile(const char* source, std::size_t size, const char* target, ComPtr<ID
     return false;
   }
   return true;
+}
+
+std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
+  h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+  return h * 0xBF58476D1CE4E5B9ull;
 }
 
 bool makeTexture(ID3D11Device* device, DXGI_FORMAT format, int w, int h, bool staging,
@@ -79,12 +93,13 @@ bool makeTexture(ID3D11Device* device, DXGI_FORMAT format, int w, int h, bool st
 VideoRenderer::VideoRenderer() = default;
 
 VideoRenderer::~VideoRenderer() {
-  decoders_.clear();
+  processor_.reset();
+  readers_.clear();
 }
 
 bool VideoRenderer::open(ID3D11Device* device, ID3D11Multithread* lock, bool hardwareDecode,
                          video::VideoTimeline timeline, int width, int height, PixelInput format,
-                         std::string* error) {
+                         video::EffectHost* effects, std::string* error) {
   device_ = device;
   lock_ = lock;
   hardware_ = hardwareDecode;
@@ -93,32 +108,31 @@ bool VideoRenderer::open(ID3D11Device* device, ID3D11Multithread* lock, bool har
   height_ = height;
   format_ = format;
   device_->GetImmediateContext(&ctx_);
+  processor_ = std::make_unique<video::LayerProcessor>(device_, lock_, hardware_, effects, true);
   const platform::DeviceLock guard(lock_);
-  if (!converter_.create(device_)) {
-    *error = "conversor de vídeo";
+  if (!converter_.create(device_) || !compositor_.create(device_)) {
+    *error = "conversor ou compositor de vídeo";
     return false;
   }
-  bool ok = makeTexture(device_, DXGI_FORMAT_B8G8R8A8_UNORM, width_, height_, false, &rgb_) &&
-            SUCCEEDED(device_->CreateRenderTargetView(rgb_.Get(), nullptr, &rgbTarget_)) &&
-            SUCCEEDED(device_->CreateShaderResourceView(rgb_.Get(), nullptr, &rgbView_));
+  ComPtr<ID3DBlob> vs;
+  ComPtr<ID3DBlob> luma;
+  ComPtr<ID3DBlob> chroma;
+  ComPtr<ID3DBlob> copy;
+  D3D11_RASTERIZER_DESC rd{};
+  rd.FillMode = D3D11_FILL_SOLID;
+  rd.CullMode = D3D11_CULL_NONE;
+  bool ok = compile(kVertexShader, sizeof(kVertexShader) - 1, "vs_5_0", &vs) &&
+            SUCCEEDED(device_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(),
+                                                  nullptr, &vs_)) &&
+            SUCCEEDED(device_->CreateRasterizerState(&rd, &raster_));
   if (ok && format_ == PixelInput::Nv12) {
-    ComPtr<ID3DBlob> vs;
-    ComPtr<ID3DBlob> luma;
-    ComPtr<ID3DBlob> chroma;
-    D3D11_RASTERIZER_DESC rd{};
-    rd.FillMode = D3D11_FILL_SOLID;
-    rd.CullMode = D3D11_CULL_NONE;
     ok =
-        compile(kVertexShader, sizeof(kVertexShader) - 1, "vs_5_0", &vs) &&
         compile(kLumaShader, sizeof(kLumaShader) - 1, "ps_5_0", &luma) &&
         compile(kChromaShader, sizeof(kChromaShader) - 1, "ps_5_0", &chroma) &&
-        SUCCEEDED(device_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr,
-                                              &vs_)) &&
         SUCCEEDED(device_->CreatePixelShader(luma->GetBufferPointer(), luma->GetBufferSize(),
                                              nullptr, &lumaPs_)) &&
         SUCCEEDED(device_->CreatePixelShader(chroma->GetBufferPointer(), chroma->GetBufferSize(),
                                              nullptr, &chromaPs_)) &&
-        SUCCEEDED(device_->CreateRasterizerState(&rd, &raster_)) &&
         makeTexture(device_, DXGI_FORMAT_R8_UNORM, width_, height_, false, &lumaTex_) &&
         makeTexture(device_, DXGI_FORMAT_R8G8_UNORM, width_ / 2, height_ / 2, false, &chromaTex_) &&
         SUCCEEDED(device_->CreateRenderTargetView(lumaTex_.Get(), nullptr, &lumaTarget_)) &&
@@ -130,7 +144,12 @@ bool VideoRenderer::open(ID3D11Device* device, ID3D11Multithread* lock, bool har
     buffers_[0].resize(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_));
     buffers_[1].resize(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_ / 2));
   } else if (ok) {
-    ok = makeTexture(device_, DXGI_FORMAT_B8G8R8A8_UNORM, width_, height_, true, &staging_[0]);
+    ok = compile(kCopyShader, sizeof(kCopyShader) - 1, "ps_5_0", &copy) &&
+         SUCCEEDED(device_->CreatePixelShader(copy->GetBufferPointer(), copy->GetBufferSize(),
+                                              nullptr, &copyPs_)) &&
+         makeTexture(device_, DXGI_FORMAT_B8G8R8A8_UNORM, width_, height_, false, &rgb_) &&
+         SUCCEEDED(device_->CreateRenderTargetView(rgb_.Get(), nullptr, &rgbTarget_)) &&
+         makeTexture(device_, DXGI_FORMAT_B8G8R8A8_UNORM, width_, height_, true, &staging_[0]);
     strides_[0] = width_ * 4;
     buffers_[0].resize(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * 4);
   }
@@ -141,6 +160,10 @@ bool VideoRenderer::open(ID3D11Device* device, ID3D11Multithread* lock, bool har
   planePtrs_[0] = buffers_[0].data();
   planePtrs_[1] = buffers_[1].empty() ? nullptr : buffers_[1].data();
   return true;
+}
+
+std::int64_t VideoRenderer::decodedFrames() const {
+  return decoded_ + (processor_ != nullptr ? processor_->decodedFrames() : 0);
 }
 
 void VideoRenderer::fillBlack() {
@@ -157,121 +180,236 @@ void VideoRenderer::fillBlack() {
   }
 }
 
-VideoRenderer::Decoder* VideoRenderer::decoderFor(const video::VideoTimeline::Clip& clip,
-                                                  std::string* error) {
-  auto it = decoders_.find(clip.id);
-  if (it == decoders_.end()) {
-    Decoder d;
-    d.decoder = std::make_unique<video::VideoDecoder>();
-    d.end = clip.start + clip.length;
+VideoRenderer::Image* VideoRenderer::image(std::uint64_t slot, int width, int height,
+                                           DXGI_FORMAT format) {
+  auto it = images_.find(slot);
+  if (it != images_.end() && it->second.width == width && it->second.height == height) {
+    return &it->second;
+  }
+  Image img;
+  img.width = width;
+  img.height = height;
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = static_cast<UINT>(width);
+  desc.Height = static_cast<UINT>(height);
+  desc.MipLevels = 1;
+  desc.ArraySize = 1;
+  desc.Format = format;
+  desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_DEFAULT;
+  desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  if (FAILED(device_->CreateTexture2D(&desc, nullptr, &img.texture)) ||
+      FAILED(device_->CreateRenderTargetView(img.texture.Get(), nullptr, &img.rtv)) ||
+      FAILED(device_->CreateShaderResourceView(img.texture.Get(), nullptr, &img.srv))) {
+    return nullptr;
+  }
+  return &(images_[slot] = std::move(img));
+}
+
+bool VideoRenderer::processedSource(const video::ProcessItem& item, Flicks time, std::uint64_t slot,
+                                    Source* out, std::string* error) {
+  const std::int64_t frame = item.frameAt(time);
+  if (!processor_->render(item, frame, 1, &cpu_, error)) {
+    return false;
+  }
+  Image* img = image(slot, cpu_.width, cpu_.height, DXGI_FORMAT_R32G32B32A32_FLOAT);
+  if (img == nullptr || !processor_->upload(cpu_, img->texture.Get(), error)) {
+    if (error->empty()) {
+      *error = "textura da camada com efeitos";
+    }
+    return false;
+  }
+  hardwareDecoders_ = std::max(hardwareDecoders_, processor_->hardwareFrames() ? 1 : 0);
+  out->srv = img->srv.Get();
+  if (item.transition) {
+    out->width = item.projectWidth;
+    out->height = item.projectHeight;
+  } else {
+    out->width = item.clip.width > 0 ? item.clip.width : cpu_.width;
+    out->height = item.clip.height > 0 ? item.clip.height : cpu_.height;
+  }
+  return true;
+}
+
+bool VideoRenderer::clipSource(const video::VideoTimeline::Clip& clip, Flicks time, Source* out,
+                               std::string* error) {
+  if (clip.processed()) {
+    video::Shot single;
+    single.clip = &clip;
+    return processedSource(video::processItem(timeline_, single, false), time, clip.id, out, error);
+  }
+  auto it = readers_.find(clip.id);
+  if (it == readers_.end()) {
+    auto r = std::make_unique<video::FrameReader>();
     video::VideoDecoder::Options o;
     o.device = device_;
     o.lock = lock_;
     o.hardware = hardware_;
-    if (!d.decoder->open(clip.path, clip.fileStream, o, error)) {
+    if (!r->open(clip.path, clip.fileStream, o, error)) {
       *error = std::format("{}: {}", clip.path, *error);
-      return nullptr;
+      return false;
     }
-    it = decoders_.emplace(clip.id, std::move(d)).first;
+    it = readers_.emplace(clip.id, std::move(r)).first;
   }
-  return &it->second;
-}
-
-bool VideoRenderer::render(Flicks time, std::string* error) {
-  const video::LocatedClip at = video::locateClip(timeline_, time);
-  if (at.clip == nullptr) {
-    if (!blackShown_) {
-      fillBlack();
-      blackShown_ = true;
-      shownClip_ = 0;
-    }
-    return true;
+  video::FrameReader& reader = *it->second;
+  const std::int64_t before = reader.decodedCount();
+  if (!reader.advanceTo(clip.sourceFrame(time))) {
+    return true;  // nada decodificado: a camada fica de fora
   }
-  if (at.clip->id != shownClip_) {
-    // Clip novo: fecha os decodificadores dos que já acabaram.
-    std::erase_if(decoders_, [&](const auto& e) { return e.second.end <= time; });
-  }
-  Decoder* d = decoderFor(*at.clip, error);
-  if (d == nullptr) {
+  decoded_ += reader.decodedCount() - before;
+  const int w = reader.decoder().width();
+  const int h = reader.decoder().height();
+  Image* img = image(clip.id, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+  if (img == nullptr) {
+    *error = std::format("textura de {}x{}", w, h);
     return false;
   }
-  std::int64_t sf = at.sourceFrame;
-  if (const std::int64_t end = d->decoder->frameCount(); end > 0) {
-    sf = std::min(sf, end - 1);
-  }
-  if (at.clip->id == shownClip_ && !blackShown_ && d->rendered == sf) {
-    return true;  // mesmo quadro da fonte (saída com mais quadros por segundo)
-  }
-  // Para trás, ou um quadro-chave no caminho de um salto: busca.
-  const std::int64_t key = d->decoder->keyframeAtOrBefore(sf);
-  if (d->decoded < 0 || d->decoded > sf || (sf > d->decoded + 1 && key > d->decoded)) {
-    d->decoder->seek(sf);
-    d->decoded = -1;
-  }
-  while (d->decoded < sf) {
-    std::int64_t f = -1;
-    if (!d->decoder->decodeNext(&f)) {
-      break;  // fim do arquivo: fica o último quadro
-    }
-    d->decoded = f;
-    ++decoded_;
-  }
-  if (d->decoded < 0) {
-    fillBlack();
-    blackShown_ = true;
-    shownClip_ = 0;
-    return true;
-  }
-  if (!convertDecoded(*d, error)) {
-    return false;
-  }
-  if (d->decoder->hardwareFrames()) {
-    hardwareDecoders_ = std::max(hardwareDecoders_, 1);
-  }
-  d->rendered = sf;
-  shownClip_ = at.clip->id;
-  blackShown_ = false;
-  return true;
-}
-
-bool VideoRenderer::convertDecoded(Decoder& d, std::string* error) {
-  if (!d.decoder->render(converter_, ctx_.Get(), rgbTarget_.Get(), width_, height_)) {
+  if (!reader.decoder().render(converter_, ctx_.Get(), img->rtv.Get(), w, h)) {
     *error = "conversão do quadro";
     return false;
   }
-  return readBack(error);
+  if (reader.decoder().hardwareFrames()) {
+    hardwareDecoders_ = std::max(hardwareDecoders_, 1);
+  }
+  out->srv = img->srv.Get();
+  out->width = clip.width > 0 ? clip.width : w;
+  out->height = clip.height > 0 ? clip.height : h;
+  return true;
 }
 
-bool VideoRenderer::readBack(std::string* error) {
-  const platform::DeviceLock guard(lock_);
-  if (format_ == PixelInput::Nv12) {
-    ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    ctx_->OMSetDepthStencilState(nullptr, 0);
-    ctx_->RSSetState(raster_.Get());
-    ctx_->IASetInputLayout(nullptr);
-    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx_->VSSetShader(vs_.Get(), nullptr, 0);
-    ID3D11ShaderResourceView* srv = rgbView_.Get();
-    const struct {
-      ID3D11RenderTargetView* target;
-      ID3D11PixelShader* shader;
-      int w;
-      int h;
-    } passes[2] = {{lumaTarget_.Get(), lumaPs_.Get(), width_, height_},
-                   {chromaTarget_.Get(), chromaPs_.Get(), width_ / 2, height_ / 2}};
-    for (const auto& p : passes) {
-      ID3D11RenderTargetView* target = p.target;
-      ctx_->OMSetRenderTargets(1, &target, nullptr);
-      const D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(p.w), static_cast<float>(p.h),
-                              0.0f, 1.0f};
-      ctx_->RSSetViewports(1, &vp);
-      ctx_->PSSetShader(p.shader, nullptr, 0);
-      ctx_->PSSetShaderResources(0, 1, &srv);
-      ctx_->Draw(3, 0);
+bool VideoRenderer::render(Flicks time, std::string* error) {
+  // O que este quadro mostra: cada camada, o quadro de cada clip e os pesos.
+  // Igual ao anterior (saída com mais quadros por segundo que a fonte): nada
+  // a refazer.
+  std::uint64_t sig = 0xCBF29CE484222325ull;
+  int visible = 0;
+  for (const auto& track : timeline_.tracks) {
+    const video::Shot shot = video::shotAt(track, time);
+    if (!shot) {
+      sig = mix(sig, 0);
+      continue;
     }
-    ID3D11ShaderResourceView* none = nullptr;
-    ctx_->PSSetShaderResources(0, 1, &none);
-    ctx_->OMSetRenderTargets(0, nullptr, nullptr);
+    ++visible;
+    for (const video::VideoTimeline::Clip* c : {shot.clip, shot.from}) {
+      if (c == nullptr) {
+        continue;
+      }
+      // Um clip processado pode mudar a cada quadro do projeto (curvas).
+      const std::int64_t frame = c->processed() || shot.clip->transition == video::Transition::Ofx
+                                     ? flicksToFrames(time, timeline_.frameRate)
+                                     : c->sourceFrame(time);
+      sig = mix(mix(mix(sig, c->id), static_cast<std::uint64_t>(frame)),
+                std::bit_cast<std::uint64_t>(c->opacityAt(time)));
+    }
+    sig = mix(sig, std::bit_cast<std::uint64_t>(shot.progress));
+  }
+  if (hasLast_ && sig == lastSignature_) {
+    return true;
+  }
+  // Clips que já acabaram: fecha os decodificadores.
+  std::erase_if(readers_, [&](const auto& e) {
+    for (const auto& track : timeline_.tracks) {
+      for (const video::VideoTimeline::Clip& c : track) {
+        if (c.id == e.first) {
+          return c.end() <= time;
+        }
+      }
+    }
+    return true;
+  });
+  for (const auto& track : timeline_.tracks) {
+    for (const video::VideoTimeline::Clip& c : track) {
+      if (c.end() <= time && c.processed()) {
+        processor_->forget(c.id);
+      }
+    }
+  }
+  if (visible == 0) {
+    fillBlack();
+    lastSignature_ = sig;
+    hasLast_ = true;
+    return true;
+  }
+  std::vector<video::Layer> layers;
+  for (auto t = timeline_.tracks.rbegin(); t != timeline_.tracks.rend(); ++t) {
+    const video::Shot shot = video::shotAt(*t, time);
+    if (!shot) {
+      continue;
+    }
+    if (shot.from != nullptr && shot.clip->transition == video::Transition::Ofx) {
+      const video::ProcessItem item = video::processItem(timeline_, shot, false);
+      Source s;
+      if (!processedSource(item, time, item.key, &s, error)) {
+        return false;
+      }
+      layers.push_back(video::composedLayer({s.srv, s.width, s.height}, shot.clip->layout.blend));
+      continue;
+    }
+    Source b;
+    Source a;
+    if (!clipSource(*shot.clip, time, &b, error) ||
+        (shot.from != nullptr && !clipSource(*shot.from, time, &a, error))) {
+      return false;
+    }
+    if (b.srv == nullptr || (shot.from != nullptr && a.srv == nullptr)) {
+      continue;  // nada decodificado
+    }
+    layers.push_back(
+        video::shotLayer(shot, time, {b.srv, b.width, b.height}, {a.srv, a.width, a.height}));
+  }
+  std::shared_ptr<const video::CachedFrame> composite;
+  {
+    const platform::DeviceLock guard(lock_);
+    composite =
+        compositor_.compose(ctx_.Get(), width_, height_, timeline_.width, timeline_.height, layers);
+  }
+  if (composite == nullptr) {
+    *error = "composição do quadro";
+    return false;
+  }
+  if (!readBack(composite->srv.Get(), error)) {
+    return false;
+  }
+  lastSignature_ = sig;
+  hasLast_ = true;
+  return true;
+}
+
+bool VideoRenderer::readBack(ID3D11ShaderResourceView* composite, std::string* error) {
+  const platform::DeviceLock guard(lock_);
+  ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+  ctx_->OMSetDepthStencilState(nullptr, 0);
+  ctx_->RSSetState(raster_.Get());
+  ctx_->IASetInputLayout(nullptr);
+  ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  ctx_->VSSetShader(vs_.Get(), nullptr, 0);
+  struct Pass {
+    ID3D11RenderTargetView* target;
+    ID3D11PixelShader* shader;
+    int w;
+    int h;
+  };
+  std::vector<Pass> passes;
+  if (format_ == PixelInput::Nv12) {
+    passes = {{lumaTarget_.Get(), lumaPs_.Get(), width_, height_},
+              {chromaTarget_.Get(), chromaPs_.Get(), width_ / 2, height_ / 2}};
+  } else {
+    passes = {{rgbTarget_.Get(), copyPs_.Get(), width_, height_}};
+  }
+  for (const Pass& p : passes) {
+    ID3D11RenderTargetView* target = p.target;
+    ctx_->OMSetRenderTargets(1, &target, nullptr);
+    const D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(p.w), static_cast<float>(p.h),
+                            0.0f, 1.0f};
+    ctx_->RSSetViewports(1, &vp);
+    ctx_->PSSetShader(p.shader, nullptr, 0);
+    ctx_->PSSetShaderResources(0, 1, &composite);
+    ctx_->Draw(3, 0);
+  }
+  ID3D11ShaderResourceView* none = nullptr;
+  ctx_->PSSetShaderResources(0, 1, &none);
+  ctx_->OMSetRenderTargets(0, nullptr, nullptr);
+  if (format_ == PixelInput::Nv12) {
     ctx_->CopyResource(staging_[0].Get(), lumaTex_.Get());
     ctx_->CopyResource(staging_[1].Get(), chromaTex_.Get());
   } else {

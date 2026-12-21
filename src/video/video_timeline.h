@@ -1,0 +1,118 @@
+#pragma once
+
+// Clips de vídeo do projeto no formato do preview e da exportação (seção 7):
+// uma cópia compilada do modelo, que o vídeo lê sem tocar no projeto. Etapa 8:
+// cada clip leva a composição (transformação, opacidade, mistura), os efeitos
+// OFX, o gerador e a transição de entrada; shotAt() diz o que cada trilha
+// mostra num instante, e o preview e a exportação compõem as trilhas do mesmo
+// jeito (compositor.h).
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "core/curve.h"
+#include "core/time.h"
+
+namespace naar::video {
+
+enum class Blend : std::uint8_t { Normal, Add, Multiply, Screen };
+
+// Posição de uma camada no quadro (model::VideoProps).
+struct Layout {
+  double opacity = 1.0;
+  double x = 0.0;  // pixels do projeto, a partir do centro
+  double y = 0.0;
+  double scale = 1.0;     // 1: a imagem cabe inteira no quadro
+  double rotation = 0.0;  // graus, sentido horário
+  double cropLeft = 0.0;  // fração da imagem
+  double cropTop = 0.0;
+  double cropRight = 0.0;
+  double cropBottom = 0.0;
+  Blend blend = Blend::Normal;
+};
+
+// Efeito OFX de um clip, como o host OFX precisa para criar a instância.
+struct ParamSetting {
+  std::string name;
+  std::vector<double> numbers;
+  std::string text;
+};
+struct ParamCurve {
+  std::string name;
+  int component = 0;
+  std::vector<CurvePoint> points;  // tempo a partir da origem do clip
+};
+struct EffectRef {
+  std::uint64_t slot = 0;
+  std::string pluginId;
+  int versionMajor = 1;
+  std::string path;  // binário .ofx
+  std::vector<ParamSetting> params;
+  std::vector<ParamCurve> curves;
+};
+
+enum class Transition : std::uint8_t { Cut, Dissolve, FadeToBlack, Ofx };
+
+struct VideoTimeline {
+  struct Clip {
+    std::uint64_t id = 0;
+    std::uint64_t source = 0;  // chave do cache: mesma mídia e fluxo, mesma chave
+    std::string path;          // UTF-8 (vazio: gerador)
+    int fileStream = 0;        // índice do fluxo no arquivo
+    Rational frameRate{0, 1};  // do fluxo (gerador: a do projeto)
+    Flicks start = 0;
+    Flicks length = 0;
+    Flicks sourceOffset = 0;
+    int width = 0;  // imagem da fonte em pixels (0: a do projeto)
+    int height = 0;
+
+    bool generator = false;
+    EffectRef generatorEffect;
+    Layout layout;
+    std::vector<CurvePoint> opacityCurve;  // vazio: layout.opacity
+    Flicks fadeIn = 0;
+    Flicks fadeOut = 0;
+    CurveShape fadeInCurve = CurveShape::Linear;
+    CurveShape fadeOutCurve = CurveShape::Linear;
+    std::vector<EffectRef> effects;  // filtros ligados, na ordem
+    Transition transition = Transition::Cut;
+    EffectRef transitionEffect;  // Ofx
+
+    Flicks end() const noexcept { return start + length; }
+    Flicks origin() const noexcept { return start - sourceOffset; }
+    // Efeitos na CPU antes da composição (filtros ou gerador).
+    bool processed() const noexcept { return generator || !effects.empty(); }
+    // Quadro da fonte no instante `time` (gerador: quadro a partir da origem).
+    std::int64_t sourceFrame(Flicks time) const noexcept;
+    // Opacidade no instante: a curva (ou a fixa) vezes os fades.
+    double opacityAt(Flicks time) const noexcept;
+  };
+  // Trilhas visíveis, de cima para baixo (a de cima cobre a de baixo). Clips
+  // em ordem de início.
+  std::vector<std::vector<Clip>> tracks;
+  Rational frameRate{30, 1};  // grade do projeto
+  int width = 1920;           // tamanho do projeto
+  int height = 1080;
+};
+
+// O que uma trilha mostra num instante: o clip de cima (o que começou por
+// último) e, na sobreposição com uma transição, o clip de onde ela sai.
+struct Shot {
+  const VideoTimeline::Clip* clip = nullptr;  // nullptr: nada
+  const VideoTimeline::Clip* from = nullptr;  // transição em andamento
+  double progress = 0.0;                      // 0..1 dentro da transição
+  explicit operator bool() const noexcept { return clip != nullptr; }
+};
+Shot shotAt(std::span<const VideoTimeline::Clip> track, Flicks time);
+
+// O clip que aparece por cima no instante `time` (o da trilha mais alta que
+// mostra algo) e o quadro da fonte nesse instante.
+struct LocatedClip {
+  const VideoTimeline::Clip* clip = nullptr;  // nullptr: nenhum (preto)
+  std::int64_t sourceFrame = 0;
+};
+LocatedClip locateClip(const VideoTimeline& timeline, Flicks time);
+
+}  // namespace naar::video

@@ -32,31 +32,31 @@ bool FrameCache::contains(const FrameKey& key) const {
 }
 
 std::shared_ptr<CachedFrame> FrameCache::acquire(ID3D11Device* device, const FrameKey& key,
-                                                 int width, int height) {
+                                                 int width, int height, DXGI_FORMAT format) {
   {
     const std::lock_guard lock(mutex_);
-    // Estoque: uma textura do mesmo tamanho que ninguém mais segura.
+    // Estoque: uma textura do mesmo tamanho e formato que ninguém mais segura.
     for (auto it = spare_.begin(); it != spare_.end(); ++it) {
-      if ((*it)->width == width && (*it)->height == height && it->use_count() == 1) {
+      if ((*it)->width == width && (*it)->height == height && (*it)->format == format &&
+          it->use_count() == 1) {
         std::shared_ptr<CachedFrame> f = std::move(*it);
         spare_.erase(it);
         f->key = key;
         return f;
       }
     }
-    // As que ninguém usa e não servem saem de vez.
-    std::erase_if(spare_, [](const std::shared_ptr<CachedFrame>& f) { return f.use_count() == 1; });
   }
   auto f = std::make_shared<CachedFrame>();
   f->key = key;
   f->width = width;
   f->height = height;
+  f->format = format;
   D3D11_TEXTURE2D_DESC td{};
   td.Width = static_cast<UINT>(width);
   td.Height = static_cast<UINT>(height);
   td.MipLevels = 1;
   td.ArraySize = 1;
-  td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  td.Format = format;
   td.SampleDesc.Count = 1;
   td.Usage = D3D11_USAGE_DEFAULT;
   td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;

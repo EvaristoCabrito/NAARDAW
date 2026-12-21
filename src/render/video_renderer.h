@@ -1,10 +1,11 @@
 #pragma once
 
-// Imagens da exportação (seção 7): para cada quadro de saída, o clip que o
-// preview mostraria naquele instante (video::locateClip), decodificado do
-// arquivo original na GPU (ou por software), convertido e redimensionado na
-// GPU para o tamanho da exportação e trazido para a CPU, em NV12 (BT.709
-// limitado, convertido na GPU) ou BGRA.
+// Imagens da exportação (seções 7 e 11): para cada quadro de saída, as
+// camadas que o preview mostraria naquele instante (video::shotAt), com cada
+// clip decodificado do arquivo original na GPU (ou por software), os efeitos
+// OFX na CPU, e a composição na GPU (video::Compositor) no tamanho da
+// exportação. O quadro composto vem para a CPU em NV12 (BT.709 limitado,
+// convertido na GPU) ou BGRA.
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -17,9 +18,10 @@
 
 #include "core/time.h"
 #include "render/media_writer.h"
-#include "video/frame_converter.h"
-#include "video/video_decoder.h"
-#include "video/video_player.h"
+#include "video/compositor.h"
+#include "video/effects.h"
+#include "video/layer_processor.h"
+#include "video/video_timeline.h"
 
 struct ID3D11Multithread;
 
@@ -32,10 +34,11 @@ class VideoRenderer {
   VideoRenderer(const VideoRenderer&) = delete;
   VideoRenderer& operator=(const VideoRenderer&) = delete;
 
-  // width e height pares.
+  // width e height pares. effects: o host OFX (nullptr: um clip com efeitos
+  // é erro).
   bool open(ID3D11Device* device, ID3D11Multithread* lock, bool hardwareDecode,
             video::VideoTimeline timeline, int width, int height, PixelInput format,
-            std::string* error);
+            video::EffectHost* effects, std::string* error);
 
   // A imagem do instante `time` (o início do quadro de saída).
   bool render(Flicks time, std::string* error);
@@ -45,22 +48,32 @@ class VideoRenderer {
   // Bytes do plano i (0 se não existir).
   std::size_t planeBytes(int i) const { return buffers_[i].size(); }
 
-  std::int64_t decodedFrames() const { return decoded_; }
+  std::int64_t decodedFrames() const;
   int hardwareDecoders() const { return hardwareDecoders_; }
 
  private:
   using ComPtrTexture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
-  struct Decoder {
-    std::unique_ptr<video::VideoDecoder> decoder;
-    Flicks end = 0;              // fim do clip na timeline
-    std::int64_t decoded = -1;   // último quadro decodificado
-    std::int64_t rendered = -1;  // quadro que está em planes()
+  struct Image {
+    ComPtrTexture texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+    int width = 0;
+    int height = 0;
+  };
+  struct Source {
+    ID3D11ShaderResourceView* srv = nullptr;
+    int width = 0;  // proporção (tamanho da fonte)
+    int height = 0;
   };
 
-  Decoder* decoderFor(const video::VideoTimeline::Clip& clip, std::string* error);
-  bool convertDecoded(Decoder& d, std::string* error);
+  // Imagem do clip sem posicionar (decodificada, ou com os efeitos).
+  bool clipSource(const video::VideoTimeline::Clip& clip, Flicks time, Source* out,
+                  std::string* error);
+  bool processedSource(const video::ProcessItem& item, Flicks time, std::uint64_t slot, Source* out,
+                       std::string* error);
+  Image* image(std::uint64_t slot, int width, int height, DXGI_FORMAT format);
   void fillBlack();
-  bool readBack(std::string* error);
+  bool readBack(ID3D11ShaderResourceView* composite, std::string* error);
 
   ID3D11Device* device_ = nullptr;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx_;
@@ -71,10 +84,12 @@ class VideoRenderer {
   int height_ = 0;
   PixelInput format_ = PixelInput::Nv12;
   video::FrameConverter converter_;
+  video::Compositor compositor_;
+  std::unique_ptr<video::LayerProcessor> processor_;
+  video::CpuImage cpu_;
 
   ComPtrTexture rgb_;
   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rgbTarget_;
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> rgbView_;
   ComPtrTexture lumaTex_;
   ComPtrTexture chromaTex_;
   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> lumaTarget_;
@@ -83,15 +98,17 @@ class VideoRenderer {
   Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> lumaPs_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> chromaPs_;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> copyPs_;
   Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
 
   std::vector<std::uint8_t> buffers_[2];
   const std::uint8_t* planePtrs_[2] = {nullptr, nullptr};
   int strides_[2] = {0, 0};
 
-  std::map<std::uint64_t, Decoder> decoders_;
-  std::uint64_t shownClip_ = 0;  // clip de planes() (0: preto)
-  bool blackShown_ = false;
+  std::map<std::uint64_t, std::unique_ptr<video::FrameReader>> readers_;  // por clip
+  std::map<std::uint64_t, Image> images_;  // por clip (ou camada processada)
+  std::uint64_t lastSignature_ = 0;
+  bool hasLast_ = false;
   std::int64_t decoded_ = 0;
   int hardwareDecoders_ = 0;
 };

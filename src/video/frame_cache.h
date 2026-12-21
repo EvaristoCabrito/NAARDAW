@@ -2,9 +2,11 @@
 
 // Cache de quadros decodificados na VRAM (etapa 6, seção 7): LRU com chave
 // fonte + índice do quadro + qualidade, limitado a 25% da VRAM (no máximo
-// 2 GB). Cada quadro é uma textura BGRA já convertida no tamanho da
-// qualidade. Texturas que saem do cache e ninguém mais usa voltam para um
-// estoque e servem a quadros novos do mesmo tamanho, sem alocar.
+// 2 GB). Cada quadro é uma textura já convertida no tamanho da qualidade:
+// BGRA para os quadros decodificados, RGBA de 16 bits float para as camadas
+// com efeitos (etapa 8). Texturas que saem do cache e ninguém mais usa
+// voltam para um estoque e servem a quadros novos do mesmo tamanho e
+// formato, sem alocar.
 //
 // Thread-safe (as threads de decodificação inserem, a interface procura).
 
@@ -36,11 +38,13 @@ struct CachedFrame {
   FrameKey key;
   int width = 0;
   int height = 0;
+  DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM;
   ComPtr<ID3D11Texture2D> texture;
   ComPtr<ID3D11ShaderResourceView> srv;
   ComPtr<ID3D11RenderTargetView> rtv;
   std::uint64_t bytes() const noexcept {
-    return static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4;
+    const std::uint64_t pixel = format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
+    return static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * pixel;
   }
 };
 
@@ -54,8 +58,9 @@ class FrameCache {
 
   // Textura para um quadro novo (do estoque ou criada). nullptr se a criação
   // falhou. O quadro só aparece no cache depois de insert().
+  // format: B8G8R8A8_UNORM ou R16G16B16A16_FLOAT.
   std::shared_ptr<CachedFrame> acquire(ID3D11Device* device, const FrameKey& key, int width,
-                                       int height);
+                                       int height, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM);
   void insert(std::shared_ptr<CachedFrame> frame);
 
   void clear();

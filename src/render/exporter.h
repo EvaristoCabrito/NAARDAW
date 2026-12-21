@@ -26,6 +26,10 @@
 #include "plugins/plugin_instance.h"
 #include "render/presets.h"
 
+namespace naar::video {
+class EffectHost;
+}
+
 struct ID3D11Device;
 struct ID3D11Multithread;
 
@@ -41,6 +45,8 @@ struct ExportJob {
   ID3D11Device* device = nullptr;
   ID3D11Multithread* lock = nullptr;
   bool hardwareDecode = true;
+  // Efeitos OFX dos clips de vídeo (src/ofx). nullptr: clip com efeito é erro.
+  video::EffectHost* effects = nullptr;
   int workers = -1;  // threads do motor; < 0: o padrão
 };
 

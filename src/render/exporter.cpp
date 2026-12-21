@@ -436,7 +436,7 @@ void Exporter::run() {
   if (ok && s.video) {
     if (!s.renderer.open(s.job.device, s.job.lock, s.job.hardwareDecode,
                          videoTimeline(s.job.project, s.job.mediaOnline), s.videoSpec.width,
-                         s.videoSpec.height, s.writer->pixelInput(), &error)) {
+                         s.videoSpec.height, s.writer->pixelInput(), s.job.effects, &error)) {
       fail(error);
       ok = false;
     }
