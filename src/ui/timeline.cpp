@@ -59,6 +59,9 @@ double laneValue(Session& s, const model::Track& t, const model::AutomationTarge
         return p->paramValue(target.param);
       }
       return 0.5;
+    case model::AutomationTargetKind::Opacity:
+    case model::AutomationTargetKind::OfxParam:
+      return 0.5;  // faixas de clip (etapa 8): não ficam na trilha
     case model::AutomationTargetKind::Volume:
       break;
   }
@@ -70,7 +73,10 @@ ImU32 laneColor(model::AutomationTargetKind kind) {
     case model::AutomationTargetKind::Pan:
       return IM_COL32(120, 220, 120, 230);
     case model::AutomationTargetKind::PluginParam:
+    case model::AutomationTargetKind::OfxParam:
       return IM_COL32(200, 140, 240, 230);
+    case model::AutomationTargetKind::Opacity:
+      return IM_COL32(120, 200, 250, 230);
     case model::AutomationTargetKind::Volume:
       break;
   }
@@ -721,7 +727,9 @@ void TimelineView::drawHeaders(Session& s, EditorState& e) {
         if (ImGui::Combo("##alvo", &kind, "Volume\0Pan\0")) {
           e.autoTarget = {
               kind == 1 ? model::AutomationTargetKind::Pan : model::AutomationTargetKind::Volume,
-              kNoId, 0};
+              kNoId,
+              0,
+              {}};
         }
       }
     } else if (t->kind == model::TrackKind::Audio && s.keyboardTrack() == t->id) {
@@ -812,7 +820,7 @@ void TimelineView::drawClip(Session& s, EditorState& e, ImDrawList* dl, const mo
   const ImVec2 b(std::max(xAt(start + length), a.x + 2.0f), rowY + th - 3.0f * k);
   const bool sel = e.isSelected(c.id);
   const bool midi = c.kind == model::ClipKind::Midi;
-  const bool online = midi || s.mediaOnline(c.media);
+  const bool online = midi || c.kind == model::ClipKind::Generator || s.mediaOnline(c.media);
   if (ghost) {
     dl->AddRectFilled(a, b, IM_COL32(120, 180, 255, 40), 3.0f * k);
     dl->AddRect(a, b, IM_COL32(150, 200, 255, 220), 3.0f * k, 0, 1.5f * k);
@@ -831,6 +839,21 @@ void TimelineView::drawClip(Session& s, EditorState& e, ImDrawList* dl, const mo
     drawMidi(dl, c, ImVec2(a.x, a.y + titleH), b, start);
     dl->PopClipRect();
     dl->AddRect(a, b, sel ? IM_COL32(210, 190, 250, 255) : IM_COL32(26, 22, 40, 255), 3.0f * k, 0,
+                sel ? 1.5f * k : 1.0f);
+    return;
+  }
+  if (c.kind == model::ClipKind::Generator) {
+    // Gerador OFX: sem mídia, o nome do plugin e os efeitos.
+    dl->AddRectFilled(a, b, sel ? IM_COL32(150, 110, 60, 255) : IM_COL32(112, 82, 44, 255),
+                      3.0f * k);
+    std::string gtitle =
+        c.video.generator.name.empty() ? c.video.generator.pluginId : c.video.generator.name;
+    if (!c.video.effects.empty()) {
+      gtitle += std::format("  +{} fx", c.video.effects.size());
+    }
+    dl->AddText(ImVec2(a.x + 4.0f * k, a.y + 1.0f), IM_COL32(250, 238, 220, 255), gtitle.c_str());
+    dl->PopClipRect();
+    dl->AddRect(a, b, sel ? IM_COL32(250, 210, 150, 255) : IM_COL32(48, 34, 18, 255), 3.0f * k, 0,
                 sel ? 1.5f * k : 1.0f);
     return;
   }

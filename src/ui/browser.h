@@ -28,6 +28,8 @@ class BrowserView {
                ? &plugins_[static_cast<std::size_t>(index)]
                : nullptr;
   }
+  // Plugins OFX da varredura (etapa 8), ordenados por nome.
+  const std::vector<ofx::PluginInfo>& effects() const { return effects_; }
   // Atualiza a lista se a varredura mudou. true se mudou.
   bool refreshPlugins(scanner::Scanner* scanner);
 
@@ -60,6 +62,7 @@ class BrowserView {
 
   std::uint64_t listVersion_ = ~0ull;
   std::vector<plugins::PluginDescription> plugins_;
+  std::vector<ofx::PluginInfo> effects_;
   std::vector<scanner::ModuleEntry> problems_;
   std::vector<int> filtered_;
   std::array<char, 128> search_{};

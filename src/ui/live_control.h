@@ -45,7 +45,7 @@ LiveEdit liveControl(const char* label, float modelValue, float* value, Widget&&
 // trilha não muda ao soltar).
 inline bool touchAutomation(Session& s, model::Id track, model::AutomationTargetKind kind,
                             LiveEdit e, double normalized) {
-  const model::AutomationTarget target{kind, model::kNoId, 0};
+  const model::AutomationTarget target{kind, model::kNoId, 0, {}};
   if (e == LiveEdit::Changed || e == LiveEdit::Held) {
     s.automationTouch(track, target, normalized);
   }

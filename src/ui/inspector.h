@@ -9,15 +9,18 @@
 
 #include "model/project.h"
 #include "plugins/plugin_instance.h"
+#include "ofx/host.h"
 #include "ui/editor_state.h"
 #include "ui/session.h"
+#include "ui/video_inspector.h"
 
 namespace naar::ui {
 
 class InspectorView {
  public:
+  // effects: plugins OFX da varredura (efeitos, geradores e transições).
   void draw(Session& s, EditorState& e, const std::vector<plugins::PluginDescription>& plugins,
-            bool* open);
+            const std::vector<ofx::PluginInfo>& effects, bool* open);
 
   // Pede para inserir o plugin na trilha (no fim da cadeia).
   std::function<void(const plugins::PluginDescription&, model::Id track)> onInsertPlugin;
@@ -28,9 +31,10 @@ class InspectorView {
   bool learning() const { return learning_; }
 
  private:
-  void clipPanel(Session& s, EditorState& e);
+  void clipPanel(Session& s, EditorState& e, const std::vector<ofx::PluginInfo>& effects);
   void trackPanel(Session& s, EditorState& e,
-                  const std::vector<plugins::PluginDescription>& plugins);
+                  const std::vector<plugins::PluginDescription>& plugins,
+                  const std::vector<ofx::PluginInfo>& effects);
   void inputPanel(Session& s, const model::Track& t);
   void insertsPanel(Session& s, const model::Track& t,
                     const std::vector<plugins::PluginDescription>& plugins);
@@ -59,6 +63,7 @@ class InspectorView {
   std::vector<std::pair<model::Id, std::uint64_t>> editMarks_;  // lastEdit() por slot
   std::array<char, 64> learnSearch_{};
   bool learning_ = false;
+  VideoInspector video_;
 };
 
 }  // namespace naar::ui

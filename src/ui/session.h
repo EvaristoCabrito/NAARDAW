@@ -21,11 +21,13 @@
 #include "audio/recorder.h"
 #include "model/project.h"
 #include "model/undo.h"
+#include "ofx/host.h"
 #include "plugins/plugin_instance.h"
 #include "render/exporter.h"
 #include "ui/peaks.h"
 #include "ui/plugin_editor_window.h"
 #include "ui/project_io.h"
+#include "video/proxy.h"
 #include "video/thumbnails.h"
 #include "video/video_player.h"
 
@@ -226,6 +228,24 @@ class Session {
   bool audioScrub() const { return audioScrub_; }
   void scrub(Flicks time);
   bool scrubbing() const { return scrubbing_; }
+  // Host OFX do preview e da exportação (etapa 8, seção 8).
+  ofx::Host& ofxHost() { return ofxHost_; }
+
+  // --- Proxies (etapa 8, seção 7) ------------------------------------------------
+  // Botão global: o preview lê os proxies prontos; a exportação, o original.
+  void setUseProxies(bool use);
+  bool useProxies() const { return useProxies_; }
+  // Pede o proxy da mídia (fila de fundo). false: sem vídeo ou já tem.
+  bool requestProxy(model::Id media);
+  // Pede os proxies que a seção 7 quer (> 1080p, HEVC/AV1 de GOP longo).
+  // Chamado ao importar; desligável (testes).
+  void setAutoProxies(bool enabled) { autoProxies_ = enabled; }
+  // Estado da geração (nullopt: nada pedido para a mídia).
+  std::optional<video::ProxyMaker::Status> proxyStatus(model::Id media) const;
+  bool proxiesBusy() const { return proxyMaker_ != nullptr && proxyMaker_->busy(); }
+  // Pasta dos proxies: <Projeto>_dados/proxies (sem título: na pasta de dados).
+  std::filesystem::path proxyFolder() const;
+
   // Tocando e andando (não esperando o disco): conta quadros perdidos.
   bool videoRolling() const { return playing_ && prepared_ && engine_.audioClock().rolling; }
 
@@ -262,6 +282,9 @@ class Session {
   void rebuildGraph();
   void rebuildVideo();
   void finishExport();
+  void collectProxies();
+  void dropMissingProxies();
+  void autoProxy(model::Id media);
   void collectGarbage();
   void processPending();
   void maybeAutosave();
@@ -307,8 +330,16 @@ class Session {
   std::map<model::Id, std::unique_ptr<LiveSlot>> slots_;
   std::vector<Buried> buried_;
 
+  // Antes do player: as cadeias do player usam o host até o fim.
+  ofx::Host ofxHost_;
   video::VideoPlayer video_;
   std::size_t videoClips_ = 0;
+  bool useProxies_ = false;
+  bool autoProxies_ = true;
+  std::unique_ptr<video::ProxyMaker> proxyMaker_;
+  // Proxies prontos desta sessão (voltam ao modelo depois de desfazer).
+  std::map<model::Id, std::string> proxyReady_;
+  std::vector<model::Id> autoProxyPending_;
   platform::GraphicsDevice* graphics_ = nullptr;
   bool hardwareDecode_ = true;
   std::unique_ptr<render::Exporter> exporter_;

@@ -11,6 +11,7 @@
 #include "audio/worker_pool.h"
 #include "core/log.h"
 #include "model/edits.h"
+#include "model/project_file.h"
 #include "platform/win/d3d11_device.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
@@ -127,6 +128,7 @@ Session::Session(fs::path dataDir, HWND owner, std::function<void()> wake,
       disk_(engine_.clock()),
       video_(wake_) {
   untitledAutosave_ = untitledAutosaveFile(dataDir_);
+  video_.setEffectHost(&ofxHost_);
 }
 
 Session::~Session() {
@@ -175,6 +177,11 @@ void Session::resetProject(model::Project project, fs::path file) {
   }
   mediaOnline_.clear();
   checkMedia();
+  if (proxyMaker_ != nullptr) {
+    proxyMaker_.reset();  // cancela o que era do projeto que saiu
+  }
+  proxyReady_.clear();
+  dropMissingProxies();
   graphDirty_ = true;
   syncPlugins();
   rebuildGraph();
@@ -355,6 +362,7 @@ Id Session::importMedia(model::Transaction& tx, const fs::path& file, std::strin
   }
   const Id id = model::edits::addMedia(tx, std::move(m));
   mediaOnline_[id] = true;
+  autoProxy(id);
   return id;
 }
 
@@ -748,6 +756,9 @@ double Session::staticValue(const AutoWriter& w) {
       plugins::IPluginInstance* p = instance(w.target.slot);
       return p != nullptr ? p->paramValue(w.target.param) : 0.0;
     }
+    case model::AutomationTargetKind::Opacity:
+    case model::AutomationTargetKind::OfxParam:
+      break;  // faixas de clip: não são gravadas tocando
   }
   return 0.0;
 }
@@ -1237,7 +1248,125 @@ void Session::rebuildVideo() {
       videoClips_ += t.clips.size();
     }
   }
-  video_.setTimeline(render::videoTimeline(project_, [this](Id m) { return mediaOnline(m); }));
+  video_.setTimeline(
+      render::videoTimeline(project_, [this](Id m) { return mediaOnline(m); }, useProxies_));
+}
+
+// --- Proxies ---------------------------------------------------------------------
+
+fs::path Session::proxyFolder() const {
+  return file_.empty() ? dataDir_ / L"proxies" : model::projectDataDir(file_) / L"proxies";
+}
+
+void Session::setUseProxies(bool use) {
+  if (use != useProxies_) {
+    useProxies_ = use;
+    graphDirty_ = true;
+    if (wake_) {
+      wake_();
+    }
+  }
+}
+
+bool Session::requestProxy(Id media) {
+  const model::Media* m = project_.findMedia(media);
+  const model::MediaStream* st = m != nullptr ? m->videoStream(0) : nullptr;
+  if (st == nullptr || !m->proxyPath.empty() || !mediaOnline(media)) {
+    return false;
+  }
+  if (proxyMaker_ == nullptr) {
+    proxyMaker_ = std::make_unique<video::ProxyMaker>(wake_);
+  }
+  video::ProxyJob job;
+  job.key = media;
+  job.source = platform::fromUtf8Path(m->path);
+  job.stream = st->index;
+  // Nome pelo conteúdo: a mesma mídia em outro projeto não colide.
+  job.output = proxyFolder() / std::format(L"{}_{:016x}_{}.mov", job.source.stem().wstring(),
+                                           m->quickHash, st->index);
+  std::error_code ec;
+  if (fs::exists(job.output, ec)) {
+    proxyReady_[media] = utf8(job.output);  // já feito antes
+    collectProxies();
+    return true;
+  }
+  proxyMaker_->request(std::move(job));
+  return true;
+}
+
+void Session::autoProxy(Id media) {
+  const model::Media* m = project_.findMedia(media);
+  const model::MediaStream* st = m != nullptr ? m->videoStream(0) : nullptr;
+  if (!autoProxies_ || st == nullptr) {
+    return;
+  }
+  video::ProxyProbe probe;
+  std::string error;
+  if (video::probeProxy(platform::fromUtf8Path(m->path), st->index, &probe, &error) &&
+      video::wantsProxy(probe)) {
+    log::info("Proxy automático de {} ({}x{} {})", m->path, probe.width, probe.height, probe.codec);
+    // A mídia ainda está na transação: o pedido sai no próximo tick.
+    autoProxyPending_.push_back(media);
+  }
+}
+
+std::optional<video::ProxyMaker::Status> Session::proxyStatus(Id media) const {
+  if (proxyMaker_ != nullptr) {
+    for (const video::ProxyMaker::Status& s : proxyMaker_->status()) {
+      if (s.key == media) {
+        return s;
+      }
+    }
+  }
+  if (proxyReady_.contains(media)) {
+    video::ProxyMaker::Status s;
+    s.key = media;
+    s.state = video::ProxyMaker::State::Done;
+    s.progress = 1.0;
+    return s;
+  }
+  return std::nullopt;
+}
+
+// Proxies prontos para dentro do modelo. Não entra no desfazer: o proxy é
+// derivado do original e vale para qualquer estado do projeto.
+void Session::collectProxies() {
+  if (!autoProxyPending_.empty()) {
+    const std::vector<Id> pending = std::move(autoProxyPending_);
+    autoProxyPending_.clear();
+    for (const Id media : pending) {
+      requestProxy(media);
+    }
+  }
+  if (proxyMaker_ != nullptr) {
+    for (const video::ProxyMaker::Status& s : proxyMaker_->status()) {
+      if (s.state == video::ProxyMaker::State::Done) {
+        proxyReady_.emplace(s.key, utf8(s.output));
+      }
+    }
+  }
+  bool changed = false;
+  for (model::Media& m : project_.media) {
+    const auto it = proxyReady_.find(m.id);
+    if (it != proxyReady_.end() && m.proxyPath != it->second) {
+      m.proxyPath = it->second;
+      changed = true;
+    }
+  }
+  if (changed) {
+    forcedDirty_ = true;
+    graphDirty_ = true;
+  }
+}
+
+void Session::dropMissingProxies() {
+  for (model::Media& m : project_.media) {
+    std::error_code ec;
+    if (!m.proxyPath.empty() && !fs::exists(platform::fromUtf8Path(m.proxyPath), ec)) {
+      log::warn("Proxy sumiu, o preview usa o original: {}", m.proxyPath);
+      m.proxyPath.clear();
+    }
+  }
 }
 
 void Session::scrub(Flicks time) {
@@ -1455,6 +1584,7 @@ bool Session::tick() {
   }
   collectGarbage();
   processPending();
+  collectProxies();
   for (auto& [id, live] : slots_) {
     if (live->plugin == nullptr) {
       continue;
@@ -1493,6 +1623,9 @@ unsigned Session::timerIntervalMs() const {
   if (scrubbing_) {
     return 10;  // o trecho termina no tempo
   }
+  if (!autoProxyPending_.empty() || proxiesBusy()) {
+    return 250;  // progresso e fim dos proxies
+  }
   if (playing_ || editors || pending) {
     return 33;
   }
@@ -1513,6 +1646,7 @@ void Session::shutdown() {
   stop();
   video_.setDevice(nullptr);
   thumbs_.reset();
+  proxyMaker_.reset();
   graphics_ = nullptr;
   finishRecording(true);
   if (calibrationRun_ != nullptr) {
@@ -1621,6 +1755,7 @@ bool Session::startExport(const render::ExportSettings& settings, std::string* e
     job.device = graphics_->device();
     job.lock = graphics_->multithread();
   }
+  job.effects = &ofxHost_;
   job.hardwareDecode = hardwareDecode_;
   job.workers = exportWorkers_;
   const int rate = render::exportSampleRate(job);

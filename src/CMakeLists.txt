@@ -1,6 +1,7 @@
 # --- core: nada além da biblioteca padrão -----------------------------------
 add_library(naar_core STATIC
   core/time.h core/time.cpp
+  core/curve.h core/curve.cpp
   core/spsc_queue.h core/mpsc_queue.h core/cpu_relax.h
   core/log.h core/log.cpp
   core/rt_check.h core/rt_check.cpp
@@ -88,7 +89,8 @@ set_target_properties(naar_vst3_hosting PROPERTIES CXX_STANDARD 17)
 add_library(naar_scanner STATIC
   scanner/plugin_cache.h scanner/plugin_cache.cpp
   scanner/scanner.h scanner/scanner.cpp)
-target_link_libraries(naar_scanner PUBLIC naar_plugins naar_platform PRIVATE yyjson::yyjson)
+target_link_libraries(naar_scanner PUBLIC naar_plugins naar_platform naar_ofx
+  PRIVATE yyjson::yyjson)
 naar_target_defaults(naar_scanner)
 
 add_executable(naar-scan scanner/scan_main.cpp)
@@ -136,13 +138,30 @@ add_library(naar_video STATIC
   video/frame_converter.h video/frame_converter.cpp
   video/frame_cache.h video/frame_cache.cpp
   video/video_decoder.h video/video_decoder.cpp
+  video/video_timeline.h video/video_timeline.cpp
+  video/compositor.h video/compositor.cpp
+  video/effects.h
+  video/layer_processor.h video/layer_processor.cpp
   video/video_player.h video/video_player.cpp
+  video/proxy.h video/proxy.cpp
   video/thumbnails.h video/thumbnails.cpp)
 target_include_directories(naar_video SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_directories(naar_video PUBLIC ${FFMPEG_LIBRARY_DIRS})
 target_link_libraries(naar_video PUBLIC naar_core naar_platform
   PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
 naar_target_defaults(naar_video)
+
+# --- ofx: host OpenFX (etapa 8, seção 8) --------------------------------------
+add_library(naar_ofx STATIC
+  ofx/properties.h ofx/properties.cpp
+  ofx/objects.h ofx/params.cpp
+  ofx/instance.h ofx/effect.cpp
+  ofx/plugin.h ofx/plugin.cpp
+  ofx/suites.cpp
+  ofx/host.h ofx/host.cpp)
+# Só os tipos de video/effects.h (cabeçalho): o naar-scan.exe não leva o vídeo.
+target_link_libraries(naar_ofx PUBLIC naar_core PRIVATE unofficial::openfx::OpenFx)
+naar_target_defaults(naar_ofx)
 
 # --- render: exportação offline de áudio e vídeo (etapa 7) ------------------
 add_library(naar_render STATIC
@@ -182,13 +201,14 @@ add_library(naar_studio STATIC
   ui/browser.h ui/browser.cpp
   ui/transport_bar.h ui/transport_bar.cpp
   ui/video_preview.h ui/video_preview.cpp
+  ui/video_inspector.h ui/video_inspector.cpp
   ui/bench.h ui/bench.cpp
   ui/export_cli.h ui/export_cli.cpp
   ui/export_dialog.h ui/export_dialog.cpp
   ui/studio.h ui/studio.cpp)
 target_link_libraries(naar_studio
-  PUBLIC naar_audio naar_video naar_render naar_scanner naar_plugins naar_platform naar_sandbox
-  naar_plugin_window imgui::imgui
+  PUBLIC naar_audio naar_video naar_render naar_scanner naar_ofx naar_plugins naar_platform
+  naar_sandbox naar_plugin_window imgui::imgui
   PRIVATE yyjson::yyjson dwmapi)
 naar_target_defaults(naar_studio)
 

@@ -180,7 +180,8 @@ void paste(Session& s, EditorState& e) {
                    : firstAudioTrack(s.project());
     const bool onlyVideo = std::all_of(e.clipboard.items.begin(), e.clipboard.items.end(),
                                        [](const model::edits::Clipboard::Item& item) {
-                                         return item.clip.kind == model::ClipKind::Video;
+                                         return item.clip.kind == model::ClipKind::Video ||
+                                                item.clip.kind == model::ClipKind::Generator;
                                        });
     if (track == kNoId && !onlyVideo) {
       track = edits::addTrack(tx, model::TrackKind::Audio,

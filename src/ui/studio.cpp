@@ -130,6 +130,7 @@ void Studio::start(const StudioOptions& options) {
   for (const std::string& extra : settings_.extraClapFolders) {
     config.clapFolders.emplace_back(platform::fromUtf8Path(extra));
   }
+  config.ofxFolders = scanner::defaultOfxFolders();
   scanner_ = std::make_unique<scanner::Scanner>(std::move(config));
   const bool cached = scanner_->loadCache();
   log::info("Cache de plugins: {}", cached ? "lido" : "ausente (primeira varredura)");
@@ -713,7 +714,7 @@ void Studio::draw(unsigned dockspace) {
     timeline_.draw(*session_, editor_, &showTimeline_);
   }
   if (showInspector_) {
-    inspector_.draw(*session_, editor_, browser_.plugins(), &showInspector_);
+    inspector_.draw(*session_, editor_, browser_.plugins(), browser_.effects(), &showInspector_);
   }
   if (showMixer_) {
     mixer_.draw(*session_, editor_, &showMixer_);

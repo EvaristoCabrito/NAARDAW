@@ -62,6 +62,21 @@ void VideoPreview::draw(Session& s, bool* open) {
   if (ImGui::Combo("Qualidade", &q, qualities, 3)) {
     player.setQuality(static_cast<video::Quality>(q));
   }
+  // Proxies (seção 7): só o preview; a exportação lê sempre o original.
+  ImGui::SameLine();
+  bool proxies = s.useProxies();
+  if (ImGui::Checkbox("Proxies", &proxies)) {
+    s.setUseProxies(proxies);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(
+        "Mostra os proxies prontos no lugar dos originais (a exportação usa sempre "
+        "os originais)");
+  }
+  if (s.proxiesBusy()) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("gerando proxy...");
+  }
   const video::VideoPlayer::Stats st = player.stats();
   ImGui::SameLine();
   ImGui::TextDisabled("Perdidos: %llu", static_cast<unsigned long long>(st.dropped));

@@ -41,6 +41,10 @@ std::string targetName(Session& s, const model::Track& t, const model::Automatio
       return "Volume";
     case model::AutomationTargetKind::Pan:
       return "Pan";
+    case model::AutomationTargetKind::Opacity:
+      return "Opacidade";
+    case model::AutomationTargetKind::OfxParam:
+      return target.name;
     case model::AutomationTargetKind::PluginParam:
       break;
   }
@@ -81,7 +85,8 @@ bool curveCombo(const char* label, model::CurveShape* shape) {
 }  // namespace
 
 void InspectorView::draw(Session& s, EditorState& e,
-                         const std::vector<plugins::PluginDescription>& plugins, bool* open) {
+                         const std::vector<plugins::PluginDescription>& plugins,
+                         const std::vector<ofx::PluginInfo>& effects, bool* open) {
   if (!ImGui::Begin("Inspetor", open)) {
     ImGui::End();
     return;
@@ -90,11 +95,11 @@ void InspectorView::draw(Session& s, EditorState& e,
   // Controles com 55% da largura: o rótulo cabe à direita.
   ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
   if (!e.selectedClips.empty()) {
-    clipPanel(s, e);
+    clipPanel(s, e, effects);
     ImGui::Spacing();
   }
   if (s.project().findTrack(e.selectedTrack) != nullptr) {
-    trackPanel(s, e, plugins);
+    trackPanel(s, e, plugins, effects);
   } else if (e.selectedClips.empty()) {
     ImGui::TextDisabled("Selecione um clip ou uma trilha.");
   }
@@ -102,7 +107,8 @@ void InspectorView::draw(Session& s, EditorState& e,
   ImGui::End();
 }
 
-void InspectorView::clipPanel(Session& s, EditorState& e) {
+void InspectorView::clipPanel(Session& s, EditorState& e,
+                              const std::vector<ofx::PluginInfo>& effects) {
   const model::Clip* c = s.project().clip(e.selectedClips.front());
   if (c == nullptr) {
     return;
@@ -146,15 +152,16 @@ void InspectorView::clipPanel(Session& s, EditorState& e) {
     }
     return;
   }
-  if (c->kind == model::ClipKind::Video) {
-    // Opacidade, transformações e transições: etapa 8.
+  if (c->kind == model::ClipKind::Video || c->kind == model::ClipKind::Generator) {
     if (c->linkGroup != kNoId) {
       if (ImGui::Button("Desvincular do áudio")) {
         actions::unlinkSelection(s, e);
       }
-    } else if (e.selectedClips.size() > 1 && ImGui::Button("Vincular a seleção")) {
+    } else if (c->kind == model::ClipKind::Video && e.selectedClips.size() > 1 &&
+               ImGui::Button("Vincular a seleção")) {
       actions::linkSelection(s, e);
     }
+    video_.draw(s, e, *c, effects);
     return;
   }
 
@@ -201,11 +208,16 @@ void InspectorView::clipPanel(Session& s, EditorState& e) {
 }
 
 void InspectorView::trackPanel(Session& s, EditorState& e,
-                               const std::vector<plugins::PluginDescription>& plugins) {
+                               const std::vector<plugins::PluginDescription>& plugins,
+                               const std::vector<ofx::PluginInfo>& effects) {
   const model::Track& t = *s.project().findTrack(e.selectedTrack);
   const bool master = t.kind == model::TrackKind::Master;
   const Id id = t.id;
   ImGui::SeparatorText(master ? "Master" : model::trackKindName(t.kind));
+  if (t.kind == model::TrackKind::Video) {
+    // Clip gerador (plugin OFX no contexto de gerador) no cursor.
+    video_.generatorButton(s, e, id, effects);
+  }
   if (!master) {
     if (nameTrack_ != id || !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
       std::snprintf(name_.data(), name_.size(), "%s", t.name.c_str());
@@ -542,13 +554,13 @@ void InspectorView::automationPanel(Session& s, EditorState& e, const model::Tra
   }
   if (ImGui::Button("Volume")) {
     e.autoTrack = id;
-    e.autoTarget = {model::AutomationTargetKind::Volume, kNoId, 0};
+    e.autoTarget = {model::AutomationTargetKind::Volume, kNoId, 0, {}};
   }
   if (t.kind != model::TrackKind::Master) {
     ImGui::SameLine();
     if (ImGui::Button("Pan")) {
       e.autoTrack = id;
-      e.autoTarget = {model::AutomationTargetKind::Pan, kNoId, 0};
+      e.autoTarget = {model::AutomationTargetKind::Pan, kNoId, 0, {}};
     }
   }
   ImGui::SameLine();
@@ -580,7 +592,7 @@ void InspectorView::automationPanel(Session& s, EditorState& e, const model::Tra
         ImGui::PushID(static_cast<int>(info.id));
         if (ImGui::Selectable(info.name.c_str())) {
           e.autoTrack = id;
-          e.autoTarget = {model::AutomationTargetKind::PluginParam, slot.id, info.id};
+          e.autoTarget = {model::AutomationTargetKind::PluginParam, slot.id, info.id, {}};
           ImGui::CloseCurrentPopup();
         }
         ImGui::PopID();

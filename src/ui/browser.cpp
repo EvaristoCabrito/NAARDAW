@@ -222,6 +222,27 @@ void BrowserView::mediaTab(Session& s, EditorState& e) {
     if (!online) {
       ImGui::PopStyleColor();
     }
+    // Proxy (seção 7): pronto ou o progresso da geração.
+    if (const auto st = s.proxyStatus(m.id)) {
+      ImGui::SameLine();
+      switch (st->state) {
+        case video::ProxyMaker::State::Done:
+          ImGui::TextDisabled("proxy");
+          break;
+        case video::ProxyMaker::State::Failed:
+          ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "proxy falhou");
+          if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", st->error.c_str());
+          }
+          break;
+        default:
+          ImGui::TextDisabled("proxy %.0f %%", st->progress * 100.0);
+          break;
+      }
+    } else if (!m.proxyPath.empty()) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("proxy");
+    }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("%s\n%s%s", m.path.c_str(), formatTime(m.duration).c_str(),
                         online ? "" : "\nOffline: botão direito para localizar");
@@ -234,6 +255,10 @@ void BrowserView::mediaTab(Session& s, EditorState& e) {
     if (ImGui::BeginPopupContextItem("m")) {
       if (ImGui::MenuItem("Localizar arquivo...") && onRelink) {
         onRelink(m.id);
+      }
+      if (ImGui::MenuItem("Gerar proxy", nullptr, false,
+                          online && m.videoStream(0) != nullptr && m.proxyPath.empty())) {
+        s.requestProxy(m.id);
       }
       ImGui::EndPopup();
     }
@@ -251,10 +276,12 @@ bool BrowserView::refreshPlugins(scanner::Scanner* scanner) {
   listVersion_ = scanner->version();
   const scanner::PluginCache cache = scanner->snapshot();
   plugins_.clear();
+  effects_.clear();
   problems_.clear();
   for (const scanner::ModuleEntry& m : cache.modules) {
     if (m.status == scanner::ModuleStatus::Ok) {
       plugins_.insert(plugins_.end(), m.plugins.begin(), m.plugins.end());
+      effects_.insert(effects_.end(), m.effects.begin(), m.effects.end());
     } else {
       problems_.push_back(m);
     }
@@ -262,6 +289,10 @@ bool BrowserView::refreshPlugins(scanner::Scanner* scanner) {
   std::sort(plugins_.begin(), plugins_.end(),
             [](const PluginDescription& a, const PluginDescription& b) {
               return lower(a.name) < lower(b.name);
+            });
+  std::sort(effects_.begin(), effects_.end(),
+            [](const ofx::PluginInfo& a, const ofx::PluginInfo& b) {
+              return lower(a.label) < lower(b.label);
             });
   lastSearch_ = "\x01";  // refazer o filtro
   return true;

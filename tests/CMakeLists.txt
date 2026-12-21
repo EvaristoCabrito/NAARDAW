@@ -1,7 +1,8 @@
 find_package(doctest CONFIG REQUIRED)
 
 # Apoio comum: mídia de teste e render offline.
-add_library(naar_test_support STATIC common/render_support.h common/render_support.cpp)
+add_library(naar_test_support STATIC common/render_support.h common/render_support.cpp
+  common/ofx_support.h)
 target_include_directories(naar_test_support PUBLIC common)
 target_link_libraries(naar_test_support PUBLIC naar_audio naar_model naar_platform)
 naar_target_defaults(naar_test_support)
@@ -39,12 +40,27 @@ add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)
 add_executable(naar_video_tests
   unit/main.cpp
   video/video_support.h video/video_support.cpp
-  video/video_test.cpp)
+  video/video_test.cpp
+  video/proxy_test.cpp
+  video/composition_test.cpp)
 target_link_libraries(naar_video_tests PRIVATE naar_rtcheck naar_core naar_platform naar_audio
-  naar_video naar_studio naar_testmedia naar_test_support doctest::doctest)
+  naar_video naar_ofx naar_studio naar_testmedia naar_test_support doctest::doctest)
+target_compile_definitions(naar_video_tests PRIVATE
+  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>")
 naar_target_defaults(naar_video_tests)
+add_dependencies(naar_video_tests naar-ofx-test)
 add_test(NAME video COMMAND naar_video_tests --no-intro --duration=true)
 set_tests_properties(video PROPERTIES RUN_SERIAL TRUE)
+
+# --- Host OFX com o naar-ofx-test (etapa 8) ----------------------------------
+add_executable(naar_ofx_tests unit/main.cpp ofx/ofx_test.cpp)
+target_link_libraries(naar_ofx_tests PRIVATE naar_rtcheck naar_core naar_ofx naar_test_support
+  doctest::doctest)
+target_compile_definitions(naar_ofx_tests PRIVATE
+  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>")
+naar_target_defaults(naar_ofx_tests)
+add_dependencies(naar_ofx_tests naar-ofx-test)
+add_test(NAME ofx COMMAND naar_ofx_tests --no-intro --duration=true)
 
 # --- Testes de integração: o naar.exe de verdade ----------------------------
 add_test(NAME integration.startup
