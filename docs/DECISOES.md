@@ -739,3 +739,110 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - No CI, em Debug e por software, o teste do 1080p60 mostrou 598 quadros, todos atrasados. O decodificador andava no passo do relógio, mas sempre uma fração de quadro atrás: o quadro pedido ficava pronto logo depois do vsync que o pedia. O atraso não crescia, então o salto da D-080 nunca disparava, e nenhum quadro saía exato. Reproduzido localmente com WARP e 3 núcleos.
 - Agora o salto vale quando o atraso não diminui em meio segundo (cresce ou fica igual), e o decodificador parado no próprio quadro do relógio conta como atrás. Com o decodificador mais rápido que o vídeo, o quadro do relógio já está no cache e nada muda: pela GPU, o teste do 1080p60 continua com 0 perdido.
 - Com isso, por software e com o player sem acompanhar o vídeo (mais de 1 quadro perdido em 10), um flash pode ficar pronto no meio do próprio intervalo e entrar na tela até 1 quadro depois do bip. Somado ao tremor do relógio do runner, deu 18,6 ms num 60 qps no CI. Esse atraso é do decodificador, e já aparece nos quadros perdidos. Nesse caso, o teste de sincronia conta à parte os flashes que não entraram logo depois do quadro anterior e exige a diferença de no máximo 1 quadro nos demais. Pela GPU, ou quando o player acompanha, todo flash mostrado continua exigido (D-080).
+
+## Etapa 8
+
+### D-092 · Composição
+
+- Cada trilha de vídeo mostra um clip por instante. Na sobreposição de dois clips da mesma trilha, fica por cima o que começou por último. Uma transição de entrada (dissolver, fade para preto ou OFX) dura exatamente essa sobreposição; sem transição, o corte é seco no início do clip de cima. Entre trilhas, a de cima cobre a de baixo.
+- A posição padrão encaixa a imagem inteira no quadro do projeto, mantendo a proporção (escala 1 = cabe inteira, com barras quando a proporção difere). X e Y são deslocamentos do centro em pixels do projeto, com Y para baixo. A rotação é em graus, no sentido horário. O recorte é uma fração de cada borda da imagem da fonte.
+- Os fades de vídeo do clip (os mesmos do áudio, seção 4) entram como opacidade: a opacidade do instante é a curva (ou o valor fixo) vezes os fades.
+- Fade para preto: na primeira metade da sobreposição, o clip de saída escurece até o preto; na segunda, o de chegada clareia a partir do preto. A mistura usada é a do clip de chegada.
+- A composição roda na GPU em R16G16B16A16_FLOAT, com uma passada por camada em dois alvos alternados. As misturas usam a cor não pré-multiplicada, como a espec pede: normal `a + (b − a)·α`; somar `a + b·α`; multiplicar `a·(1 − α + b·α)`; tela `a + (1 − a)·b·α`.
+- Quando uma única camada cobre o quadro sem mudança, a imagem vai direto do cache para a tela, sem compor.
+- A exportação compõe do mesmo jeito, no tamanho da exportação.
+
+### D-093 · Efeitos OFX na CPU, numa thread por camada
+
+- Os plugins OFX recebem e devolvem imagens float RGBA na memória (seção 8). Uma camada com efeitos, um gerador ou uma transição OFX tem uma thread própria (`LayerProcessor`), que:
+  - lê o quadro da GPU;
+  - roda a cadeia;
+  - devolve a imagem processada ao mesmo cache de quadros do preview.
+- O processamento vai até 8 quadros à frente, como a decodificação.
+- A qualidade do preview (cheia, 1/2 e 1/4) vira a escala de renderização do OFX.
+- Não há acesso temporal: cada render recebe só a imagem do próprio instante. A região de interesse pedida é sempre a imagem inteira.
+
+### D-094 · Host OFX
+
+- O host se identifica como `com.unlimiteddatagames.naar`, com o rótulo `NAAR` e a versão do programa. Nunca usa o nome de outro host.
+- Contextos: filtro, gerador e transição. O General e o Interact ficam para a etapa 9.
+- O tamanho canônico do filtro é o da fonte (a imagem da camada). O do gerador e o da transição é o do projeto.
+- Na transição, o parâmetro `Transition` é do host: ele recebe o progresso e fica escondido na interface.
+- Threads de render:
+  - **fully safe:** renderiza em várias threads ao mesmo tempo. Com host frame threading e pelo menos 64 linhas, o host divide o quadro em faixas entre as threads da suíte MultiThread.
+  - **instance safe:** uma thread por instância.
+  - **unsafe:** uma thread por plugin, com uma trava do plugin.
+- Parâmetros animados viram faixas de automação do clip (0..1). O 0..1 é mapeado na faixa de exibição do parâmetro; sem ela, na faixa mínima e máxima; sem nenhuma das duas, numa faixa em volta do padrão.
+- Os quadros-chave ficam no projeto, não no plugin: `paramDeleteKey` responde `kOfxStatErrBadIndex`.
+- A edição na interface passa por uma instância própria (`ofx::Editor`):
+  - cada mudança manda `InstanceChanged` (`kOfxChangeUserEdited`) e depois `SyncPrivateData`;
+  - o projeto guarda só os valores que ficaram diferentes do padrão, inclusive os que o próprio plugin mudou.
+- Perguntas da suíte Message recebem "não". As mensagens vão para o log.
+- Os binários abertos continuam carregados até o host acabar (`Unload` no fim), para não recarregar a DLL a cada clip.
+- O naar-scan descreve cada binário OFX num processo à parte (Load, Describe e DescribeInContext). Um que cai fica na lista de bloqueio, como os VST3.
+- O cache de plugins ganhou o formato `ofx`, com a lista de plugins e de parâmetros por contexto.
+- A suporte do SDK (`OfxSupport`, usada pelo naar-ofx-test) ainda usa `std::auto_ptr`. O alvo do plugin de teste define `_HAS_AUTO_PTR_ETC=1`. O host não usa a biblioteca de suporte.
+
+### D-095 · Escolha por texto do OpenFX 1.5
+
+- O host segue a API 1.4, mas aceita o tipo `OfxParamTypeStrChoice` do 1.5: uma escolha cujo valor é o texto da opção (`OfxParamPropChoiceEnum`). Na interface, vira uma lista.
+- Motivo: o exemplo ColourSpace do SDK 1.5 define esse tipo sem conferir a versão do host. Recusado, o plugin usa um handle de parâmetro não inicializado e derruba o processo.
+
+### D-096 · Proxies
+
+- Formato:
+  - vídeo em MJPEG intra (todo quadro é chave), na metade da resolução (arredondada para par) e na faixa cheia;
+  - áudio copiado sem recodificar;
+  - contêiner MOV (`.mov`), com a base de tempo do fluxo original: o quadro n do proxy é o quadro n do original. O FFmpeg do build não tem o muxer Matroska. O MOV não aceita FLAC nem Opus (o FLAC é o áudio dos MP4 de teste): com eles, o arquivo é gravado no modo MP4 da mesma família (experimental no FFmpeg, como os MP4 de teste), e o demuxer lê os dois.
+- Quando a fonte tem um áudio que o contêiner escolhido não aceita, esse fluxo fica de fora (fica registrado no log).
+- Geração:
+  - numa thread de prioridade de fundo (`THREAD_MODE_BACKGROUND_BEGIN`, CPU e disco), um arquivo por vez;
+  - o decodificador usa no máximo metade dos núcleos;
+  - o proxy é gravado como `.part` e só é renomeado no fim, então um proxy cancelado ou pela metade nunca aparece.
+- Automático ao importar: acima de 1080p, ou HEVC/AV1 de GOP longo (algum dos 32 primeiros pacotes de vídeo não é quadro-chave). Também há "Gerar proxy" no menu da mídia.
+- Os proxies ficam em `<Projeto>_dados/proxies/`. O nome vem do arquivo, do hash rápido e do fluxo, então a mesma mídia não é refeita. Num projeto sem título, ficam na pasta de dados do programa.
+- O caminho do proxy entra no projeto (formato 5, relativo) fora do desfazer, porque o proxy vale para qualquer estado do projeto. Ao abrir o projeto, um proxy que sumiu é esquecido e o preview usa o original.
+- O botão global "Proxies" fica no preview e vale só para o preview. A exportação lê sempre o original.
+
+### D-097 · Plugins OFX de terceiros no teste
+
+- `tools/install_test_plugins.ps1 -Ofx` baixa:
+  - os exemplos do SDK da release `OFX_Release_1.5.1` da AcademySoftwareFoundation/openfx (`openfx_plugins-windows-no-cuda-*.tar.gz`);
+  - o openfx-misc da pré-release `natron_testing` da NatronGitHub/openfx-misc: o `.zip` principal x86_64 MSVC mais novo, conferido pelo `.sha256` publicado ao lado.
+- O CI instala os dois. O teste os lê pelo `NAAR_THIRD_PARTY_OFX`.
+- O teste descreve e renderiza cada plugin em cada contexto suportado (640x360). Exige que os da seção 15 renderizem e aceita só três recusas, todas do lado do plugin:
+  - **PIK:** com os valores padrão, pede a entrada C (placa limpa), que o contexto de filtro não tem. Responde com uma mensagem de erro.
+  - **Exemplo OpenGL:** só renderiza por OpenGL. O host anuncia que não tem OpenGL.
+  - **PropertyTestPlugin:** exige `inArgs` no GetClipPreferences, que a especificação manda nulo.
+- O exemplo ColourSpace desenha texto 250 linhas abaixo do topo sem conferir a borda. Em quadros com menos de uns 300 pixels de altura, escreve fora do buffer, e por isso o teste usa 640x360.
+- Plugins que não têm nenhum dos três contextos (Custom, DrawSuite e Retimer do SDK) não aparecem na lista.
+
+### D-098 · 4K HEVC de teste
+
+- O FFmpeg do build é LGPL, sem x265 (D-075). O `naar-gen-media` grava o 4K HEVC do teste de proxy com o primeiro codificador de hardware que abrir: NVENC, AMF, Quick Sync ou Media Foundation.
+- O runner do CI não tem nenhum desses. Lá, o teste do critério 3 é pulado com uma mensagem. O mesmo caminho de proxy é exercido no CI com um H.264 1080p60, quadro a quadro.
+
+### D-099 · Como os critérios são medidos
+
+- **Critério 1:** o naar-ofx-test, com filtro, gerador e transição, numa sessão de verdade. O filtro tem o valor animado por uma faixa de automação do clip. Cada quadro leva o próprio número e o valor desenhados em blocos, e o teste os lê no preview e no arquivo exportado (ProRes). Os plugins de terceiros seguem o D-097.
+- **Critério 2:** três vídeos 1080p30 diferentes, em três trilhas: as duas de cima com opacidade 0,6, e a de cima com o filtro do naar-ofx-test. O preview toca 8 s num relógio de 60 Hz, com a leitura antecipada pronta. Em Release, decodificando pela GPU, o teste exige 30 qps mostrados (quadros exatos por segundo de relógio) e nenhum quadro perdido. Em Debug e no runner do CI (WARP, decodificação por software), só mede e registra.
+- A máquina de desenvolvimento é compartilhada: durante as medições, outro processo usava de 8 a 12 núcleos o tempo todo. O teste faz até 3 tentativas de 8 s e vale a melhor; todas aparecem na saída.
+- **Critério 3:** o 4K HEVC importado numa sessão gera o proxy sozinho. Enquanto isso, a "interface" chama `tick()` e `present()` a cada 16 ms, e nenhuma volta pode passar de 100 ms. O proxy pronto tem 1920x1080, áudio e todos os quadros com o número certo.
+
+### D-101 · video1080.naar com três camadas
+
+- Como pede a seção 12, o `video1080.naar` agora tem três trilhas de vídeo 1080p60 sobrepostas, as duas de cima com opacidade 0,6 (a D-075 deixou isto para o compositor). Cada trilha usa uma cópia do mesmo arquivo (`video1080_2.mp4`, `video1080_3.mp4`): três mídias, três decodificadores. Na comparação com a etapa 7, o projeto mede três vezes a decodificação e a composição.
+
+### D-100 · Camada com efeitos mais lenta que o vídeo
+
+- Tocando, a thread de uma camada com efeitos recebia sempre o quadro do relógio. Se processar um quadro demora mais que um quadro do vídeo, esse quadro fica pronto depois de sair da tela, e o próximo também: a camada nunca aparecia na hora. No teste do critério 2, em Debug, isso deu 0,1 qps.
+- Agora, tocando e com o quadro do relógio fora do cache, o trabalho começa adiante dele. O avanço é o tempo médio de um quadro (decodificar, efeitos e enviar à GPU), medido pela própria thread. Os quadros intermediários são pulados e os processados chegam antes da vez deles, como no salto do decodificador (D-080 e D-091).
+- Parado, e para o clip que vai entrar, nada muda: o quadro pedido é o primeiro a ser feito.
+- As camadas com efeitos vão para o cache em RGBA de 16 bits float, o formato da composição: o efeito não perde precisão e a conversão de float para meio float é feita pelo F16C, 8 valores por instrução. A leitura da GPU também é em 16 bits float. Num processador sem F16C, a camada volta ao que era: leitura em float de 32 bits e cache em BGRA.
+- Cada cópia para ou da memória da CPU vai seguida de `Flush`. Sem ele, a cópia esperava na fila até a tela mandar os comandos à GPU, e a leitura levava de 30 a 47 ms.
+- Enquanto a CPU faz os efeitos de um quadro, a pista já decodifica o próximo dela e pede a cópia à GPU (prefetch). Tocando, faz isso também além da janela de leitura antecipada, onde a pista passa quase todo o tempo. O envio alterna entre três texturas, para não esperar a cópia dos quadros anteriores.
+- A trava do dispositivo fica só no `Map` e no `Unmap` das texturas de cópia, não na conversão entre elas e a imagem da CPU (de 5 a 30 ms num quadro 1080p). As texturas de cópia são de uma pista só, então só ela escreve ou lê nelas enquanto estão mapeadas. Com a conversão dentro da trava, o `present()` da tela esperava atrás das pistas: o relógio do teste chegava atrasado, pulava quadros que estavam prontos, e a reprodução dava de 23 a 29 qps.
+- Cada camada com efeitos tem duas pistas (threads), cada uma com o próprio processador e a própria instância do efeito: uma faz os quadros pares e a outra os ímpares. Em Release, um quadro 1080p leva uns 30 ms na pista (decodificar 2, ler da GPU 11, efeito 10, enviar 6), perto demais dos 33 ms de um quadro a 30 qps; com duas pistas, a camada tem o dobro do ritmo. Plugins "unsafe" continuam com uma renderização por vez, mas a leitura e o envio das duas pistas ainda se sobrepõem.
+- A leitura antecipada de uma camada com efeitos é de 16 quadros, o dobro da de um vídeo: o tempo de um quadro nela varia muito (p90 de 90 ms numa máquina carregada), e com 8 quadros a primeira reprodução ainda perdia quadros em metade das rodadas.
+- Parado, o player já pede a leitura antecipada de cada camada. O teste do critério 2 começa o relógio com ela pronta, como na janela ao apertar o play com o cursor parado: a primeira instância de um efeito leva de 150 a 290 ms para ser criada.
+- Fora da janela de renderização, o host limpa a saída. Quando a janela cobre a imagem inteira, não limpa: o plugin escreve tudo.

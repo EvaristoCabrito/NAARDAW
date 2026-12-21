@@ -193,3 +193,24 @@ Também sem teste à mão. Os arquivos são exportados pela linha de comando (`n
 
 - O seletor de arquivo do Windows ("Escolher...") e as ações de "Ao terminar" (abrir a pasta no Explorer ou tocar no player padrão) abrem janelas de outros programas e não têm teste.
 - AMF e QSV: a máquina de desenvolvimento só tem NVIDIA. A escolha e as opções desses codificadores seguem as do NVENC (D-083).
+
+## Etapa 8 — Composição, proxies e OpenFX
+
+Também sem teste à mão.
+
+### Automatizado
+
+- Critério 1 (os plugins OFX da seção 15 carregam, mostram os parâmetros e renderizam no preview e na exportação):
+  - teste `video`, caso "OFX: filtro animado, gerador e transição do naar-ofx-test no preview e na exportação". Numa sessão de verdade, o filtro tem o valor animado por uma faixa do clip, e o número do quadro e o valor desenhados são lidos no preview e no ProRes exportado;
+  - teste `ofx`, caso "terceiros": os exemplos do SDK e o openfx-misc (`tools/install_test_plugins.ps1 -Ofx`, D-097), cada plugin em cada contexto;
+  - teste `plugins`, caso "varredura: OFX com Describe no naar-scan".
+- Critério 2 (três camadas 1080p com opacidade e um efeito OFX a 30 qps): teste `video`, caso "composição: 3 camadas 1080p", em Release com decodificação pela GPU (D-099, D-100).
+- Critério 3 (proxy de um 4K HEVC em segundo plano sem travar a interface): teste `video`, caso "proxies: 4K HEVC importado". Pulado onde não há codificador HEVC de hardware, como no CI (D-098); o caso "proxies: MJPEG em 1/2" roda em toda parte.
+- Composição nos pixels (opacidade, misturas, posição, escala, rotação, recorte, dissolver e fade para preto): teste `video`, caso "composição: opacidade, misturas...".
+- Projeto no formato 5 (propriedades de vídeo, efeitos, transições, geradores, faixas de clip): teste `unit`, casos "vídeo (etapa 8)".
+
+### Não verificado
+
+- O inspetor de vídeo e o editor de parâmetros OFX são desenhados pela janela (o `integration.recovery_video` a abre com vídeo), mas os controles de cada tipo de parâmetro não têm teste de clique.
+- Plugins OFX com interface própria (overlay), OpenGL, CUDA ou contexto General: ficam para a etapa 9 ou não são suportados (D-094, D-097).
+
