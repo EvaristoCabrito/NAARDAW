@@ -555,44 +555,68 @@ TEST_CASE("critério 3: isolar custa no máximo 1 bloco de latência e menos de 
   CloseHandle(process);
 }
 
-TEST_CASE("critério 2, tocando: plugin travado isolado não segura o bloco; o resto segue") {
+namespace {
+
+// Toca no ritmo do áudio um naar-hang isolado que trava no 100º bloco (e, se
+// slowBlock > 0, atrasa 30 ms o bloco slowBlock) ao lado de um plugin no
+// processo. Devolve o bloco do laço em que o plugin travou.
+int playUntilHung(int slowBlock) {
   HANDLE process = nullptr;
   auto iso = isolatedWithProcess(vst3Description("naar-hang"), &process);
-  iso->setParam(1, 0.1);                       // trava no 100º bloco
+  iso->setParam(1, 0.1);  // trava no 100º bloco
+  iso->setParam(2, slowBlock / 1000.0);
   auto other = loadTestPlugin("naar-params");  // outra trilha, no processo
   REQUIRE(other != nullptr);
   REQUIRE(iso->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
   REQUIRE(other->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
   Block a;
   Block b;
+  const double period = kBlock / kRate;
+  const Pacer clock;  // só mede; o ritmo do laço começa depois do aquecimento
+  // O plugin trava no 100º bloco que recebe, não no 100º que o NAAR toca: um
+  // bloco que atrasa sai mudo e os seguintes nem vão ao plugin enquanto ele não
+  // responde. Os que foram e não voltaram a tempo esperaram 2 blocos; os que
+  // nem foram voltam na hora (meio caminho: 1,5 bloco).
+  int sent = 0;
+  int hangAt = -1;  // o bloco do laço que leva o plugin ao 100º
+  auto runIsolated = [&](int n) {
+    const double t = clock.now();
+    b.run(*iso);
+    const double took = clock.now() - t;
+    if (maxAbs(b.out) != 0.0f || took > 1.5 * period) {
+      ++sent;
+      if (sent == 100 && hangAt < 0) {
+        hangAt = n;
+      }
+    }
+    return took;
+  };
   // Como a sessão faz antes de pôr o plugin no grafo: 2 blocos de aquecimento.
-  b.run(*iso);
-  b.run(*iso);
+  runIsolated(-1);
+  runIsolated(-1);
 
   DWORD task = 0;
   HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-  const double period = kBlock / kRate;
   const int total =
       static_cast<int>((1.5 + std::chrono::duration<double>(sandbox::kHangLimit).count()) / period);
   Pacer pacer;
   double worst = 0.0;
   float otherError = 0.0f;
-  int firstSilent = -1;
+  int firstSilent = -1;  // começo do silêncio que vai até o fim
   int crashedAt = -1;
-  int lateBeforeHang = 0;
+  int silentBlocks = 0;
   for (int n = 0; n < total; ++n) {
     pacer.waitBlock(n);
-    const double t = pacer.now();
-    b.run(*iso);
-    worst = std::max(worst, pacer.now() - t);
+    worst = std::max(worst, runIsolated(n));
     a.run(*other);
     otherError = std::max(otherError, maxDiff(a.out, a.in));
     if (maxAbs(b.out) == 0.0f) {
-      if (n < 97) {
-        ++lateBeforeHang;
-      } else if (firstSilent < 0) {
+      ++silentBlocks;
+      if (firstSilent < 0) {
         firstSilent = n;
       }
+    } else {
+      firstSilent = -1;
     }
     if (crashedAt < 0 && iso->crashed()) {
       crashedAt = n;
@@ -603,18 +627,34 @@ TEST_CASE("critério 2, tocando: plugin travado isolado não segura o bloco; o r
   }
   const double crashDelay = (crashedAt - firstSilent) * period;
   MESSAGE("maior espera por bloco: " << worst * 1e3 << " ms (limite de 2 blocos: " << 2e3 * period
-                                     << " ms); blocos atrasados antes de travar: " << lateBeforeHang
-                                     << "; caído depois de " << crashDelay << " s");
+                                     << " ms); blocos mudos antes de travar: "
+                                     << silentBlocks - (total - firstSilent) << "; travou no bloco "
+                                     << hangAt << "; caído depois de " << crashDelay << " s");
   CHECK(worst < 2.0 * period + 0.004);
   CHECK(otherError == 0.0f);
-  CHECK(firstSilent == 97);
+  REQUIRE(hangAt >= 97);  // 2 de aquecimento + 98 no laço, no mínimo
+  CHECK(firstSilent == hangAt);
   REQUIRE(crashedAt > firstSilent);
   CHECK(iso->crashCode() == plugins::kCrashHung);
   CHECK(crashDelay < std::chrono::duration<double>(sandbox::kHangLimit).count() + 0.1);
   iso->idle();  // encerra o processo travado
   CHECK(WaitForSingleObject(process, 5000) == WAIT_OBJECT_0);
   CloseHandle(process);
+  return hangAt;
 }
+
+}  // namespace
+
+TEST_CASE("critério 2, tocando: plugin travado isolado não segura o bloco; o resto segue") {
+  playUntilHung(0);
+}
+
+TEST_CASE("critério 2, tocando: blocos que não foram ao plugin não contam para a trava") {
+  // O 50º bloco volta 30 ms depois: sai mudo, e os seguintes até ele voltar
+  // nem chegam ao plugin, que então trava mais adiante no laço.
+  CHECK(playUntilHung(50) > 97);
+}
+
 namespace {
 
 void pumpSession(ui::Session& s, int blocks) {

@@ -4,7 +4,8 @@
 //   1 naar-params      1000 parâmetros; ecoa cada ponto de parâmetro na saída
 //                      MIDI (CC) com o mesmo deslocamento; toca um seno nas notas
 //   2 naar-crash       acessa memória inválida depois de N blocos (parâmetro 1)
-//   3 naar-hang        laço infinito depois de N blocos (parâmetro 1)
+//   3 naar-hang        laço infinito depois de N blocos (parâmetro 1); o
+//                      parâmetro 2 atrasa 30 ms o bloco N (0: nenhum)
 //   4 naar-latency     atrasa o sinal em L amostras e informa L (parâmetro 1)
 //   5 naar-nan         emite NaN quando o parâmetro 1 está ligado
 //   6 naar-crash-scan  cai em IComponent::initialize (testa a varredura)
@@ -46,7 +47,7 @@ using namespace Steinberg::Vst;
 
 enum Kind : std::uint8_t { kParams = 1, kCrash, kHang, kLatency, kNan, kCrashScan, kHangScan };
 constexpr int kKind = NAAR_TP_KIND;
-constexpr int kParamCount = kKind == kParams ? 1000 : 2;
+constexpr int kParamCount = kKind == kParams ? 1000 : (kKind == kHang ? 3 : 2);
 constexpr bool kHasEditor = kKind != kCrashScan && kKind != kHangScan;
 constexpr int kMaxLatency = 10000;
 
@@ -60,8 +61,9 @@ double defaultValue(int id) {
   switch (kKind) {
     case kParams:
       return id == 1 ? 0.5 : 0.0;
-    case kCrash:
     case kHang:
+      return id == 1 ? 0.1 : 0.0;  // trava no 100º bloco; nenhum atrasado
+    case kCrash:
     case kLatency:
       return 0.1;  // 100 blocos / 1000 amostras
     default:
@@ -153,6 +155,11 @@ class Processor final : public AudioEffect {
         volatile bool forever = true;
         while (forever) {
         }
+      }
+      // O último parâmetro do naar-hang é o bloco que atrasa.
+      const auto slowAt = static_cast<std::int64_t>(std::lround(values_.back() * 1000.0));
+      if (slowAt > 0 && blocks_ == slowAt) {
+        Sleep(30);
       }
     }
 
@@ -425,6 +432,8 @@ class Controller final : public EditController {
       int steps = 0;
       if (kKind == kParams) {
         swprintf_s(title, id == 1 ? L"Tom" : L"P%d", id);
+      } else if (kKind == kHang && id == 2) {
+        swprintf_s(title, L"Bloco atrasado");
       } else if (kKind == kCrash || kKind == kHang) {
         swprintf_s(title, L"Blocos ate falhar");
       } else if (kKind == kLatency) {
