@@ -11,6 +11,7 @@
 
 #include "core/log.h"
 #include "platform/win/paths.h"
+#include "plugins/module_arch.h"
 #include "sandbox/child_process.h"
 #include "sandbox/pipe_io.h"
 #include "sandbox/protocol.h"
@@ -605,7 +606,7 @@ std::filesystem::path defaultPlughostExe() {
 }
 
 std::filesystem::path plughost32Beside(const std::filesystem::path& plughostExe) {
-  return plughostExe.parent_path() / L"naar-plughost32.exe";
+  return plugins::bridge32Dir(plughostExe.parent_path()) / L"naar-plughost32.exe";
 }
 
 std::unique_ptr<plugins::IPluginInstance> createSandboxedInstance(

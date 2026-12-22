@@ -44,11 +44,26 @@ ExternalProject_Add(naar_bridge32
   BUILD_ALWAYS ON
   STEP_TARGETS build)
 
-# Ao lado do naar-plughost.exe e do naar-scan.exe (a pasta do naar.exe).
+# Na subpasta x86 da pasta do naar.exe (plugins::bridge32Dir, D-111), com as
+# DLLs x86 da CRT do Visual C++ (fora do Debug): as de 64 bits, ao lado do
+# naar.exe, têm os mesmos nomes. A lista vai com "*" entre os nomes, porque o
+# LIST_SEPARATOR deste projeto ("|") vira ";" na linha de comando.
+# Sem ela, a ponte usa a CRT instalada no Windows e o instalador não é gerado
+# (cmake/NaarInstaller.cmake).
+include(NaarCrt)
+naar_find_crt(x86 NAAR_CRT_X86_DIR)
+set(_crt86 "")
+if(NAAR_CRT_X86_DIR)
+  foreach(_name IN LISTS _naar_crt_names)
+    list(APPEND _crt86 "${NAAR_CRT_X86_DIR}/${_name}")
+  endforeach()
+else()
+  message(WARNING "CRT x86 do Visual C++ não encontrada: a ponte de 32 bits vai sem ela")
+endif()
+string(REPLACE ";" "*" _crt86 "${_crt86}")
 ExternalProject_Add_Step(naar_bridge32 copy
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "${NAAR_BRIDGE32_DIR}/src/$<CONFIG>/naar-scan32.exe"
-          "${NAAR_BRIDGE32_DIR}/src/$<CONFIG>/naar-plughost32.exe"
-          "$<TARGET_FILE_DIR:naar-plughost>"
+  COMMAND ${CMAKE_COMMAND} -DCONFIG=$<CONFIG> -DSRC=${NAAR_BRIDGE32_DIR}/src/$<CONFIG>
+          -DDEST=$<TARGET_FILE_DIR:naar-plughost>/x86 -DCRT=${_crt86}
+          -P ${CMAKE_CURRENT_LIST_DIR}/CopyBridge32.cmake
   DEPENDEES build
   ALWAYS ON)

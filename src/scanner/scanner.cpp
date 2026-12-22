@@ -427,10 +427,11 @@ void Scanner::run(bool rescanAll) {
     } else {
       entry.plugins.clear();
       ++spawned_;
-      const fs::path scanExe = !w.x86 ? config_.scanExe
-                               : !config_.scanExe32.empty()
-                                   ? config_.scanExe32
-                                   : config_.scanExe.parent_path() / L"naar-scan32.exe";
+      const fs::path scanExe =
+          !w.x86 ? config_.scanExe
+          : !config_.scanExe32.empty()
+              ? config_.scanExe32
+              : plugins::bridge32Dir(config_.scanExe.parent_path()) / L"naar-scan32.exe";
       ScanResult r = scanOutOfProcess(scanExe, w.module, config_.timeout, w.format);
       entry.status = r.status;
       entry.reason = std::move(r.reason);

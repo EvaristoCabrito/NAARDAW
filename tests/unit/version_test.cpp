@@ -11,6 +11,7 @@
 
 #include "naar_version.h"
 #include "platform/win/paths.h"
+#include "plugins/module_arch.h"
 
 namespace {
 
@@ -61,8 +62,9 @@ TEST_CASE(
 }
 
 #if NAAR_HAS_BRIDGE32
-TEST_CASE("versão (etapa 9): naar-scan32.exe e naar-plughost32.exe, ao lado do naar.exe") {
-  const std::filesystem::path dir = std::filesystem::path(NAAR_PLUGHOST_EXE_PATH).parent_path();
+TEST_CASE("versão (etapa 9): naar-scan32.exe e naar-plughost32.exe, na pasta x86 do naar.exe") {
+  const std::filesystem::path dir =
+      naar::plugins::bridge32Dir(std::filesystem::path(NAAR_PLUGHOST_EXE_PATH).parent_path());
   for (const char* name : {"naar-scan32.exe", "naar-plughost32.exe"}) {
     CAPTURE(name);
     const std::string exe = naar::platform::toUtf8((dir / name).wstring());

@@ -27,7 +27,8 @@ namespace naar::scanner {
 struct ScanConfig {
   std::filesystem::path cacheFile;  // plugins.json
   std::filesystem::path scanExe;    // naar-scan.exe
-  // naar-scan32.exe, para módulos de 32 bits; vazio: ao lado do scanExe.
+  // naar-scan32.exe, para módulos de 32 bits; vazio: na pasta x86 ao lado do
+  // scanExe (plugins::bridge32Dir).
   std::filesystem::path scanExe32;
   std::vector<std::filesystem::path> vst3Folders;
   std::vector<std::filesystem::path> clapFolders;

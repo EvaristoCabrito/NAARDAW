@@ -22,4 +22,9 @@ std::filesystem::path moduleBinary(PluginFormat format, const std::filesystem::p
 // O módulo só existe em 32 bits: roda no naar-plughost32.exe.
 bool isModule32(PluginFormat format, const std::filesystem::path& module);
 
+// Pasta da ponte de 32 bits (D-111): o naar-scan32.exe e o naar-plughost32.exe
+// ficam na subpasta x86 da pasta do naar.exe, com as DLLs x86 da CRT do Visual
+// C++, que têm os mesmos nomes das de 64 bits ao lado do naar.exe.
+std::filesystem::path bridge32Dir(const std::filesystem::path& exeDir);
+
 }  // namespace naar::plugins

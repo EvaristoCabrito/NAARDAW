@@ -50,4 +50,8 @@ bool isModule32(PluginFormat format, const fs::path& module) {
   return peArch(moduleBinary(format, module)) == ModuleArch::X86;
 }
 
+fs::path bridge32Dir(const fs::path& exeDir) {
+  return exeDir / L"x86";
+}
+
 }  // namespace naar::plugins

@@ -170,7 +170,8 @@ TEST_CASE(
   using plugins::ModuleArch;
   using plugins::PluginFormat;
   CHECK(plugins::peArch(scanExe()) == ModuleArch::X64);
-  CHECK(plugins::peArch(scanExe().parent_path() / L"naar-scan32.exe") == ModuleArch::X86);
+  CHECK(plugins::peArch(plugins::bridge32Dir(scanExe().parent_path()) / L"naar-scan32.exe") ==
+        ModuleArch::X86);
   CHECK(plugins::peArch(plughost32()) == ModuleArch::X86);
   CHECK(plugins::isModule32(PluginFormat::Vst3, vst3 / L"naar-params.vst3"));
   CHECK(plugins::isModule32(PluginFormat::Clap, clap / L"naar-params.clap"));
