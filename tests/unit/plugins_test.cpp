@@ -149,7 +149,9 @@ TEST_CASE("plugin_cache: ida e volta pelo JSON") {
   CHECK(back.find("C:\\VST3\\b.vst3") == nullptr);
 
   scanner::PluginCache junk;
-  CHECK_FALSE(scanner::parseCache("{\"format\": 2, \"modules\": []}", junk));
+  // Formato 1 (antes do contexto geral do OFX) e um formato futuro: varre de novo.
+  CHECK_FALSE(scanner::parseCache("{\"format\": 1, \"modules\": []}", junk));
+  CHECK_FALSE(scanner::parseCache("{\"format\": 3, \"modules\": []}", junk));
   CHECK_FALSE(scanner::parseCache("[", junk));
 }
 

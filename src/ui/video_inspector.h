@@ -41,6 +41,9 @@ class VideoInspector {
                       const std::vector<ofx::PluginInfo>& effects);
   void transitionSection(Session& s, const model::Clip& c,
                          const std::vector<ofx::PluginInfo>& effects);
+  // Contexto geral: a trilha de cada entrada extra do efeito.
+  void inputsUi(Session& s, const model::Clip& c, const model::OfxSlot& fx,
+                const std::vector<ofx::PluginInfo>& effects);
   void slotParams(Session& s, const model::Clip& c, const model::OfxSlot& slot, Context context,
                   const std::vector<ofx::PluginInfo>& effects);
   Open& editorFor(Session& s, const model::Clip& c, const model::OfxSlot& slot, Context context);

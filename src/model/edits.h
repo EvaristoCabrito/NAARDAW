@@ -178,6 +178,8 @@ void removeOfxEffect(Transaction& tx, Id clip, Id slot);
 void moveOfxEffect(Transaction& tx, Id clip, Id slot, std::size_t newIndex);
 // Vale para efeitos, gerador e transição OFX do clip.
 void setOfxBypass(Transaction& tx, Id clip, Id slot, bool bypass);
+// Contexto geral do efeito e as trilhas das entradas extras (etapa 9).
+void setOfxInputs(Transaction& tx, Id clip, Id slot, bool general, std::vector<OfxInput> inputs);
 void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value);
 // Volta o parâmetro ao padrão do plugin.
 void resetOfxParam(Transaction& tx, Id clip, Id slot, const std::string& name);

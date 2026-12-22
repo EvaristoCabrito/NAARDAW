@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,9 @@ class Instance : public Effect {
     Rational rate{30, 1};
     std::int64_t firstFrame = 0;  // intervalo de quadros: firstFrame .. firstFrame + frames - 1
     std::int64_t frames = 1;
+    // Contexto geral: as entradas extras ligadas a uma trilha (a principal
+    // está sempre ligada).
+    std::vector<std::string> connected;
   };
 
   // nullptr e *error se o plugin recusou.
@@ -37,9 +41,11 @@ class Instance : public Effect {
   ~Instance() override;
 
   // Filtro: a -> out. Gerador: out. Transição: a, b -> out (progress 0..1).
-  // out já vem no tamanho de saída.
+  // Geral: a na entrada principal e extras nas outras. out já vem no tamanho
+  // de saída.
   bool render(double time, double progress, const video::CpuImage* a, const video::CpuImage* b,
-              video::CpuImage* out, std::string* error);
+              video::CpuImage* out, std::string* error,
+              std::span<const video::EffectInputImage> extras = {});
   void purge();
 
   // Edição (o inspetor): o usuário mudou `param`.
@@ -63,6 +69,8 @@ class Instance : public Effect {
 
   Instance(Plugin* plugin, Setup setup);
   bool start(const video::EffectRef& effect, std::string* error);
+  // Contexto geral: a entrada que recebe a imagem da cadeia.
+  std::string mainInput() const;
   bool clipPreferences(std::string* error);
   PropertySet sequenceArgs(const double scale[2]) const;
   Plane* plane(Clip* clip);

@@ -43,15 +43,24 @@ struct CpuImage {
   std::size_t rowFloats() const { return static_cast<std::size_t>(width) * 4; }
 };
 
+// Imagem de uma entrada extra (contexto geral): o efeito `slot` da cadeia
+// recebe `image` no clip OFX `clip`.
+struct EffectInputImage {
+  std::uint64_t slot = 0;
+  std::string clip;
+  const CpuImage* image = nullptr;
+};
+
 class EffectChain {
  public:
   virtual ~EffectChain() = default;
 
   struct Frame {
-    double time = 0.0;         // quadro da camada (do clip), o tempo do OFX
-    Flicks curveTime = 0;      // a partir da origem do clip: as curvas de automação
-    double renderScale = 1.0;  // 1, 1/2 ou 1/4 (qualidade do preview)
-    double progress = 0.0;     // transição: 0..1
+    double time = 0.0;                         // quadro da camada (do clip), o tempo do OFX
+    Flicks curveTime = 0;                      // a partir da origem do clip: as curvas de automação
+    double renderScale = 1.0;                  // 1, 1/2 ou 1/4 (qualidade do preview)
+    double progress = 0.0;                     // transição: 0..1
+    std::span<const EffectInputImage> inputs;  // contexto geral
   };
   // Filtros: from -> out. Gerador: out (from e to nulos). Transição: from e
   // to -> out. out já vem no tamanho de saída.
@@ -65,7 +74,8 @@ class EffectHost {
  public:
   virtual ~EffectHost() = default;
 
-  enum class Context : std::uint8_t { Filter, Generator, Transition };
+  // General não é uma camada: é um filtro da cadeia com EffectRef::general.
+  enum class Context : std::uint8_t { Filter, Generator, Transition, General };
   struct Setup {
     Context context = Context::Filter;
     std::span<const EffectRef> effects;  // Filter: a cadeia; os outros: um efeito

@@ -593,3 +593,127 @@ TEST_CASE(
   }
 #endif
 }
+
+TEST_CASE(
+    "OFX (etapa 9): contexto geral com a máscara de outra trilha no preview e na exportação") {
+  VideoSpec spec;
+  spec.fpsNum = 30;
+  spec.seconds = 3.0;
+  spec.flash = false;  // fundo preto
+  spec.audio = false;
+  const auto file = naartest::testVideo("ofx_1080p30.mp4", spec);
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / L"naar-ofx-geral";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  naar::ui::Session s(dir, nullptr, {}, [] { return true; }, {});
+  s.setAutoProxies(false);
+  s.setGraphics(&naartest::gpu(), naartest::hardwareDecode());
+  naar::ui::EditorState e;
+  std::string error;
+  const auto imported = naar::ui::actions::importFiles(s, e, {file}, naar::model::kNoId, 0, &error);
+  REQUIRE_MESSAGE(!imported.empty(), error);
+  naar::model::Id clip = naar::model::kNoId;
+  for (const naar::model::Track& t : s.project().tracks) {
+    for (const naar::model::Clip& c : t.clips) {
+      if (c.kind == naar::model::ClipKind::Video) {
+        clip = c.id;
+      }
+    }
+  }
+  REQUIRE(clip != naar::model::kNoId);
+  const Flicks second = naar::kFlicksPerSecond;
+
+  // Uma trilha muda com um gerador de cor (0,25, 0,5, 0,75) é a máscara da
+  // mistura no clip: metade do vídeo (preto) e metade do gerador.
+  naar::model::Id mask = naar::model::kNoId;
+  REQUIRE(s.edit("máscara", [&](naar::model::Transaction& tx) {
+    mask = naar::model::edits::addTrack(tx, naar::model::TrackKind::Video, "Máscara", 0);
+    naar::model::edits::addGeneratorClip(tx, mask, 0, 3 * second,
+                                         testSlot(naar::test::kOfxGenerator));
+    tx.track(mask)->mute = true;
+    naar::model::OfxSlot mix = testSlot(naar::test::kOfxMix);
+    mix.general = true;
+    mix.inputs = {{"Matte", mask}};
+    mix.params = {{"valor", {0.5}, ""}};
+    naar::model::edits::addOfxEffect(tx, clip, 0, mix);
+  }));
+  s.tick();
+  REQUIRE(s.hasVideo());
+
+  Waker waker;
+  VideoPlayer& player = s.video();
+  const naar::Rational rate{30, 1};
+  {
+    const VideoPlayer::Picture pic = waitExact(player, waker, naar::framesToFlicks(20, rate));
+    REQUIRE(pic.exact);
+    const Pixels p = readPixels(pic.frame->texture.Get());
+    checkColor(p.at(p.width / 2, p.height / 2), 0.125f, 0.25f, 0.375f, 0.03f);
+    CHECK(marksOf(p, 1080).value == 500);
+  }
+
+  // Sem a ligação, a máscara vem vazia (transparente): o vídeo escurece pela
+  // metade e o gerador não aparece (a trilha dele é muda).
+  const naar::model::Clip* withMix = s.project().clip(clip);
+  REQUIRE(withMix != nullptr);
+  REQUIRE(withMix->video.effects.size() == 1);
+  const naar::model::Id fx = withMix->video.effects[0].id;
+  REQUIRE(s.edit("solta", [&](naar::model::Transaction& tx) {
+    naar::model::edits::setOfxInputs(tx, clip, fx, true, {{"Matte", naar::model::kNoId}});
+  }));
+  s.tick();
+  {
+    const VideoPlayer::Picture pic = waitExact(player, waker, naar::framesToFlicks(21, rate));
+    REQUIRE(pic.exact);
+    const Pixels p = readPixels(pic.frame->texture.Get());
+    checkColor(p.at(p.width / 2, p.height / 2), 0.0f, 0.0f, 0.0f, 0.03f);
+  }
+  REQUIRE(s.undo());
+  s.tick();
+
+  // Exportação: a mesma mistura, lida do arquivo.
+  naar::render::ExportJob job;
+  job.project = s.project();
+  job.settings.preset = naar::render::Preset::MasterProRes;
+  job.settings.output = dir / L"geral.mov";
+  job.settings.start = 0;
+  job.settings.end = second / 2;
+  job.settings.tail = 0;
+  job.mediaOnline = [](naar::model::Id) { return true; };
+  job.device = naartest::gpu().device();
+  job.lock = naartest::gpu().multithread();
+  job.hardwareDecode = naartest::hardwareDecode();
+  job.effects = &s.ofxHost();
+  naar::render::Exporter ex;
+  REQUIRE_MESSAGE(ex.start(std::move(job), &error), error);
+  while (!ex.finished()) {
+    Sleep(20);
+  }
+  const naar::render::Exporter::Result r = ex.take();
+  REQUIRE_MESSAGE(r.ok, r.error);
+  REQUIRE(r.files.size() == 1);
+
+  naar::video::VideoDecoder dec;
+  naar::video::VideoDecoder::Options o;
+  o.device = naartest::gpu().device();
+  o.lock = naartest::gpu().multithread();
+  o.hardware = false;
+  REQUIRE_MESSAGE(dec.open(utf8(r.files[0]), 0, o, &error), error);
+  naar::video::FrameConverter conv;
+  REQUIRE(conv.create(naartest::gpu().device()));
+  naar::video::FrameCache cache(64ull << 20);
+  std::int64_t index = -1;
+  int checked = 0;
+  while (dec.decodeNext(&index)) {
+    if (index != 7) {
+      continue;
+    }
+    auto f = cache.acquire(naartest::gpu().device(),
+                           naar::video::FrameKey{9, index, naar::video::Quality::Full}, 1920, 1080);
+    REQUIRE(f != nullptr);
+    REQUIRE(dec.render(conv, naartest::gpu().context(), f->rtv.Get(), 1920, 1080));
+    const Pixels p = readPixels(f->texture.Get());
+    checkColor(p.at(p.width / 2, p.height / 2), 0.125f, 0.25f, 0.375f, 0.03f);
+    ++checked;
+  }
+  CHECK(checked == 1);
+}

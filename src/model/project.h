@@ -164,6 +164,16 @@ struct OfxParamValue {
   friend bool operator==(const OfxParamValue&, const OfxParamValue&) = default;
 };
 
+// Entrada extra de um efeito no contexto geral do OFX (etapa 9): o clip OFX
+// `clip` recebe a imagem da trilha de vídeo `track` no mesmo instante.
+// kNoId (ou uma trilha que não existe mais): a entrada fica sem imagem.
+struct OfxInput {
+  std::string clip;
+  Id track = kNoId;
+
+  friend bool operator==(const OfxInput&, const OfxInput&) = default;
+};
+
 // Efeito, gerador ou transição OFX de um clip.
 struct OfxSlot {
   Id id = kNoId;
@@ -173,6 +183,10 @@ struct OfxSlot {
   std::string path;  // binário .ofx (UTF-8), para carregar sem varrer de novo
   bool bypass = false;
   std::vector<OfxParamValue> params;  // só os que o usuário mudou
+  // Filtro no contexto geral (etapa 9): a imagem do clip vai para a entrada
+  // principal; as outras entradas, para as trilhas ligadas.
+  bool general = false;
+  std::vector<OfxInput> inputs;
 
   const OfxParamValue* param(const std::string& paramName) const noexcept;
   friend bool operator==(const OfxSlot&, const OfxSlot&) = default;
@@ -365,7 +379,7 @@ struct Project {
   // 4: clips de vídeo; fluxos de vídeo com tamanho e taxa de quadros (etapa 6).
   // 5: propriedades de vídeo dos clips (composição, OFX, transição, automação)
   //    e clips geradores (etapa 8).
-  static constexpr int kFormat = 5;
+  static constexpr int kFormat = 6;
 
   ProjectSettings settings;
   std::vector<Media> media;

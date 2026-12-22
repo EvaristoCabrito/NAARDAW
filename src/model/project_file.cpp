@@ -227,6 +227,13 @@ class Writer {
       }
       yyjson_mut_obj_add_strncpy(d, po, "text", v.text.data(), v.text.size());
     }
+    yyjson_mut_obj_add_bool(d, so, "general", s.general);
+    yyjson_mut_val* inputs = yyjson_mut_obj_add_arr(d, so, "inputs");
+    for (const OfxInput& in : s.inputs) {
+      yyjson_mut_val* io = yyjson_mut_arr_add_obj(d, inputs);
+      yyjson_mut_obj_add_strncpy(d, io, "clip", in.clip.data(), in.clip.size());
+      yyjson_mut_obj_add_uint(d, io, "track", in.track);
+    }
     return so;
   }
 
@@ -675,6 +682,23 @@ bool parseOfxSlot(Reader& r, yyjson_val* so, OfxSlot* out) {
       }
       v.text = r.string(po, "text", sw);
       s.params.push_back(std::move(v));
+    }
+  }
+  if (r.format >= 6) {
+    s.general = r.boolean(so, "general", sw);
+    if (yyjson_val* inputs = r.array(so, "inputs", sw)) {
+      std::size_t i = 0;
+      std::size_t n = 0;
+      yyjson_val* io = nullptr;
+      yyjson_arr_foreach(inputs, i, n, io) {
+        if (!yyjson_is_obj(io)) {
+          return r.fail("entrada OFX: não é objeto");
+        }
+        OfxInput in;
+        in.clip = r.string(io, "clip", sw);
+        in.track = r.id(io, "track", sw);
+        s.inputs.push_back(std::move(in));
+      }
     }
   }
   *out = std::move(s);
@@ -1174,6 +1198,7 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   //         trilhas ganham "input", "armed" e "monitor"; a automação, os
   //         modos de gravação.
   // 3 -> 4: clips de vídeo; fluxos ganham "width", "height" e "frameRate".
+  // 5 -> 6: slots OFX ganham "general" e "inputs" (contexto geral).
   r.format = format;
 
   Project p;

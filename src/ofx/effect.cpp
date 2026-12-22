@@ -41,6 +41,9 @@ int bytesPerComponent(const std::string& depth) {
 }
 
 int componentCount(const std::string& components) {
+  if (components == kOfxImageComponentAlpha) {
+    return 1;
+  }
   return components == kOfxImageComponentRGB ? 3 : 4;
 }
 
@@ -62,7 +65,8 @@ std::string bestComponents(const PropertySet& clipProps) {
   if (p == nullptr || p->strings.empty()) {
     return kOfxImageComponentRGBA;
   }
-  for (const char* c : {kOfxImageComponentRGBA, kOfxImageComponentRGB}) {
+  // Só alfa: as máscaras do contexto geral (etapa 9).
+  for (const char* c : {kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha}) {
     if (std::find(p->strings.begin(), p->strings.end(), c) != p->strings.end()) {
       return c;
     }
@@ -75,21 +79,22 @@ bool knownDepth(const std::string& d) {
 }
 
 bool knownComponents(const std::string& c) {
-  return c == kOfxImageComponentRGBA || c == kOfxImageComponentRGB;
+  return c == kOfxImageComponentRGBA || c == kOfxImageComponentRGB || c == kOfxImageComponentAlpha;
 }
 
 std::size_t pixelCount(const video::CpuImage& img) {
   return static_cast<std::size_t>(img.width) * static_cast<std::size_t>(img.height);
 }
 
-// float RGBA -> o formato do plugin.
+// float RGBA -> o formato do plugin. Só alfa: o canal alfa.
 void encode(const video::CpuImage& src, int bytes, int comps, unsigned char* dst) {
   const std::size_t pixels = pixelCount(src);
   const auto n = static_cast<std::size_t>(comps);
+  const std::size_t first = n == 1 ? 3 : 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     const float* s = &src.pixels[i * 4];
     for (std::size_t c = 0; c < n; ++c) {
-      const float v = s[c];
+      const float v = s[first + c];
       const std::size_t at = i * n + c;
       if (bytes == 1) {
         dst[at] = static_cast<unsigned char>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
@@ -104,13 +109,27 @@ void encode(const video::CpuImage& src, int bytes, int comps, unsigned char* dst
   }
 }
 
-// O formato do plugin -> float RGBA.
+// O formato do plugin -> float RGBA. Só alfa: cinza com o mesmo alfa.
 void decode(const unsigned char* src, int bytes, int comps, video::CpuImage* dst) {
   const std::size_t pixels = pixelCount(*dst);
   const auto n = static_cast<std::size_t>(comps);
   for (std::size_t i = 0; i < pixels; ++i) {
     float* d = &dst->pixels[i * 4];
     d[3] = 1.0f;
+    if (n == 1) {
+      float v = 0.0f;
+      if (bytes == 1) {
+        v = static_cast<float>(src[i]) / 255.0f;
+      } else if (bytes == 2) {
+        unsigned short u = 0;
+        std::memcpy(&u, src + i * 2, 2);
+        v = static_cast<float>(u) / 65535.0f;
+      } else {
+        std::memcpy(&v, src + i * 4, 4);
+      }
+      d[0] = d[1] = d[2] = d[3] = v;
+      continue;
+    }
     for (std::size_t c = 0; c < n; ++c) {
       const std::size_t at = i * n + c;
       if (bytes == 1) {
@@ -438,9 +457,17 @@ bool Instance::start(const video::EffectRef& effect, std::string* error) {
   props.addInt(kOfxPropIsInteractive, 0);
   params.copyFrom(d->params, setup_.rate);
   for (const auto& dc : d->clips()) {
-    Clip* c = defineClip(dc->name());
+    defineClip(dc->name());
+  }
+  const std::string main = mainInput();
+  for (const auto& dc : d->clips()) {
+    Clip* c = clip(dc->name());
     c->props.merge(dc->props);
-    const bool connected = dc->name() == kOfxImageEffectOutputClipName ||
+    const bool general =
+        setup_.context == kOfxImageEffectContextGeneral &&
+        (dc->name() == main || std::find(setup_.connected.begin(), setup_.connected.end(),
+                                         dc->name()) != setup_.connected.end());
+    const bool connected = dc->name() == kOfxImageEffectOutputClipName || general ||
                            (setup_.context == kOfxImageEffectContextFilter &&
                             dc->name() == kOfxImageEffectSimpleSourceClipName) ||
                            (setup_.context == kOfxImageEffectContextTransition &&
@@ -494,6 +521,22 @@ bool Instance::start(const video::EffectRef& effect, std::string* error) {
     }
   }
   return true;
+}
+
+std::string Instance::mainInput() const {
+  if (setup_.context != kOfxImageEffectContextGeneral) {
+    return kOfxImageEffectSimpleSourceClipName;
+  }
+  std::string first;
+  for (const auto& c : clips()) {
+    if (c->name() == kOfxImageEffectSimpleSourceClipName) {
+      return c->name();
+    }
+    if (first.empty() && c->name() != kOfxImageEffectOutputClipName) {
+      first = c->name();
+    }
+  }
+  return first;
 }
 
 bool Instance::clipPreferences(std::string* error) {
@@ -841,7 +884,8 @@ struct Strips {
 }  // namespace
 
 bool Instance::render(double time, double progress, const video::CpuImage* a,
-                      const video::CpuImage* b, video::CpuImage* out, std::string* error) {
+                      const video::CpuImage* b, video::CpuImage* out, std::string* error,
+                      std::span<const video::EffectInputImage> extras) {
   Plugin* p = plugin();
   const std::lock_guard<std::recursive_mutex> instanceLock(renderMutex_);
   // "unsafe": uma renderização por vez no plugin inteiro.
@@ -924,7 +968,16 @@ bool Instance::render(double time, double progress, const video::CpuImage* a,
       }
     };
     add(kOfxImageEffectOutputClipName, nullptr, out);
-    if (setup_.context == kOfxImageEffectContextFilter && a != nullptr) {
+    if (setup_.context == kOfxImageEffectContextGeneral) {
+      if (a != nullptr) {
+        add(mainInput().c_str(), a, nullptr);
+      }
+      for (const video::EffectInputImage& x : extras) {
+        if (x.image != nullptr) {
+          add(x.clip.c_str(), x.image, nullptr);
+        }
+      }
+    } else if (setup_.context == kOfxImageEffectContextFilter && a != nullptr) {
       add(kOfxImageEffectSimpleSourceClipName, a, nullptr);
     } else if (setup_.context == kOfxImageEffectContextTransition && a != nullptr && b != nullptr) {
       add(kOfxImageEffectTransitionSourceFromClipName, a, nullptr);

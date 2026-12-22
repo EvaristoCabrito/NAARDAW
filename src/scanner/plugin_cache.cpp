@@ -102,6 +102,8 @@ const char* contextKey(video::EffectHost::Context c) {
       return "generator";
     case video::EffectHost::Context::Transition:
       return "transition";
+    case video::EffectHost::Context::General:
+      return "general";
   }
   return "filter";
 }
@@ -113,6 +115,8 @@ bool parseContextKey(const std::string& s, video::EffectHost::Context* out) {
     *out = video::EffectHost::Context::Generator;
   } else if (s == "transition") {
     *out = video::EffectHost::Context::Transition;
+  } else if (s == "general") {
+    *out = video::EffectHost::Context::General;
   } else {
     return false;
   }
@@ -171,6 +175,14 @@ void writeEffect(yyjson_mut_doc* doc, yyjson_mut_val* arr, const ofx::PluginInfo
   for (const ofx::PluginInfo::Context& c : e.contexts) {
     yyjson_mut_val* co = yyjson_mut_arr_add_obj(doc, contexts);
     yyjson_mut_obj_add_str(doc, co, "context", contextKey(c.context));
+    yyjson_mut_val* inputs = yyjson_mut_obj_add_arr(doc, co, "inputs");
+    for (const ofx::InputInfo& in : c.inputs) {
+      yyjson_mut_val* io = yyjson_mut_arr_add_obj(doc, inputs);
+      yyjson_mut_obj_add_strcpy(doc, io, "name", in.name.c_str());
+      yyjson_mut_obj_add_strcpy(doc, io, "label", in.label.c_str());
+      yyjson_mut_obj_add_bool(doc, io, "optional", in.optional);
+      yyjson_mut_obj_add_bool(doc, io, "mask", in.mask);
+    }
     yyjson_mut_val* params = yyjson_mut_obj_add_arr(doc, co, "params");
     for (const ofx::ParamInfo& p : c.params) {
       yyjson_mut_val* po = yyjson_mut_arr_add_obj(doc, params);
@@ -214,6 +226,23 @@ bool readEffect(yyjson_val* o, ofx::PluginInfo& e) {
   yyjson_arr_foreach(yyjson_obj_get(o, "contexts"), i, n, c) {
     ofx::PluginInfo::Context ctx;
     if (!parseContextKey(str(c, "context"), &ctx.context)) {
+      continue;
+    }
+    std::size_t k = 0;
+    std::size_t kn = 0;
+    yyjson_val* io = nullptr;
+    yyjson_arr_foreach(yyjson_obj_get(c, "inputs"), k, kn, io) {
+      ofx::InputInfo in;
+      in.name = str(io, "name");
+      if (in.name.empty()) {
+        continue;
+      }
+      in.label = str(io, "label");
+      in.optional = boolean(io, "optional");
+      in.mask = boolean(io, "mask");
+      ctx.inputs.push_back(std::move(in));
+    }
+    if (ctx.context == video::EffectHost::Context::General && ctx.inputs.empty()) {
       continue;
     }
     std::size_t j = 0;

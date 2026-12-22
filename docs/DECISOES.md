@@ -856,3 +856,12 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - O dispositivo dos pbuffers vem de uma janela oculta (nunca mostrada) numa thread própria, que atende as mensagens enquanto o programa roda.
 - A saída é uma textura float RGBA do tamanho da janela de renderização, presa a um framebuffer, com a viewport e a projeção em pixels (`glOrtho(0, w, 0, h)`), como o exemplo do SDK espera. As entradas viram texturas `GL_TEXTURE_2D` float RGBA da imagem inteira, apagadas no fim da renderização se o plugin não as devolveu. O resultado volta para a imagem da camada pelo `glReadPixels`: o resto da cadeia e a composição não mudam.
 - O runner do CI não tem OpenGL 3.0 (só o OpenGL 1.1 do Windows). Lá, o teste confere a recusa do exemplo OpenGL com o motivo; a renderização pela GPU é testada na máquina de desenvolvimento, como o 4K HEVC da D-098.
+
+### D-103 · OFX no contexto geral
+
+- No NAAR, um efeito no contexto geral é um filtro da cadeia do clip. A entrada principal (a `Source`, ou a primeira entrada que o plugin declara) recebe a imagem da cadeia, como no contexto de filtro. Cada entrada extra fica ligada a uma trilha de vídeo do projeto ou a nenhuma.
+- A entrada extra recebe a imagem da trilha ligada no mesmo instante: o clip dela com os filtros dele, sem a composição. Os efeitos dos clips dessas trilhas não recebem entradas extras, o que impede ciclos. Uma trilha muda continua dando imagem: é o jeito de usar uma máscara que não aparece no quadro. Uma entrada sem trilha fica desconectada, e uma trilha apagada desliga a entrada. Uma trilha sem clip no instante deixa a entrada conectada, mas sem imagem: o `clipGetImage` falha, como num clip vazio naquele ponto.
+- Um plugin com os dois contextos entra como filtro. A caixa "Entradas de outras trilhas" troca para o geral. Um plugin só do contexto geral entra direto nele. O formato 6 do projeto grava `general` e `inputs`; os formatos anteriores abrem sem eles.
+- As entradas só de alfa (as máscaras do openfx-misc) recebem o alfa da imagem ligada. O host também aceita a saída só de alfa, que vira cinza com o mesmo alfa.
+- A chave do cache da camada inclui os clips das trilhas ligadas: uma mudança numa trilha de máscara invalida os quadros que a usam.
+- O cache de plugins passa ao formato 2 com as entradas de cada contexto. Um cache do formato 1 é descartado e tudo é varrido de novo.

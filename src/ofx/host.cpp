@@ -54,8 +54,34 @@ const char* contextName(video::EffectHost::Context c) {
       return kOfxImageEffectContextGenerator;
     case video::EffectHost::Context::Transition:
       return kOfxImageEffectContextTransition;
+    case video::EffectHost::Context::General:
+      return kOfxImageEffectContextGeneral;
   }
   return kOfxImageEffectContextFilter;
+}
+
+// As entradas de imagem do descritor no contexto geral, com a principal
+// primeiro: "Source", se houver, senão a primeira que o plugin definiu.
+std::vector<InputInfo> inputsOf(const Effect& d) {
+  std::vector<InputInfo> out;
+  for (const auto& c : d.clips()) {
+    if (c->name() == kOfxImageEffectOutputClipName) {
+      continue;
+    }
+    InputInfo i;
+    i.name = c->name();
+    i.label = c->props.string(kOfxPropLabel, 0, c->name());
+    i.optional = c->props.integer(kOfxImageClipPropOptional) != 0;
+    i.mask = c->props.integer(kOfxImageClipPropIsMask) != 0;
+    out.push_back(std::move(i));
+  }
+  const auto source = std::find_if(out.begin(), out.end(), [](const InputInfo& i) {
+    return i.name == kOfxImageEffectSimpleSourceClipName;
+  });
+  if (source != out.end()) {
+    std::rotate(out.begin(), source, source + 1);
+  }
+  return out;
 }
 
 ParamInfo infoOf(const Param& p) {
@@ -141,9 +167,17 @@ std::vector<video::ParamSetting> changedValues(const ParamSet& set) {
 }
 
 Instance::Setup instanceSetup(video::EffectHost::Context context, int width, int height,
-                              Rational rate, std::int64_t firstFrame, std::int64_t frames) {
+                              Rational rate, std::int64_t firstFrame, std::int64_t frames,
+                              const video::EffectRef* effect = nullptr) {
   Instance::Setup s;
   s.context = contextName(context);
+  if (effect != nullptr) {
+    for (const video::EffectInput& i : effect->inputs) {
+      if (i.track >= 0) {
+        s.connected.push_back(i.clip);
+      }
+    }
+  }
   s.width = std::max(width, 1);
   s.height = std::max(height, 1);
   s.rate = rate.num > 0 && rate.den > 0 ? rate : Rational{30, 1};
@@ -156,8 +190,11 @@ Instance::Setup instanceSetup(video::EffectHost::Context context, int width, int
 class Chain final : public video::EffectChain {
  public:
   Chain(video::EffectHost::Context context, std::vector<std::shared_ptr<Binary>> binaries,
-        std::vector<std::unique_ptr<Instance>> instances)
-      : context_(context), binaries_(std::move(binaries)), instances_(std::move(instances)) {}
+        std::vector<std::unique_ptr<Instance>> instances, std::vector<std::uint64_t> slots)
+      : context_(context),
+        binaries_(std::move(binaries)),
+        instances_(std::move(instances)),
+        slots_(std::move(slots)) {}
 
   ~Chain() override {
     instances_.clear();  // antes dos binários
@@ -177,6 +214,7 @@ class Chain final : public video::EffectChain {
         }
         return instances_.front()->render(frame.time, frame.progress, from, to, out, error);
       case video::EffectHost::Context::Filter:
+      case video::EffectHost::Context::General:
         break;
     }
     if (from == nullptr) {
@@ -189,7 +227,14 @@ class Chain final : public video::EffectChain {
       if (dst != out) {
         dst->resize(from->width, from->height);
       }
-      if (!instances_[i]->render(frame.time, 0.0, in, nullptr, dst, error)) {
+      // As entradas extras deste efeito (contexto geral).
+      extras_.clear();
+      for (const video::EffectInputImage& x : frame.inputs) {
+        if (x.slot == slots_[i]) {
+          extras_.push_back(x);
+        }
+      }
+      if (!instances_[i]->render(frame.time, 0.0, in, nullptr, dst, error, extras_)) {
         return false;
       }
       in = dst;
@@ -207,7 +252,9 @@ class Chain final : public video::EffectChain {
   video::EffectHost::Context context_;
   std::vector<std::shared_ptr<Binary>> binaries_;
   std::vector<std::unique_ptr<Instance>> instances_;
+  std::vector<std::uint64_t> slots_;  // o slot de cada instância
   video::CpuImage scratch_[2];
+  std::vector<video::EffectInputImage> extras_;
 };
 
 }  // namespace
@@ -338,8 +385,9 @@ bool describeBinary(const std::filesystem::path& file, std::vector<PluginInfo>* 
     info.grouping = d.string(kOfxImageEffectPluginPropGrouping);
     info.description = d.string(kOfxPropPluginDescription);
     info.path.assign(path.begin(), path.end());
-    for (const auto c : {video::EffectHost::Context::Filter, video::EffectHost::Context::Generator,
-                         video::EffectHost::Context::Transition}) {
+    for (const auto c :
+         {video::EffectHost::Context::Filter, video::EffectHost::Context::Generator,
+          video::EffectHost::Context::Transition, video::EffectHost::Context::General}) {
       if (!p->supports(contextName(c))) {
         continue;
       }
@@ -347,7 +395,14 @@ bool describeBinary(const std::filesystem::path& file, std::vector<PluginInfo>* 
       if (ctx == nullptr) {
         continue;
       }
-      info.contexts.push_back({c, infosOf(ctx->params, c)});
+      PluginInfo::Context pc{c, infosOf(ctx->params, c), {}};
+      if (c == video::EffectHost::Context::General) {
+        pc.inputs = inputsOf(*ctx);
+        if (pc.inputs.empty()) {
+          continue;  // sem entrada: não é um filtro
+        }
+      }
+      info.contexts.push_back(std::move(pc));
     }
     if (!info.contexts.empty()) {
       plugins->push_back(std::move(info));
@@ -424,11 +479,15 @@ std::unique_ptr<video::EffectChain> Host::create(const Setup& setup, std::string
     width = setup.sourceWidth;
     height = setup.sourceHeight;
   }
-  const Instance::Setup is =
-      instanceSetup(setup.context, width, height, setup.frameRate, setup.firstFrame, setup.frames);
   std::vector<std::shared_ptr<Binary>> binaries;
   std::vector<std::unique_ptr<Instance>> instances;
+  std::vector<std::uint64_t> slots;
   for (const video::EffectRef& e : setup.effects) {
+    // Um filtro da cadeia pode estar no contexto geral (EffectRef::general).
+    const Context context =
+        setup.context == Context::Filter && e.general ? Context::General : setup.context;
+    const Instance::Setup is =
+        instanceSetup(context, width, height, setup.frameRate, setup.firstFrame, setup.frames, &e);
     std::shared_ptr<Binary> b = binary(e.path, error);
     if (b == nullptr) {
       return nullptr;
@@ -444,8 +503,10 @@ std::unique_ptr<video::EffectChain> Host::create(const Setup& setup, std::string
     }
     binaries.push_back(std::move(b));
     instances.push_back(std::move(i));
+    slots.push_back(e.slot);
   }
-  return std::make_unique<Chain>(setup.context, std::move(binaries), std::move(instances));
+  return std::make_unique<Chain>(setup.context, std::move(binaries), std::move(instances),
+                                 std::move(slots));
 }
 
 std::unique_ptr<Editor> Host::edit(const video::EffectRef& effect, Context context, int width,
@@ -461,8 +522,8 @@ std::unique_ptr<Editor> Host::edit(const video::EffectRef& effect, Context conte
         std::format("{} v{} não está em {}", effect.pluginId, effect.versionMajor, effect.path);
     return nullptr;
   }
-  std::unique_ptr<Instance> i =
-      Instance::create(p, instanceSetup(context, width, height, rate, 0, frames), effect, error);
+  std::unique_ptr<Instance> i = Instance::create(
+      p, instanceSetup(context, width, height, rate, 0, frames, &effect), effect, error);
   if (i == nullptr) {
     return nullptr;
   }

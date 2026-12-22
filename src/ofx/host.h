@@ -75,6 +75,15 @@ struct ParamInfo {
   friend bool operator==(const ParamInfo&, const ParamInfo&) = default;
 };
 
+// Entrada de imagem de um efeito no contexto geral.
+struct InputInfo {
+  std::string name;
+  std::string label;
+  bool optional = false;
+  bool mask = false;
+  friend bool operator==(const InputInfo&, const InputInfo&) = default;
+};
+
 struct PluginInfo {
   std::string id;
   int versionMajor = 1;
@@ -86,9 +95,12 @@ struct PluginInfo {
   struct Context {
     video::EffectHost::Context context = video::EffectHost::Context::Filter;
     std::vector<ParamInfo> params;
+    // Geral: as entradas, na ordem do plugin. A primeira é a principal (a
+    // imagem da cadeia); as outras vêm de trilhas (mainInput()).
+    std::vector<InputInfo> inputs;
     friend bool operator==(const Context&, const Context&) = default;
   };
-  std::vector<Context> contexts;  // só os que o NAAR usa: filtro, gerador, transição
+  std::vector<Context> contexts;  // os que o NAAR usa: filtro, gerador, transição e geral
 
   const Context* find(video::EffectHost::Context context) const;
   friend bool operator==(const PluginInfo&, const PluginInfo&) = default;

@@ -352,10 +352,10 @@ PropertySet makeHostProperties() {
   p.addInt(kOfxImageEffectPropSupportsTiles, 0);
   p.addInt(kOfxImageEffectPropTemporalClipAccess, 0);
   p.addStrings(kOfxImageEffectPropSupportedComponents,
-               {kOfxImageComponentRGBA, kOfxImageComponentRGB}, true);
+               {kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha}, true);
   p.addStrings(kOfxImageEffectPropSupportedContexts,
                {kOfxImageEffectContextFilter, kOfxImageEffectContextGenerator,
-                kOfxImageEffectContextTransition},
+                kOfxImageEffectContextTransition, kOfxImageEffectContextGeneral},
                true);
   p.addStrings(kOfxImageEffectPropSupportedPixelDepths,
                {kOfxBitDepthFloat, kOfxBitDepthShort, kOfxBitDepthByte}, true);

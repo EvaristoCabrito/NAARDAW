@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include "core/time.h"
 #include "video/compositor.h"
@@ -57,6 +58,8 @@ struct ProcessItem {
   int projectHeight = 1080;
   Rational projectRate{30, 1};
   std::uint64_t key = 0;  // fonte no cache: muda com tudo que muda a imagem
+  // VideoTimeline::inputTracks: as entradas extras dos efeitos.
+  std::shared_ptr<const std::vector<std::vector<VideoTimeline::Clip>>> inputTracks;
 
   // Numeração dos quadros da camada: os da fonte (clip), da origem na taxa
   // do projeto (gerador) ou do projeto (transição).
@@ -117,8 +120,12 @@ class LayerProcessor {
   // A fonte (quadro do vídeo ou do gerador) e os efeitos dela, em separado.
   bool sourceImage(const VideoTimeline::Clip& clip, Flicks time, int div, CpuImage* out,
                    EffectChain::Frame* frame, std::string* error);
-  bool filterImage(const VideoTimeline::Clip& clip, const EffectChain::Frame& frame, CpuImage* base,
-                   CpuImage* out, std::string* error);
+  bool filterImage(const VideoTimeline::Clip& clip, const EffectChain::Frame& frame, Flicks time,
+                   int div, CpuImage* base, CpuImage* out, std::string* error);
+  // As imagens das entradas extras dos efeitos do clip no instante (contexto
+  // geral): o clip que a trilha ligada mostra, com os filtros dele.
+  bool inputImages(const VideoTimeline::Clip& clip, Flicks time, int div,
+                   std::vector<EffectInputImage>* inputs, std::string* error);
   FrameReader* reader(const VideoTimeline::Clip& clip, std::string* error);
   // Decodifica o quadro do instante e pede a cópia dele à GPU.
   void prefetch(const ProcessItem& item, std::int64_t frame, int div);
@@ -147,6 +154,9 @@ class LayerProcessor {
   std::map<std::pair<std::uint64_t, int>, std::unique_ptr<EffectChain>> chains_;
   std::map<std::tuple<int, int, int, bool, int>, Surface> surfaces_;
   CpuImage scratch_[3];
+  const std::vector<std::vector<VideoTimeline::Clip>>* inputTracks_ = nullptr;
+  std::vector<CpuImage> inputImages_;
+  CpuImage inputBase_;
   bool hardwareFrames_ = false;
   int uploadSlot_ = 1;  // textura de envio da vez (1, 2 ou 3)
   // Quadro já decodificado e com a cópia pedida à GPU (prefetch).

@@ -8,6 +8,7 @@
 // jeito (compositor.h).
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -44,6 +45,13 @@ struct ParamCurve {
   int component = 0;
   std::vector<CurvePoint> points;  // tempo a partir da origem do clip
 };
+// Entrada extra de um efeito no contexto geral (etapa 9): o clip OFX com o
+// nome `clip` recebe a imagem da trilha `track` (índice em
+// VideoTimeline::inputTracks) no mesmo instante. -1: não ligada.
+struct EffectInput {
+  std::string clip;
+  int track = -1;
+};
 struct EffectRef {
   std::uint64_t slot = 0;
   std::string pluginId;
@@ -51,6 +59,10 @@ struct EffectRef {
   std::string path;  // binário .ofx
   std::vector<ParamSetting> params;
   std::vector<ParamCurve> curves;
+  // Filtro no contexto geral do OFX: a imagem da cadeia vai para a entrada
+  // principal e as outras vêm de trilhas.
+  bool general = false;
+  std::vector<EffectInput> inputs;
 };
 
 enum class Transition : std::uint8_t { Cut, Dissolve, FadeToBlack, Ofx };
@@ -92,6 +104,10 @@ struct VideoTimeline {
   // Trilhas visíveis, de cima para baixo (a de cima cobre a de baixo). Clips
   // em ordem de início.
   std::vector<std::vector<Clip>> tracks;
+  // As trilhas de vídeo que dão imagem às entradas extras dos efeitos (etapa
+  // 9). Os efeitos dos clips delas não têm entradas extras: uma trilha não
+  // depende de outra em cadeia.
+  std::shared_ptr<const std::vector<std::vector<Clip>>> inputTracks;
   Rational frameRate{30, 1};  // grade do projeto
   int width = 1920;           // tamanho do projeto
   int height = 1080;

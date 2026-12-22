@@ -105,11 +105,11 @@ bool render(video::EffectChain& c, double frame, const CpuImage* a, const CpuIma
 
 }  // namespace
 
-TEST_CASE("OFX: o naar-ofx-test descreve os quatro plugins com os parâmetros") {
+TEST_CASE("OFX: o naar-ofx-test descreve os cinco plugins com os parâmetros") {
   std::vector<ofx::PluginInfo> all;
   std::string error;
   REQUIRE_MESSAGE(ofx::describeBinary(test::ofxTestBinary(), &all, &error), error);
-  REQUIRE(all.size() == 4);
+  REQUIRE(all.size() == 5);
 
   const ofx::PluginInfo* f = findPlugin(all, test::kOfxFilter);
   REQUIRE(f != nullptr);
@@ -156,6 +156,18 @@ TEST_CASE("OFX: o naar-ofx-test descreve os quatro plugins com os parâmetros") 
   CHECK(progress->secret);
 
   CHECK(findPlugin(all, test::kOfxBytes) != nullptr);
+
+  // Contexto geral: as entradas, a principal primeiro.
+  const ofx::PluginInfo* mix = findPlugin(all, test::kOfxMix);
+  REQUIRE(mix != nullptr);
+  CHECK(mix->find(EffectHost::Context::Filter) == nullptr);
+  const ofx::PluginInfo::Context* general = mix->find(EffectHost::Context::General);
+  REQUIRE(general != nullptr);
+  REQUIRE(general->inputs.size() == 2);
+  CHECK(general->inputs[0].name == "Source");
+  CHECK(general->inputs[1].name == "Matte");
+  CHECK(general->inputs[1].label == "Máscara");
+  CHECK_FALSE(general->inputs[1].optional);
 
   // Um binário que não existe falha sem derrubar nada.
   std::vector<ofx::PluginInfo> none;
@@ -268,6 +280,46 @@ TEST_CASE("OFX: gerador pinta a cor e a transição mistura pelo progresso") {
   const test::OfxMarks tm = test::readOfxMarks(out, 16);
   CHECK(tm.frame == 12);
   CHECK(tm.value == 300);
+}
+
+TEST_CASE("OFX: contexto geral na cadeia: a Matte vem de fora, de outro tamanho (etapa 9)") {
+  ofx::Host host;
+  // Um filtro comum e depois a mistura no contexto geral: a imagem da cadeia
+  // vai para a Source e a Matte vem pelo Frame::inputs.
+  EffectRef f = test::ofxEffect(test::kOfxFilter);
+  f.slot = 1;
+  f.params = {{"modo", {1.0}, ""}};  // inverte: vermelho vira ciano
+  EffectRef m = test::ofxEffect(test::kOfxMix);
+  m.slot = 2;
+  m.general = true;
+  m.inputs = {{"Matte", 0}};
+  m.params = {{"valor", {0.25}, ""}};
+  auto c = chain(host, EffectHost::Context::Filter, {f, m}, 320, 180);
+  const CpuImage a = solid(320, 180, 1.0f, 0.0f, 0.0f, 1.0f);
+  const CpuImage matte = solid(160, 90, 0.0f, 0.0f, 1.0f, 1.0f);  // metade do tamanho
+  const video::EffectInputImage inputs[] = {{2, "Matte", &matte}, {1, "Matte", nullptr}};
+  CpuImage out;
+  out.resize(320, 180);
+  video::EffectChain::Frame frame;
+  frame.time = 7;
+  frame.curveTime = framesToFlicks(7, {30, 1});
+  frame.inputs = inputs;
+  std::string error;
+  REQUIRE_MESSAGE(c->render(frame, &a, nullptr, &out, &error), error);
+  // ciano (0, 1, 1) * 0,75 + azul (0, 0, 1) * 0,25
+  const float* p = out.row(90) + std::size_t{160} * 4;
+  CHECK(p[0] == doctest::Approx(0.0f));
+  CHECK(p[1] == doctest::Approx(0.75f));
+  CHECK(p[2] == doctest::Approx(1.0f));
+  CHECK(p[3] == doctest::Approx(1.0f));
+  CHECK(test::readOfxMarks(out, 16).value == 250);
+
+  // Sem a imagem da Matte (a trilha não mostra nada): a mistura recebe a
+  // entrada vazia, transparente.
+  frame.inputs = {};
+  REQUIRE_MESSAGE(c->render(frame, &a, nullptr, &out, &error), error);
+  CHECK(out.row(90)[std::size_t{160} * 4 + 1] == doctest::Approx(0.75f));
+  CHECK(out.row(90)[std::size_t{160} * 4 + 3] == doctest::Approx(0.75f));
 }
 
 TEST_CASE("OFX: o editor manda InstanceChanged e devolve o que o plugin mudou") {
@@ -400,6 +452,8 @@ const char* contextKey(EffectHost::Context c) {
       return "gerador";
     case EffectHost::Context::Transition:
       return "transição";
+    case EffectHost::Context::General:
+      return "geral";
     default:
       return "filtro";
   }
@@ -445,10 +499,21 @@ TEST_CASE(
         e.pluginId = p.id;
         e.versionMajor = p.versionMajor;
         e.path = p.path;
+        // Geral: um filtro da cadeia com todas as entradas extras ligadas,
+        // cada uma com a imagem b.
+        const bool general = ctx.context == EffectHost::Context::General;
+        std::vector<video::EffectInputImage> extras;
+        if (general) {
+          e.general = true;
+          for (std::size_t k = 1; k < ctx.inputs.size(); ++k) {
+            e.inputs.push_back({ctx.inputs[k].name, 0});
+            extras.push_back({1, ctx.inputs[k].name, &b});
+          }
+        }
         static std::vector<EffectRef> keep;
         keep = {e};
         EffectHost::Setup s;
-        s.context = ctx.context;
+        s.context = general ? EffectHost::Context::Filter : ctx.context;
         s.effects = keep;
         s.projectWidth = kW;
         s.projectHeight = kH;
@@ -468,6 +533,7 @@ TEST_CASE(
         f.time = 3.0;
         f.curveTime = framesToFlicks(3, {30, 1});
         f.progress = 0.5;
+        f.inputs = extras;
         const bool generator = ctx.context == EffectHost::Context::Generator;
         const bool transition = ctx.context == EffectHost::Context::Transition;
         if (!c->render(f, generator ? nullptr : &a, transition ? &b : nullptr, &out, &error)) {

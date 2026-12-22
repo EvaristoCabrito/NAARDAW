@@ -20,6 +20,7 @@ inline constexpr const char* kOfxFilter = "net.naar.ofxtest.filter";
 inline constexpr const char* kOfxGenerator = "net.naar.ofxtest.generator";
 inline constexpr const char* kOfxTransition = "net.naar.ofxtest.transition";
 inline constexpr const char* kOfxBytes = "net.naar.ofxtest.bytes";
+inline constexpr const char* kOfxMix = "net.naar.ofxtest.mix";
 
 inline std::filesystem::path ofxTestBinary() {
   return std::filesystem::path(NAAR_TEST_OFX_DIR) / "naar-ofx-test.ofx.bundle" / "Contents" /

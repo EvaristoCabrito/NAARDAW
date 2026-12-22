@@ -9,6 +9,8 @@
 //   net.naar.ofxtest.transition  transição: mistura de -> para
 //   net.naar.ofxtest.bytes       filtro só em 8 bits RGB, "unsafe": o host
 //                                converte e serializa
+//   net.naar.ofxtest.mix         contexto geral: Source * (1 - valor) +
+//                                Matte * valor (Matte vazia: transparente)
 //
 // Compilado com NAAR_OFX_CRASH (naar-ofx-crash), cai no Describe.
 
@@ -25,7 +27,7 @@ namespace {
 constexpr int kBits = 16;
 constexpr int kBlock = 16;
 
-enum class Kind : std::uint8_t { Filter, Generator, Transition, Bytes };
+enum class Kind : std::uint8_t { Filter, Generator, Transition, Bytes, Mix };
 
 // Um pixel RGBA em float, convertido para o formato da imagem.
 template <typename T>
@@ -96,8 +98,11 @@ class TestEffect : public OFX::ImageEffect {
  public:
   TestEffect(OfxImageEffectHandle handle, Kind kind) : ImageEffect(handle), kind_(kind) {
     dst_ = fetchClip(kOfxImageEffectOutputClipName);
-    if (kind_ == Kind::Filter || kind_ == Kind::Bytes) {
+    if (kind_ == Kind::Filter || kind_ == Kind::Bytes || kind_ == Kind::Mix) {
       src_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
+    }
+    if (kind_ == Kind::Mix) {
+      matte_ = fetchClip("Matte");
     }
     if (kind_ == Kind::Transition) {
       from_ = fetchClip(kOfxImageEffectTransitionSourceFromClipName);
@@ -127,6 +132,9 @@ class TestEffect : public OFX::ImageEffect {
     if (from_ != nullptr) {
       a.reset(from_->fetchImage(args.time));
       b.reset(to_->fetchImage(args.time));
+    }
+    if (matte_ != nullptr && matte_->isConnected()) {
+      b.reset(matte_->fetchImage(args.time));
     }
     switch (dst->getPixelDepth()) {
       case OFX::eBitDepthFloat:
@@ -196,6 +204,24 @@ class TestEffect : public OFX::ImageEffect {
             }
             break;
           }
+          case Kind::Mix: {
+            // A Matte tem o tamanho dela: o pixel na mesma proporção do quadro.
+            const OfxRectI db = dst->getBounds();
+            const Pixel pa = read<T>(a, x, y, comps);
+            Pixel pb;
+            pb.c[3] = 0.0f;
+            if (b != nullptr) {
+              const OfxRectI mb = b->getBounds();
+              const int mx = mb.x1 + (x - db.x1) * (mb.x2 - mb.x1) / std::max(db.x2 - db.x1, 1);
+              const int my = mb.y1 + (y - db.y1) * (mb.y2 - mb.y1) / std::max(db.y2 - db.y1, 1);
+              pb = read<T>(b, mx, my, comps);
+            }
+            const double v = value_->getValueAtTime(args.time);
+            for (int i = 0; i < 4; ++i) {
+              p.c[i] = static_cast<float>(pa.c[i] * (1.0 - v) + pb.c[i] * v);
+            }
+            break;
+          }
         }
         write<T>(dst, x, y, comps, p);
       }
@@ -228,6 +254,7 @@ class TestEffect : public OFX::ImageEffect {
   OFX::Clip* src_ = nullptr;
   OFX::Clip* from_ = nullptr;
   OFX::Clip* to_ = nullptr;
+  OFX::Clip* matte_ = nullptr;
   OFX::DoubleParam* value_ = nullptr;
   OFX::DoubleParam* transition_ = nullptr;
   OFX::ChoiceParam* mode_ = nullptr;
@@ -262,6 +289,10 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
         desc.setLabels("NAAR Teste: 8 bits", "NAAR 8 bits", "NAAR Teste: 8 bits");
         desc.addSupportedContext(OFX::eContextFilter);
         break;
+      case Kind::Mix:
+        desc.setLabels("NAAR Teste: Mistura", "NAAR Mistura", "NAAR Teste: Mistura");
+        desc.addSupportedContext(OFX::eContextGeneral);
+        break;
     }
     desc.setPluginGrouping("NAAR");
     desc.setPluginDescription("Plugin de teste do NAAR: desenha o quadro e um valor em blocos.");
@@ -292,8 +323,13 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
       }
       c->setSupportsTiles(true);
     };
-    if (K == Kind::Filter || K == Kind::Bytes) {
+    if (K == Kind::Filter || K == Kind::Bytes || K == Kind::Mix) {
       components(desc.defineClip(kOfxImageEffectSimpleSourceClipName));
+    }
+    if (K == Kind::Mix) {
+      OFX::ClipDescriptor* matte = desc.defineClip("Matte");
+      matte->setLabels("Máscara", "Máscara", "Máscara");
+      components(matte);
     }
     if (K == Kind::Transition) {
       components(desc.defineClip(kOfxImageEffectTransitionSourceFromClipName));
@@ -351,10 +387,12 @@ void getPluginIDs(OFX::PluginFactoryArray& ids) {
   static Factory<Kind::Generator> generator("net.naar.ofxtest.generator", 1, 0);
   static Factory<Kind::Transition> transition("net.naar.ofxtest.transition", 1, 0);
   static Factory<Kind::Bytes> bytes("net.naar.ofxtest.bytes", 1, 0);
+  static Factory<Kind::Mix> mix("net.naar.ofxtest.mix", 1, 0);
   ids.push_back(&filter);
   ids.push_back(&generator);
   ids.push_back(&transition);
   ids.push_back(&bytes);
+  ids.push_back(&mix);
 }
 
 }  // namespace OFX::Plugin

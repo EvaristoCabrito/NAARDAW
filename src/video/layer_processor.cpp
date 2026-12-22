@@ -52,6 +52,10 @@ std::uint64_t mixEffect(std::uint64_t h, const EffectRef& e) {
   for (const ParamCurve& c : e.curves) {
     h = mixCurve(mix(mixS(h, c.name), static_cast<std::uint64_t>(c.component)), c.points);
   }
+  h = mix(h, e.general ? 1 : 0);
+  for (const EffectInput& i : e.inputs) {
+    h = mix(mixS(h, i.clip), static_cast<std::uint64_t>(i.track));
+  }
   return h;
 }
 
@@ -70,6 +74,28 @@ std::uint64_t imageHash(const VideoTimeline::Clip& c) {
   }
   for (const EffectRef& e : c.effects) {
     h = mixEffect(h, e);
+  }
+  return h;
+}
+
+// As trilhas ligadas às entradas extras dos efeitos do clip: tudo que muda a
+// imagem delas muda a da camada.
+std::uint64_t inputsHash(std::uint64_t h, const VideoTimeline& timeline,
+                         const VideoTimeline::Clip& c) {
+  if (timeline.inputTracks == nullptr) {
+    return h;
+  }
+  for (const EffectRef& e : c.effects) {
+    for (const EffectInput& i : e.inputs) {
+      if (i.track < 0 || static_cast<std::size_t>(i.track) >= timeline.inputTracks->size()) {
+        continue;
+      }
+      for (const VideoTimeline::Clip& t :
+           (*timeline.inputTracks)[static_cast<std::size_t>(i.track)]) {
+        h = mix(mix(mix(imageHash(t), t.id), static_cast<std::uint64_t>(t.start)),
+                static_cast<std::uint64_t>(t.length));
+      }
+    }
   }
   return h;
 }
@@ -241,6 +267,7 @@ ProcessItem processItem(const VideoTimeline& timeline, const Shot& shot, bool fr
   item.projectWidth = timeline.width;
   item.projectHeight = timeline.height;
   item.projectRate = timeline.frameRate;
+  item.inputTracks = timeline.inputTracks;
   if (shot.from != nullptr && shot.clip->transition == Transition::Ofx) {
     item.transition = true;
     item.clip = *shot.clip;
@@ -248,10 +275,11 @@ ProcessItem processItem(const VideoTimeline& timeline, const Shot& shot, bool fr
     item.key = mix(mix(mix(0x13198A2E03707344ull, clipHash(item.clip)), clipHash(item.from)),
                    static_cast<std::uint64_t>(timeline.width) << 32 |
                        static_cast<std::uint64_t>(timeline.height));
+    item.key = inputsHash(inputsHash(item.key, timeline, item.clip), timeline, item.from);
     return item;
   }
   item.clip = fromSide && shot.from != nullptr ? *shot.from : *shot.clip;
-  item.key = mix(0xA4093822299F31D0ull, imageHash(item.clip));
+  item.key = inputsHash(mix(0xA4093822299F31D0ull, imageHash(item.clip)), timeline, item.clip);
   return item;
 }
 
@@ -541,7 +569,9 @@ bool LayerProcessor::sourceImage(const VideoTimeline::Clip& clip, Flicks time, i
     hardwareFrames_ = hardwareFrames_ || r->decoder().hardwareFrames();
     return true;
   }
-  staged_ = {};
+  if (staged_.clip == clip.id) {
+    staged_ = {};  // outro quadro deste clip: o leitor vai sair do lugar
+  }
   if (!r->advanceTo(source)) {
     out->resize(w, h);  // nada decodificado: transparente
     return true;
@@ -558,8 +588,44 @@ bool LayerProcessor::sourceImage(const VideoTimeline::Clip& clip, Flicks time, i
   return true;
 }
 
+bool LayerProcessor::inputImages(const VideoTimeline::Clip& clip, Flicks time, int div,
+                                 std::vector<EffectInputImage>* inputs, std::string* error) {
+  inputs->clear();
+  std::size_t count = 0;
+  for (const EffectRef& e : clip.effects) {
+    count += e.inputs.size();
+  }
+  if (count == 0 || inputTracks_ == nullptr) {
+    return true;
+  }
+  inputImages_.resize(count);  // antes dos ponteiros: o vetor não muda mais
+  std::size_t next = 0;
+  for (const EffectRef& e : clip.effects) {
+    for (const EffectInput& i : e.inputs) {
+      if (i.track < 0 || static_cast<std::size_t>(i.track) >= inputTracks_->size()) {
+        continue;  // não ligada
+      }
+      const Shot shot = shotAt((*inputTracks_)[static_cast<std::size_t>(i.track)], time);
+      if (!shot) {
+        continue;  // a trilha não mostra nada agora: o plugin recebe a entrada vazia
+      }
+      // A imagem do clip da trilha, sem posicionar, com os filtros dele (que
+      // não têm entradas extras).
+      CpuImage& img = inputImages_[next++];
+      EffectChain::Frame f;
+      if (!sourceImage(*shot.clip, time, div, &inputBase_, &f, error) ||
+          !filterImage(*shot.clip, f, time, div, &inputBase_, &img, error)) {
+        return false;
+      }
+      inputs->push_back({e.slot, i.clip, &img});
+    }
+  }
+  return true;
+}
+
 bool LayerProcessor::filterImage(const VideoTimeline::Clip& clip, const EffectChain::Frame& f,
-                                 CpuImage* base, CpuImage* out, std::string* error) {
+                                 Flicks time, int div, CpuImage* base, CpuImage* out,
+                                 std::string* error) {
   if (clip.effects.empty()) {
     std::swap(*out, *base);
     return true;
@@ -572,15 +638,22 @@ bool LayerProcessor::filterImage(const VideoTimeline::Clip& clip, const EffectCh
     std::swap(*out, *base);
     return true;
   }
+  std::vector<EffectInputImage> inputs;
+  if (!inputImages(clip, time, div, &inputs, error)) {
+    return false;
+  }
+  EffectChain::Frame frame = f;
+  frame.inputs = inputs;
   out->reshape(base->width, base->height);  // o host limpa a saída
-  return filters->render(f, base, nullptr, out, error);
+  return filters->render(frame, base, nullptr, out, error);
 }
 
 bool LayerProcessor::clipImage(const VideoTimeline::Clip& clip, Flicks time, int div, CpuImage* out,
                                std::string* error) {
   CpuImage& base = scratch_[0];
   EffectChain::Frame f;
-  return sourceImage(clip, time, div, &base, &f, error) && filterImage(clip, f, &base, out, error);
+  return sourceImage(clip, time, div, &base, &f, error) &&
+         filterImage(clip, f, time, div, &base, out, error);
 }
 
 bool LayerProcessor::placedImage(const ProcessItem& item, const VideoTimeline::Clip& clip,
@@ -628,6 +701,7 @@ bool LayerProcessor::render(const ProcessItem& item, std::int64_t frame, int div
                             std::string* error, std::int64_t next) {
   div = std::max(div, 1);
   const Flicks time = item.timeOf(frame);
+  inputTracks_ = item.inputTracks.get();
   if (!item.transition) {
     CpuImage& base = scratch_[0];
     EffectChain::Frame f;
@@ -637,7 +711,7 @@ bool LayerProcessor::render(const ProcessItem& item, std::int64_t frame, int div
     if (next >= 0) {
       prefetch(item, next, div);  // a GPU trabalha no próximo durante os efeitos
     }
-    return filterImage(item.clip, f, &base, out, error);
+    return filterImage(item.clip, f, time, div, &base, out, error);
   }
   CpuImage& a = scratch_[1];
   CpuImage& b = scratch_[2];

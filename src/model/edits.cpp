@@ -1281,6 +1281,15 @@ void setOfxBypass(Transaction& tx, Id clip, Id slot, bool bypass) {
   }
 }
 
+void setOfxInputs(Transaction& tx, Id clip, Id slot, bool general, std::vector<OfxInput> inputs) {
+  if (Clip* c = videoClip(tx, clip)) {
+    if (OfxSlot* s = slotIn(*c, slot)) {
+      s->general = general;
+      s->inputs = std::move(inputs);
+    }
+  }
+}
+
 void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value) {
   Clip* c = videoClip(tx, clip);
   OfxSlot* s = c != nullptr ? slotIn(*c, slot) : nullptr;

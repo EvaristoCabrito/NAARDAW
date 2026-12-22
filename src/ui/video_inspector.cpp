@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <span>
 
 #include "core/curve.h"
@@ -280,7 +281,8 @@ void VideoInspector::effectsSection(Session& s, const model::Clip& c,
     }
     if (expanded) {
       if (!removed) {
-        slotParams(s, c, fx, Context::Filter, effects);
+        inputsUi(s, c, fx, effects);
+        slotParams(s, c, fx, fx.general ? Context::General : Context::Filter, effects);
       }
       ImGui::TreePop();
     }
@@ -298,6 +300,103 @@ void VideoInspector::effectsSection(Session& s, const model::Clip& c,
     s.edit("Adicionar efeito", [&](model::Transaction& tx) {
       edits::addOfxEffect(tx, clip, c.video.effects.size(), chosen);
     });
+  }
+}
+
+namespace {
+
+// As entradas extras de um efeito no contexto geral, sem trilha.
+std::vector<model::OfxInput> unlinkedInputs(const ofx::PluginInfo::Context& general) {
+  std::vector<model::OfxInput> out;
+  for (std::size_t k = 1; k < general.inputs.size(); ++k) {
+    out.push_back({general.inputs[k].name, kNoId});
+  }
+  return out;
+}
+
+}  // namespace
+
+void VideoInspector::inputsUi(Session& s, const model::Clip& c, const model::OfxSlot& fx,
+                              const std::vector<ofx::PluginInfo>& effects) {
+  const ofx::PluginInfo* plugin = findPlugin(effects, fx);
+  const ofx::PluginInfo::Context* general =
+      plugin != nullptr ? plugin->find(Context::General) : nullptr;
+  if (general == nullptr || general->inputs.size() < 2) {
+    return;  // sem entradas extras
+  }
+  const Id clip = c.id;
+  const Id slot = fx.id;
+  if (plugin->find(Context::Filter) != nullptr) {
+    // O plugin também é filtro: as entradas extras são uma escolha.
+    bool on = fx.general;
+    if (ImGui::Checkbox("Entradas de outras trilhas", &on)) {
+      std::vector<model::OfxInput> inputs =
+          on ? unlinkedInputs(*general) : std::vector<model::OfxInput>{};
+      s.edit("Entradas do efeito",
+             [&](model::Transaction& tx) { edits::setOfxInputs(tx, clip, slot, on, inputs); });
+      return;  // fx mudou
+    }
+  }
+  if (!fx.general) {
+    return;
+  }
+  const model::Project& p = s.project();
+  const model::Track* own = nullptr;
+  for (const model::Track& t : p.tracks) {
+    for (const model::Clip& x : t.clips) {
+      if (x.id == clip) {
+        own = &t;
+      }
+    }
+  }
+  for (std::size_t k = 1; k < general->inputs.size(); ++k) {
+    const ofx::InputInfo& in = general->inputs[k];
+    Id current = kNoId;
+    for (const model::OfxInput& i : fx.inputs) {
+      if (i.clip == in.name) {
+        current = i.track;
+      }
+    }
+    const model::Track* linked = p.findTrack(current);
+    const std::string label =
+        std::format("{}{}", in.label.empty() ? in.name : in.label, in.optional ? "" : " *");
+    std::optional<Id> chosen;
+    ImGui::PushID(in.name.c_str());
+    if (ImGui::BeginCombo(label.c_str(), linked != nullptr ? linked->name.c_str() : "(nenhuma)")) {
+      if (ImGui::Selectable("(nenhuma)", linked == nullptr)) {
+        chosen = kNoId;
+      }
+      for (const model::Track& t : p.tracks) {
+        if (t.kind != model::TrackKind::Video || &t == own) {
+          continue;
+        }
+        ImGui::PushID(static_cast<int>(t.id));
+        if (ImGui::Selectable(t.name.c_str(), t.id == current)) {
+          chosen = t.id;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "A imagem da trilha no mesmo instante, com os filtros do clip dela. "
+          "Uma trilha muda ainda dá a imagem.");
+    }
+    ImGui::PopID();
+    if (chosen) {
+      std::vector<model::OfxInput> inputs = fx.inputs;
+      const auto it = std::find_if(inputs.begin(), inputs.end(),
+                                   [&](const model::OfxInput& i) { return i.clip == in.name; });
+      if (it != inputs.end()) {
+        it->track = *chosen;
+      } else {
+        inputs.push_back({in.name, *chosen});
+      }
+      s.edit("Entrada do efeito",
+             [&](model::Transaction& tx) { edits::setOfxInputs(tx, clip, slot, true, inputs); });
+      return;  // fx mudou
+    }
   }
 }
 
@@ -380,7 +479,10 @@ bool VideoInspector::pluginMenu(const char* id, Context context,
   int shown = 0;
   if (ImGui::BeginChild("lista", ImVec2(320.0f, 280.0f))) {
     for (const ofx::PluginInfo& p : effects) {
-      if (p.find(context) == nullptr) {
+      // Os filtros incluem os efeitos só do contexto geral (etapa 9).
+      const ofx::PluginInfo::Context* general =
+          context == Context::Filter ? p.find(Context::General) : nullptr;
+      if (p.find(context) == nullptr && general == nullptr) {
         continue;
       }
       const std::string name = p.label.empty() ? p.id : p.label;
@@ -397,6 +499,10 @@ bool VideoInspector::pluginMenu(const char* id, Context context,
         out->versionMajor = p.versionMajor;
         out->name = name;
         out->path = p.path;
+        if (p.find(context) == nullptr && general != nullptr) {
+          out->general = true;
+          out->inputs = unlinkedInputs(*general);
+        }
         picked = true;
         ImGui::CloseCurrentPopup();
       }
@@ -432,7 +538,8 @@ VideoInspector::Open& VideoInspector::editorFor(Session& s, const model::Clip& c
   int width = p.settings.width;
   int height = p.settings.height;
   Rational rate = p.settings.frameRate;
-  if (context == Context::Filter && c.kind == model::ClipKind::Video) {
+  if ((context == Context::Filter || context == Context::General) &&
+      c.kind == model::ClipKind::Video) {
     const model::Media* m = p.findMedia(c.media);
     if (const model::MediaStream* st = m != nullptr ? m->clipStream(c) : nullptr) {
       width = st->width > 0 ? st->width : width;

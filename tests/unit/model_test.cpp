@@ -618,7 +618,7 @@ TEST_CASE("arquivos corrompidos são recusados") {
     CHECK_FALSE(parseWithStates(s, &loaded, &error));
   }
   SUBCASE("formato mais novo") {
-    mutate("\"format\": 5", "\"format\": 6");
+    mutate("\"format\": 6", "\"format\": 7");
   }
   SUBCASE("tipo errado") {
     mutate("\"sampleRate\": 48000", "\"sampleRate\": \"48000\"");
@@ -793,7 +793,7 @@ TEST_CASE("controladores MIDI: mesmo CC e canal troca de parâmetro; outro canal
 // "frameRate" (projeto sem vídeo).
 // O arquivo como o formato 4 o gravava: clips de vídeo sem "video".
 void toFormat4(std::string& j) {
-  j = std::regex_replace(j, std::regex(R"("format": 5)"), R"("format": 4)");
+  j = std::regex_replace(j, std::regex(R"("format": 6)"), R"("format": 4)");
   const std::regex video(R"re(,\s*"video":\s*\{)re");
   for (std::smatch m; std::regex_search(j, m, video);) {
     const auto at = static_cast<std::size_t>(m.position(0));
@@ -1320,10 +1320,10 @@ TEST_CASE("vídeo: clips vinculados se movem juntos e cada um fica no seu tipo d
   CHECK(p.clip(v.vclip)->start == kSec);
 }
 
-TEST_CASE("vídeo: formato 5 salva e abre igual; o 4 e o 3 abrem como 5; trilha errada é recusada") {
+TEST_CASE("vídeo: formato 6 salva e abre igual; o 4 e o 3 abrem como 6; trilha errada é recusada") {
   const VideoProject v = makeVideoProject();
   const SerializedProject s = serializeProject(v.p, "C:/proj");
-  REQUIRE(s.json.find("\"format\": 5") != std::string::npos);
+  REQUIRE(s.json.find("\"format\": 6") != std::string::npos);
   REQUIRE(s.json.find("\"video\"") != std::string::npos);
   Project loaded;
   std::string error;
@@ -1349,7 +1349,7 @@ TEST_CASE("vídeo: formato 5 salva e abre igual; o 4 e o 3 abrem como 5; trilha 
   CHECK(old == audio);
   // No formato 3 não existia clip de vídeo.
   SerializedProject bad3 = s;
-  bad3.json.replace(bad3.json.find("\"format\": 5"), 11, "\"format\": 3");
+  bad3.json.replace(bad3.json.find("\"format\": 6"), 11, "\"format\": 3");
   CHECK_FALSE(parseWithStates(bad3, &old, &error));
 
   // Clip de vídeo em trilha de áudio.
@@ -1464,7 +1464,7 @@ TEST_CASE(
 
   // O formato 4 não tinha gerador.
   SerializedProject old = s;
-  old.json.replace(old.json.find("\"format\": 5"), 11, "\"format\": 4");
+  old.json.replace(old.json.find("\"format\": 6"), 11, "\"format\": 4");
   CHECK_FALSE(parseWithStates(old, &loaded, &error));
 
   const auto refused = [&](const std::string& from, const std::string& to) {
@@ -1483,6 +1483,56 @@ TEST_CASE(
   refused("\"kind\": \"ofxParam\"", "\"kind\": \"volume2\"");
   // Faixa de parâmetro que aponta para um efeito que não existe.
   refused(std::format("\"slot\": {}", r.fx), "\"slot\": 999999");
+}
+
+TEST_CASE(
+    "vídeo (etapa 9): contexto geral e entradas ligadas a trilhas salvam e abrem; o 5 sem elas") {
+  RichVideo r = makeRichVideo();
+  Project& p = r.v.p;
+  Id mask = kNoId;
+  Id mix = kNoId;
+  {
+    Transaction tx(p, "entradas");
+    mask = edits::addTrack(tx, TrackKind::Video, "Máscara", 0);
+    OfxSlot m = testOfx("net.naar.ofxtest.mix");
+    m.general = true;
+    m.inputs = {{"Matte", kNoId}};
+    mix = edits::addOfxEffect(tx, r.v.vclip, 9, m);
+    edits::setOfxInputs(tx, r.v.vclip, mix, true, {{"Matte", mask}, {"Extra", kNoId}});
+    tx.finish();
+  }
+  const Clip* c = clipNamed(p, r.v.vclip);
+  REQUIRE(c->video.effects.size() == 3);
+  const OfxSlot& fx = c->video.effects[2];
+  CHECK(fx.id == mix);
+  CHECK(fx.general);
+  CHECK(fx.inputs == std::vector<OfxInput>{{"Matte", mask}, {"Extra", kNoId}});
+
+  const SerializedProject s = serializeProject(p, "C:/proj");
+  REQUIRE(s.json.find("\"general\": true") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  CHECK(loaded == p);
+
+  // O formato 5 não tinha o contexto geral: os campos não são lidos.
+  SerializedProject five = s;
+  five.json.replace(five.json.find("\"format\": 6"), 11, "\"format\": 5");
+  Project from5;
+  REQUIRE_MESSAGE(parseWithStates(five, &from5, &error), error);
+  const Clip* c5 = clipNamed(from5, r.v.vclip);
+  REQUIRE(c5->video.effects.size() == 3);
+  CHECK_FALSE(c5->video.effects[2].general);
+  CHECK(c5->video.effects[2].inputs.empty());
+
+  // Desligar o contexto geral apaga as entradas.
+  {
+    Transaction tx(p, "desliga");
+    edits::setOfxInputs(tx, r.v.vclip, mix, false, {});
+    tx.finish();
+  }
+  CHECK_FALSE(clipNamed(p, r.v.vclip)->video.effects[2].general);
+  CHECK(clipNamed(p, r.v.vclip)->video.effects[2].inputs.empty());
 }
 
 TEST_CASE("vídeo (etapa 8): copiar, duplicar e cortar dão ids novos aos efeitos e às faixas") {
