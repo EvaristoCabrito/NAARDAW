@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 #include "core/log.h"
 
@@ -97,26 +96,17 @@ bool compile(const char* source, std::size_t size, const char* target, ComPtr<ID
 void inverse(const LayerImage& img, int canvasW, int canvasH, int projectW, int projectH,
              float row0[4], float row1[4], float crop[4]) {
   const Layout& l = img.layout;
-  const double sw = std::max(img.width, 1);
-  const double sh = std::max(img.height, 1);
-  const double cw = canvasW;
-  const double ch = canvasH;
-  const double fit = std::min(cw / sw, ch / sh);
-  const double s = fit * std::max(l.scale, 1e-6);
-  const double cx = cw / 2.0 + l.x * cw / std::max(projectW, 1);
-  const double cy = ch / 2.0 + l.y * ch / std::max(projectH, 1);
-  const double rad = l.rotation * std::numbers::pi / 180.0;
-  const double cs = std::cos(rad);
-  const double sn = std::sin(rad);
-  // u = (cos (px - cx) + sin (py - cy)) / (s sw) + 1/2
-  // v = (-sin (px - cx) + cos (py - cy)) / (s sh) + 1/2
-  row0[0] = static_cast<float>(cs / (s * sw));
-  row0[1] = static_cast<float>(sn / (s * sw));
-  row0[2] = static_cast<float>(0.5 - (cs * cx + sn * cy) / (s * sw));
+  const Placement p = placement(l, img.width, img.height, canvasW, canvasH, projectW, projectH);
+  // Placement::toImage como duas linhas de matriz sobre (px, py, 1):
+  // u = (cos (px - cx) + sin (py - cy)) / sx + 1/2
+  // v = (-sin (px - cx) + cos (py - cy)) / sy + 1/2
+  row0[0] = static_cast<float>(p.cos / p.sx);
+  row0[1] = static_cast<float>(p.sin / p.sx);
+  row0[2] = static_cast<float>(0.5 - (p.cos * p.cx + p.sin * p.cy) / p.sx);
   row0[3] = 0.0f;
-  row1[0] = static_cast<float>(-sn / (s * sh));
-  row1[1] = static_cast<float>(cs / (s * sh));
-  row1[2] = static_cast<float>(0.5 - (-sn * cx + cs * cy) / (s * sh));
+  row1[0] = static_cast<float>(-p.sin / p.sy);
+  row1[1] = static_cast<float>(p.cos / p.sy);
+  row1[2] = static_cast<float>(0.5 - (-p.sin * p.cx + p.cos * p.cy) / p.sy);
   row1[3] = 0.0f;
   crop[0] = static_cast<float>(std::clamp(l.cropLeft, 0.0, 1.0));
   crop[1] = static_cast<float>(std::clamp(l.cropTop, 0.0, 1.0));

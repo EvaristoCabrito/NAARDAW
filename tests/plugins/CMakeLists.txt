@@ -75,7 +75,7 @@ function(naar_test_ofx name)
   target_compile_definitions(${name} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
     _HAS_AUTO_PTR_ETC=1 _SILENCE_CXX17_ADAPTOR_TYPEDEFS_DEPRECATION_WARNING ${ARGN})
   target_compile_options(${name} PRIVATE /W3 /utf-8 /permissive-)
-  target_link_libraries(${name} PRIVATE unofficial::openfx::OfxSupport)
+  target_link_libraries(${name} PRIVATE unofficial::openfx::OfxSupport opengl32)
   set_target_properties(${name} PROPERTIES
     PREFIX ""
     SUFFIX ".ofx"

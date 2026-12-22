@@ -105,7 +105,9 @@ class ParamSet {
   // nullptr se o tipo não é suportado ou o nome já existe.
   Param* define(const std::string& type, const std::string& name, OfxStatus* status);
   // As instâncias copiam os descritores, com o valor padrão.
-  void copyFrom(const ParamSet& descriptor, Rational rate);
+  // projectSize: o quadro canônico da instância. Padrões em coordenadas
+  // normalizadas (kOfxParamCoordinatesNormalised, OFX 1.2) viram pixels dele.
+  void copyFrom(const ParamSet& descriptor, Rational rate, const double projectSize[2]);
   const std::vector<std::unique_ptr<Param>>& all() const { return params_; }
 
   PropertySet props;

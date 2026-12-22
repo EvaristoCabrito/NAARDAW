@@ -865,3 +865,14 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - As entradas só de alfa (as máscaras do openfx-misc) recebem o alfa da imagem ligada. O host também aceita a saída só de alfa, que vira cinza com o mesmo alfa.
 - A chave do cache da camada inclui os clips das trilhas ligadas: uma mudança numa trilha de máscara invalida os quadros que a usam.
 - O cache de plugins passa ao formato 2 com as entradas de cada contexto. Um cache do formato 1 é descartado e tudo é varrido de novo.
+
+### D-104 · Overlays OFX
+
+- O host implementa a `OfxInteractSuiteV1` e anuncia `kOfxImageEffectPropSupportsOverlays`. O overlay é o da própria instância do editor que o inspetor abre: mostra os valores que o inspetor mostra, e o que muda no mouse volta pelo mesmo caminho.
+- O plugin desenha por OpenGL, no contexto da D-102: um framebuffer fora da tela com o tamanho na tela da imagem da camada e a projeção no quadro canônico da instância. O host lê o desenho de volta e a interface o põe sobre o preview como uma textura, nos quatro cantos da imagem posicionada (posição, escala e rotação do clip, as mesmas contas do compositor). O recorte não corta o overlay. O desenho só é refeito quando o tamanho ou o quadro mudam, quando um parâmetro muda ou quando o plugin pede (`interactRedraw`).
+- Os cabeçalhos 1.4 não têm a `OfxDrawSuite` (1.5): os plugins que só desenham por ela ficam sem overlay. Sem OpenGL 3.0, nenhum overlay aparece. Como no CI não há OpenGL (D-102), lá os testes conferem os eventos do mouse e a recusa do desenho; o desenho e o arrasto pela interface são testados na máquina de desenvolvimento.
+- O mouse vai ao overlay de cima (o último efeito da cadeia) e desce até um deles usar o evento. Esse overlay fica com o arrasto até soltar. Sem botão apertado, o movimento vai a todos, para destacarem o que está sob o mouse. Os parâmetros que o plugin muda num evento recebem `InstanceChanged` com `kOfxChangePluginEdited`. Ao soltar, o que mudou vira uma edição do projeto, com um passo de desfazer: valor fixo, ou quadro-chave no cursor se o parâmetro tem faixa de automação. É o mesmo que os controles do inspetor fazem ao soltar.
+- O teclado e o foco não vão aos overlays nesta etapa: o preview não tem foco de teclado próprio, e os atalhos do programa usariam as mesmas teclas.
+- Os overlays aparecem para o clip selecionado, com o inspetor aberto. Cada efeito tem a caixa "Overlay no vídeo", ligada por padrão.
+- Junto veio a conversão dos padrões em coordenadas normalizadas (`kOfxParamPropDefaultCoordinateSystem`, OFX 1.2). O host anuncia a API 1.4 e não convertia: o centro do Transform do openfx-misc começava no canto do quadro, e não no meio. Agora o padrão de um parâmetro X, Y ou XY normalizado é multiplicado pelo quadro canônico da instância ao criá-la.
+- O overlay do NoOp do openfx-misc pede parâmetros que o NoOp não define (`bottomLeft`), e por isso é recusado. O inspetor mostra o motivo.

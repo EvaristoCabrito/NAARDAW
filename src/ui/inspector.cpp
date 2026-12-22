@@ -107,6 +107,18 @@ void InspectorView::draw(Session& s, EditorState& e,
   ImGui::End();
 }
 
+void InspectorView::videoOverlay(Session& s, const EditorState& e, float x, float y, float w,
+                                 float h) {
+  if (e.selectedClips.size() != 1) {
+    return;
+  }
+  const model::Clip* c = s.project().clip(e.selectedClips.front());
+  if (c != nullptr &&
+      (c->kind == model::ClipKind::Video || c->kind == model::ClipKind::Generator)) {
+    video_.overlay(s, *c, x, y, w, h);
+  }
+}
+
 void InspectorView::clipPanel(Session& s, EditorState& e,
                               const std::vector<ofx::PluginInfo>& effects) {
   const model::Clip* c = s.project().clip(e.selectedClips.front());

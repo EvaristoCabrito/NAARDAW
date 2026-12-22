@@ -23,6 +23,10 @@ namespace naar::ofx {
 
 class Binary;
 class Instance;
+class Overlay;
+
+// Evento do mouse num overlay.
+enum class PenEvent : std::uint8_t { Down, Motion, Up };
 
 enum class ParamKind : std::uint8_t {
   Integer,
@@ -130,12 +134,34 @@ class Editor {
   std::vector<video::ParamSetting> press(const std::string& button, double time);
   std::vector<video::ParamSetting> values();
 
+  // O quadro canônico da instância (o da camada).
+  int width() const;
+  int height() const;
+
+  // Overlay (etapa 9): o plugin desenha sobre o preview e usa o mouse.
+  // false se o plugin não tem overlay ou ele falhou (overlayError()).
+  bool hasOverlay();
+  const std::string& overlayError() const { return overlayError_; }
+  // w x h pixels cobrindo o quadro canônico; rgba de cima para baixo, sem
+  // pré-multiplicação. time: quadro da camada.
+  bool drawOverlay(double time, int w, int h, std::vector<std::uint8_t>* rgba, std::string* error);
+  // x, y: coordenadas canônicas (origem embaixo à esquerda) numa área de
+  // w x h pixels. true se o plugin usou o evento; os parâmetros que ele mudou
+  // aparecem em values().
+  bool pen(PenEvent kind, double time, int w, int h, double x, double y);
+  void focus(bool gain, double time, int w, int h);
+  // O desenho do overlay mudou (o plugin pediu ou mudou um parâmetro).
+  bool overlayChanged();
+
  private:
   friend class Host;
   Editor() = default;
 
   std::shared_ptr<Binary> binary_;
   std::unique_ptr<Instance> instance_;
+  std::unique_ptr<Overlay> overlay_;
+  bool overlayTried_ = false;
+  std::string overlayError_;
   video::EffectHost::Context context_ = video::EffectHost::Context::Filter;
 };
 

@@ -60,6 +60,9 @@ class Context {
   // desenho, com a viewport e a projeção em pixels (origem embaixo à
   // esquerda). Devolve a textura; 0 se o framebuffer não ficou completo.
   unsigned beginOutput(int w, int h);
+  // Troca a projeção da saída: w x h unidades cobrem a saída inteira
+  // (overlays: o quadro canônico do efeito).
+  static void project(double w, double h);
   // Lê a saída para out, a partir da coluna x e da linha y.
   void readOutput(video::CpuImage* out, int x, int y);
   // Larga a saída e o estado que o plugin deixou.

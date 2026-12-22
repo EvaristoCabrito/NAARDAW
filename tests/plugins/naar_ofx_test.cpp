@@ -4,7 +4,9 @@
 // direita) e round(valor * 1000) (na transição, round(progresso * 1000)).
 // Os blocos escalam com a escala de renderização.
 //
-//   net.naar.ofxtest.filter      filtro: copia (ou inverte) a entrada
+//   net.naar.ofxtest.filter      filtro: copia (ou inverte) a entrada; o
+//                                overlay é um quadrado verde de 16 pixels da
+//                                tela no "centro", arrastável pelo mouse
 //   net.naar.ofxtest.generator   gerador: pinta a cor "cor"
 //   net.naar.ofxtest.transition  transição: mistura de -> para
 //   net.naar.ofxtest.bytes       filtro só em 8 bits RGB, "unsafe": o host
@@ -15,6 +17,9 @@
 // Compilado com NAAR_OFX_CRASH (naar-ofx-crash), cai no Describe.
 
 #include <ofxsImageEffect.h>
+#include <ofxsInteract.h>
+#include <windows.h>
+#include <GL/gl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -261,6 +266,70 @@ class TestEffect : public OFX::ImageEffect {
   OFX::RGBAParam* colour_ = nullptr;
 };
 
+// Overlay do filtro (etapa 9): o quadrado no "centro". Apertar dentro dele o
+// pega (fica amarelo), arrastar o move e soltar o larga.
+class Handle : public OFX::OverlayInteract {
+ public:
+  static constexpr double kHalf = 8.0;  // pixels da tela
+
+  Handle(OfxInteractHandle handle, OFX::ImageEffect* effect)
+      : OFX::OverlayInteract(handle), centre_(effect->fetchDouble2DParam("centro")) {
+    addParamToSlaveTo(centre_);
+  }
+
+  bool draw(const OFX::DrawArgs& args) override {
+    double x = 0.0;
+    double y = 0.0;
+    centre_->getValueAtTime(args.time, x, y);
+    const double hx = kHalf * args.pixelScale.x;
+    const double hy = kHalf * args.pixelScale.y;
+    glColor4f(grabbed_ ? 1.0f : 0.0f, 1.0f, 0.0f, 1.0f);
+    glBegin(GL_QUADS);
+    glVertex2d(x - hx, y - hy);
+    glVertex2d(x + hx, y - hy);
+    glVertex2d(x + hx, y + hy);
+    glVertex2d(x - hx, y + hy);
+    glEnd();
+    return true;
+  }
+
+  bool penDown(const OFX::PenArgs& args) override {
+    double x = 0.0;
+    double y = 0.0;
+    centre_->getValueAtTime(args.time, x, y);
+    if (std::abs(args.penPosition.x - x) > kHalf * args.pixelScale.x ||
+        std::abs(args.penPosition.y - y) > kHalf * args.pixelScale.y) {
+      return false;
+    }
+    grabbed_ = true;
+    requestRedraw();
+    return true;
+  }
+
+  bool penMotion(const OFX::PenArgs& args) override {
+    if (!grabbed_) {
+      return false;
+    }
+    centre_->setValue(args.penPosition.x, args.penPosition.y);
+    return true;
+  }
+
+  bool penUp(const OFX::PenArgs& /*args*/) override {
+    if (!grabbed_) {
+      return false;
+    }
+    grabbed_ = false;
+    requestRedraw();
+    return true;
+  }
+
+ private:
+  OFX::Double2DParam* centre_;
+  bool grabbed_ = false;
+};
+
+class HandleDescriptor : public OFX::DefaultEffectOverlayDescriptor<HandleDescriptor, Handle> {};
+
 template <Kind K>
 class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
  public:
@@ -312,6 +381,9 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
     desc.setSupportsTiles(true);
     desc.setTemporalClipAccess(false);
     desc.setRenderTwiceAlways(false);
+    if (K == Kind::Filter) {
+      desc.setOverlayInteractDescriptor(new HandleDescriptor);  // o OFX::Support destrói
+    }
   }
 
   void describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum /*context*/) override {
@@ -363,6 +435,12 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
       label->setLabels("Rótulo", "Rótulo", "Rótulo");
       label->setDefault("");
       page->addChild(*label);
+      OFX::Double2DParamDescriptor* centre = desc.defineDouble2DParam("centro");
+      centre->setLabels("Centro", "Centro", "Centro");
+      centre->setHint("Onde o overlay desenha o quadrado (pixels do quadro).");
+      centre->setDefault(100.0, 100.0);
+      centre->setAnimates(false);
+      page->addChild(*centre);
     }
     if (K == Kind::Generator) {
       OFX::RGBAParamDescriptor* colour = desc.defineRGBAParam("cor");

@@ -211,6 +211,7 @@ class Session {
   // --- Vídeo (etapa 6) ----------------------------------------------------------
   // Dispositivo da interface para decodificar e mostrar (nullptr: solta).
   void setGraphics(platform::GraphicsDevice* device, bool hardwareDecode = true);
+  platform::GraphicsDevice* graphics() const { return graphics_; }
   video::VideoPlayer& video() { return video_; }
   // Algum clip de vídeo no projeto.
   bool hasVideo() const { return videoClips_ > 0; }

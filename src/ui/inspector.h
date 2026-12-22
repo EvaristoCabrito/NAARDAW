@@ -21,6 +21,8 @@ class InspectorView {
   // effects: plugins OFX da varredura (efeitos, geradores e transições).
   void draw(Session& s, EditorState& e, const std::vector<plugins::PluginDescription>& plugins,
             const std::vector<ofx::PluginInfo>& effects, bool* open);
+  // Overlays OFX do clip de vídeo selecionado sobre o preview (etapa 9).
+  void videoOverlay(Session& s, const EditorState& e, float x, float y, float w, float h);
 
   // Pede para inserir o plugin na trilha (no fim da cadeia).
   std::function<void(const plugins::PluginDescription&, model::Id track)> onInsertPlugin;

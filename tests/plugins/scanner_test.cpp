@@ -265,7 +265,7 @@ TEST_CASE("varredura: OFX com Describe no naar-scan; o que cai vai para o bloque
     CHECK(good->format == plugins::PluginFormat::Ofx);
     CHECK(good->status == scanner::ModuleStatus::Ok);
     CHECK(good->plugins.empty());  // nada para o áudio
-    REQUIRE(good->effects.size() == 4);
+    REQUIRE(good->effects.size() == 5);
     const ofx::PluginInfo* filter = nullptr;
     for (const ofx::PluginInfo& e : good->effects) {
       if (e.id == test::kOfxFilter) {
@@ -276,7 +276,7 @@ TEST_CASE("varredura: OFX com Describe no naar-scan; o que cai vai para o bloque
     CHECK(filter->label == "NAAR Teste: Filtro");
     const auto* ctx = filter->find(video::EffectHost::Context::Filter);
     REQUIRE(ctx != nullptr);
-    CHECK(ctx->params.size() == 5);  // página, valor, zerar, modo, rótulo
+    CHECK(ctx->params.size() == 6);  // página, valor, zerar, modo, rótulo, centro
 
     const auto* crash = findByName(cache, "naar-ofx-crash.ofx");
     REQUIRE(crash != nullptr);

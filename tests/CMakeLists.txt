@@ -2,7 +2,7 @@ find_package(doctest CONFIG REQUIRED)
 
 # Apoio comum: mídia de teste e render offline.
 add_library(naar_test_support STATIC common/render_support.h common/render_support.cpp
-  common/ofx_support.h)
+  common/ofx_support.h common/headless_gui.h)
 target_include_directories(naar_test_support PUBLIC common)
 target_link_libraries(naar_test_support PUBLIC naar_audio naar_model naar_platform)
 naar_target_defaults(naar_test_support)
@@ -42,7 +42,8 @@ add_executable(naar_video_tests
   video/video_support.h video/video_support.cpp
   video/video_test.cpp
   video/proxy_test.cpp
-  video/composition_test.cpp)
+  video/composition_test.cpp
+  video/overlay_test.cpp)
 target_link_libraries(naar_video_tests PRIVATE naar_rtcheck naar_core naar_platform naar_audio
   naar_video naar_ofx naar_studio naar_testmedia naar_test_support doctest::doctest)
 target_compile_definitions(naar_video_tests PRIVATE

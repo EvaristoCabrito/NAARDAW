@@ -706,3 +706,192 @@ TEST_CASE("GPU: o exemplo OpenGL do SDK e o Shadertoy renderizam por OpenGL (eta
   // Metade da entrada entra na mistura: o vermelho médio do gradiente é 0,5.
   CHECK(difference / (kW * kH) == doctest::Approx(0.25).epsilon(0.05));
 }
+
+namespace {
+
+// Pixel RGBA de 8 bits de um overlay (linhas de cima para baixo).
+const std::uint8_t* overlayPixel(const std::vector<std::uint8_t>& rgba, int w, int x, int y) {
+  return rgba.data() +
+         (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) *
+             4;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "OFX: overlay do naar-ofx-test: desenha o quadrado e o mouse arrasta o centro (etapa 9)") {
+  ofx::Host host;
+  std::string error;
+  auto ed = host.edit(test::ofxEffect(test::kOfxFilter), EffectHost::Context::Filter, 1920, 1080,
+                      {30, 1}, 90, &error);
+  REQUIRE_MESSAGE(ed != nullptr, error);
+  REQUIRE_MESSAGE(ed->hasOverlay(), ed->overlayError());
+  CHECK(ed->width() == 1920);
+  CHECK(ed->height() == 1080);
+  // Área de 480x270: um pixel da tela são 4 do quadro.
+  constexpr int kW = 480;
+  constexpr int kH = 270;
+
+  // Longe do quadrado (100, 100): o plugin não usa o evento.
+  CHECK_FALSE(ed->pen(ofx::PenEvent::Down, 0, kW, kH, 1000.0, 1000.0));
+  CHECK_FALSE(ed->pen(ofx::PenEvent::Up, 0, kW, kH, 1000.0, 1000.0));
+  (void)ed->overlayChanged();
+
+  // Pega a 6 pixels da tela do centro (24 do quadro), arrasta e solta.
+  CHECK(ed->pen(ofx::PenEvent::Down, 0, kW, kH, 124.0, 76.0));
+  CHECK(ed->pen(ofx::PenEvent::Motion, 0, kW, kH, 300.0, 200.0));
+  CHECK(ed->overlayChanged());
+  CHECK(ed->pen(ofx::PenEvent::Up, 0, kW, kH, 300.0, 200.0));
+  bool moved = false;
+  for (const video::ParamSetting& v : ed->values()) {
+    if (v.name == "centro") {
+      CHECK(v.numbers == std::vector<double>{300.0, 200.0});
+      moved = true;
+    }
+  }
+  CHECK(moved);
+  // Fora do quadrado novo, o mouse passa sem efeito.
+  CHECK_FALSE(ed->pen(ofx::PenEvent::Down, 0, kW, kH, 100.0, 100.0));
+
+  std::vector<std::uint8_t> rgba;
+  if (!ofx::gl::info().available) {
+    CHECK_FALSE(ed->drawOverlay(0, kW, kH, &rgba, &error));
+    CHECK(error.find("OpenGL") != std::string::npos);
+  } else {
+    REQUIRE_MESSAGE(ed->drawOverlay(0, kW, kH, &rgba, &error), error);
+    REQUIRE(rgba.size() == std::size_t{kW} * kH * 4);
+    // O centro (300, 200) do quadro é o pixel (75, 50) da área, contado de
+    // baixo: a linha 220 de cima. O quadrado tem 16 pixels da tela.
+    const std::uint8_t* c = overlayPixel(rgba, kW, 75, kH - 50);
+    CHECK(c[0] == 0);
+    CHECK(c[1] == 255);
+    CHECK(c[2] == 0);
+    CHECK(c[3] == 255);
+    CHECK(overlayPixel(rgba, kW, 75 + 5, kH - 50 - 5)[1] == 255);
+    CHECK(overlayPixel(rgba, kW, 75 + 12, kH - 50)[3] == 0);
+    CHECK(overlayPixel(rgba, kW, 5, 5)[3] == 0);
+    int opaque = 0;
+    for (std::size_t k = 3; k < rgba.size(); k += 4) {
+      opaque += rgba[k] != 0 ? 1 : 0;
+    }
+    CHECK(opaque >= 15 * 15);
+    CHECK(opaque <= 17 * 17);
+  }
+
+  // Plugin sem overlay.
+  auto gen = host.edit(test::ofxEffect(test::kOfxGenerator), EffectHost::Context::Generator, 1920,
+                       1080, {30, 1}, 90, &error);
+  REQUIRE_MESSAGE(gen != nullptr, error);
+  CHECK_FALSE(gen->hasOverlay());
+  CHECK(gen->overlayError().empty());
+  CHECK_FALSE(gen->pen(ofx::PenEvent::Down, 0, kW, kH, 100.0, 100.0));
+}
+
+TEST_CASE("terceiros: os overlays do openfx-misc desenham e recebem o mouse (etapa 9)") {
+  const std::vector<std::filesystem::path> folders = thirdPartyFolders();
+  if (folders.empty()) {
+    MESSAGE("NAAR_THIRD_PARTY_OFX não definida; overlays de terceiros não testados");
+    return;
+  }
+  constexpr int kW = 640;
+  constexpr int kH = 360;
+  ofx::Host host;
+  int overlays = 0;
+  int drawn = 0;
+  int handled = 0;
+  std::vector<std::string> failures;
+  for (const std::filesystem::path& bin : ofx::findBinaries(folders)) {
+    std::vector<ofx::PluginInfo> plugins;
+    std::string error;
+    if (!ofx::describeBinary(bin, &plugins, &error)) {
+      continue;
+    }
+    for (const ofx::PluginInfo& p : plugins) {
+      if (p.contexts.empty()) {
+        continue;
+      }
+      const ofx::PluginInfo::Context& ctx = p.contexts[0];
+      EffectRef e;
+      e.slot = 1;
+      e.pluginId = p.id;
+      e.versionMajor = p.versionMajor;
+      e.path = p.path;
+      if (ctx.context == EffectHost::Context::General) {
+        e.general = true;
+        for (std::size_t k = 1; k < ctx.inputs.size(); ++k) {
+          e.inputs.push_back({ctx.inputs[k].name, 0});
+        }
+      }
+      auto ed = host.edit(e, ctx.context, kW, kH, {30, 1}, 30, &error);
+      if (ed == nullptr || !ed->hasOverlay()) {
+        // O overlay do NoOp pede os parâmetros do retângulo ("bottomLeft"),
+        // que o NoOp não define: recusa conhecida do plugin.
+        if (ed != nullptr && !ed->overlayError().empty() && p.id != "net.sf.openfx.NoOpPlugin") {
+          failures.push_back(p.id + ": " + ed->overlayError());
+        }
+        continue;
+      }
+      ++overlays;
+      CAPTURE(p.id);
+      if (ofx::gl::info().available) {
+        std::vector<std::uint8_t> rgba;
+        if (!ed->drawOverlay(3, kW, kH, &rgba, &error)) {
+          failures.push_back(p.id + ": " + error);
+          continue;
+        }
+        bool any = false;
+        for (std::size_t k = 3; k < rgba.size() && !any; k += 4) {
+          any = rgba[k] != 0;
+        }
+        drawn += any ? 1 : 0;
+      }
+      // Um arrasto no meio do quadro: o plugin pode usar ou não, mas não falha.
+      const double cx = kW / 2.0;
+      const double cy = kH / 2.0;
+      bool used = ed->pen(ofx::PenEvent::Down, 3, kW, kH, cx, cy);
+      used = ed->pen(ofx::PenEvent::Motion, 3, kW, kH, cx + 20.0, cy + 10.0) || used;
+      used = ed->pen(ofx::PenEvent::Up, 3, kW, kH, cx + 20.0, cy + 10.0) || used;
+      handled += used ? 1 : 0;
+      (void)ed->values();
+    }
+  }
+  std::string list;
+  for (const std::string& f : failures) {
+    list += "\n  " + f;
+  }
+  MESSAGE(std::format("{} overlays, {} desenharam, {} usaram o arrasto; falhas:{}", overlays, drawn,
+                      handled, list));
+  CHECK(failures.empty());
+  CHECK(overlays >= 10);
+  if (ofx::gl::info().available) {
+    CHECK(drawn >= overlays / 2);
+  }
+  CHECK(handled >= 1);
+}
+
+TEST_CASE("terceiros: padrões em coordenadas normalizadas viram pixels do quadro (etapa 9)") {
+  if (thirdPartyFolders().empty()) {
+    MESSAGE("NAAR_THIRD_PARTY_OFX não definida; padrões normalizados não testados");
+    return;
+  }
+  // O "center" do Transform do openfx-misc tem padrão (0,5, 0,5) normalizado.
+  ofx::PluginInfo transform;
+  REQUIRE(findThirdParty("net.sf.openfx.TransformPlugin", &transform));
+  EffectRef e;
+  e.slot = 1;
+  e.pluginId = transform.id;
+  e.versionMajor = transform.versionMajor;
+  e.path = transform.path;
+  ofx::Host host;
+  std::string error;
+  auto ed = host.edit(e, EffectHost::Context::Filter, 640, 360, {30, 1}, 30, &error);
+  REQUIRE_MESSAGE(ed != nullptr, error);
+  const std::vector<ofx::ParamInfo> params = ed->params();
+  const ofx::ParamInfo* center = findParam(params, "center");
+  REQUIRE(center != nullptr);
+  CHECK(center->defaults == std::vector<double>{320.0, 180.0});
+  // O padrão não é valor mudado: nada a gravar.
+  for (const video::ParamSetting& v : ed->values()) {
+    CHECK(v.name != "center");
+  }
+}

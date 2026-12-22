@@ -11,7 +11,9 @@
 
 #include "core/curve.h"
 #include "model/edits.h"
+#include "platform/win/d3d11_device.h"
 #include "render/timeline.h"
+#include "video/video_timeline.h"
 
 namespace naar::ui {
 
@@ -610,17 +612,290 @@ void VideoInspector::commitParam(Session& s, const model::Clip& c, const model::
       edits::setOfxParam(tx, clip, slotId, model::OfxParamValue{v.name, v.numbers, v.text});
     }
   });
-  // O editor já está com estes valores: não precisa refazer.
+  keepEditor(s, clip, slotId, open);
+}
+
+namespace {
+
+// O slot do clip com o id (gerador, transição ou efeito).
+const model::OfxSlot* slotOf(const model::Clip& c, Id slot) {
+  for (const model::OfxSlot* sl : {&c.video.generator, &c.video.transition.plugin}) {
+    if (sl->id == slot) {
+      return sl;
+    }
+  }
+  for (const model::OfxSlot& sl : c.video.effects) {
+    if (sl.id == slot) {
+      return &sl;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+void VideoInspector::keepEditor(Session& s, Id clip, Id slot, Open& open) {
   if (const model::Clip* now = s.project().clip(clip)) {
-    for (const model::OfxSlot* sl : {&now->video.generator, &now->video.transition.plugin}) {
-      if (sl->id == slotId) {
-        open.made = *sl;
+    if (const model::OfxSlot* sl = slotOf(*now, slot)) {
+      open.made = *sl;
+    }
+  }
+}
+
+// --- Overlays (etapa 9) ------------------------------------------------------------
+
+void VideoInspector::commitOverlay(Session& s, Id clip, Id slotId) {
+  const auto it = open_.find(slotId);
+  const model::Clip* c = s.project().clip(clip);
+  const model::OfxSlot* slot = c != nullptr ? slotOf(*c, slotId) : nullptr;
+  if (it == open_.end() || it->second.editor == nullptr || slot == nullptr) {
+    return;
+  }
+  Open& open = it->second;
+  const std::vector<video::ParamSetting> values = open.editor->values();
+  const std::vector<ofx::ParamInfo> params = open.editor->params();
+  const Flicks t = s.position() - c->origin();
+  const Flicks tol = framesToFlicks(1, s.project().settings.frameRate) / 2;
+
+  // O que mudou em relação ao projeto: valor fixo, ou quadro-chave no cursor
+  // se o parâmetro tem faixa de automação.
+  struct Key {
+    model::AutomationTarget target;
+    std::vector<model::AutomationPoint> points;
+  };
+  std::vector<model::OfxParamValue> set;
+  std::vector<std::string> reset;
+  std::vector<Key> keys;
+  const auto animatedLane = [&](const std::string& name, int k) {
+    return laneOf(
+        *c, {model::AutomationTargetKind::OfxParam, slotId, static_cast<std::uint32_t>(k), name});
+  };
+  for (const video::ParamSetting& v : values) {
+    const model::OfxParamValue* stored = slot->param(v.name);
+    if (stored != nullptr && stored->numbers == v.numbers && stored->text == v.text) {
+      continue;
+    }
+    const auto info = std::find_if(params.begin(), params.end(),
+                                   [&](const ofx::ParamInfo& i) { return i.name == v.name; });
+    bool animated = false;
+    if (info != params.end() && numeric(*info)) {
+      for (int k = 0; k < components(*info); ++k) {
+        animated = animated || animatedLane(v.name, k) != nullptr;
       }
     }
-    for (const model::OfxSlot& sl : now->video.effects) {
-      if (sl.id == slotId) {
-        open.made = sl;
+    if (!animated) {
+      set.push_back({v.name, v.numbers, v.text});
+      continue;
+    }
+    for (int k = 0; k < components(*info) && k < static_cast<int>(v.numbers.size()); ++k) {
+      const model::AutomationLane* old = animatedLane(v.name, k);
+      keys.push_back(
+          {{model::AutomationTargetKind::OfxParam, slotId, static_cast<std::uint32_t>(k), v.name},
+           upsert(old != nullptr ? old->points : std::vector<model::AutomationPoint>{}, t,
+                  info->toUnit(k, v.numbers[static_cast<std::size_t>(k)]), tol)});
+    }
+  }
+  for (const model::OfxParamValue& old : slot->params) {
+    const bool kept = std::any_of(values.begin(), values.end(),
+                                  [&](const video::ParamSetting& v) { return v.name == old.name; });
+    if (!kept) {
+      reset.push_back(old.name);
+    }
+  }
+  if (set.empty() && reset.empty() && keys.empty()) {
+    return;
+  }
+  s.edit("Overlay do efeito", [&](model::Transaction& tx) {
+    for (const std::string& name : reset) {
+      edits::resetOfxParam(tx, clip, slotId, name);
+    }
+    for (model::OfxParamValue& v : set) {
+      edits::setOfxParam(tx, clip, slotId, std::move(v));
+    }
+    for (Key& k : keys) {
+      const Id lane = edits::ensureClipLane(tx, clip, k.target);
+      edits::setClipLanePoints(tx, clip, lane, std::move(k.points));
+    }
+  });
+  keepEditor(s, clip, slotId, open);
+}
+
+bool VideoInspector::drawOverlay(Session& s, Open& open, double frame, int w, int h) {
+  platform::GraphicsDevice* g = s.graphics();
+  if (g == nullptr) {
+    return false;
+  }
+  const bool resized = open.overlayWidth != w || open.overlayHeight != h;
+  if (!resized && open.overlayTime == frame && open.overlayDrawn &&
+      !open.editor->overlayChanged()) {
+    return true;  // a textura ainda vale
+  }
+  open.overlayDrawn = false;
+  if (!open.editor->drawOverlay(frame, w, h, &overlayPixels_, &open.overlayError)) {
+    return false;
+  }
+  open.overlayError.clear();
+  if (open.overlayTexture == nullptr || resized) {
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = static_cast<UINT>(w);
+    desc.Height = static_cast<UINT>(h);
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DYNAMIC;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    open.overlayTexture.Reset();
+    open.overlaySrv.Reset();
+    if (FAILED(g->device()->CreateTexture2D(&desc, nullptr, open.overlayTexture.GetAddressOf())) ||
+        FAILED(g->device()->CreateShaderResourceView(open.overlayTexture.Get(), nullptr,
+                                                     open.overlaySrv.GetAddressOf()))) {
+      open.overlayTexture.Reset();
+      open.overlaySrv.Reset();
+      open.overlayError = std::format("sem textura de {}x{} para o overlay", w, h);
+      return false;
+    }
+  }
+  {
+    const platform::DeviceLock lock(g->multithread());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(
+            g->context()->Map(open.overlayTexture.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+      open.overlayError = "a textura do overlay não abriu";
+      return false;
+    }
+    const std::size_t row = static_cast<std::size_t>(w) * 4;
+    for (int y = 0; y < h; ++y) {
+      std::copy_n(
+          overlayPixels_.data() + static_cast<std::size_t>(y) * row, row,
+          static_cast<std::uint8_t*>(mapped.pData) + static_cast<std::size_t>(y) * mapped.RowPitch);
+    }
+    g->context()->Unmap(open.overlayTexture.Get(), 0);
+  }
+  open.overlayWidth = w;
+  open.overlayHeight = h;
+  open.overlayTime = frame;
+  open.overlayDrawn = true;
+  return true;
+}
+
+void VideoInspector::overlay(Session& s, const model::Clip& c, float x, float y, float w, float h) {
+  const Flicks now = s.position();
+  if (c.id != openClip_ || now < c.start || now >= c.start + c.length || w < 1.0f || h < 1.0f) {
+    penSlot_ = kNoId;
+    return;
+  }
+  const model::Project& p = s.project();
+  const int projectW = std::max(p.settings.width, 1);
+  const int projectH = std::max(p.settings.height, 1);
+  video::Layout layout;
+  layout.x = c.video.x;
+  layout.y = c.video.y;
+  layout.scale = c.video.scale;
+  layout.rotation = c.video.rotation;
+  const double frame = static_cast<double>(
+      flicksToFrames(std::max<Flicks>(now - c.origin(), 0), p.settings.frameRate));
+
+  // Os overlays mostrados, de baixo (gerador, primeiro efeito) para cima.
+  struct Shown {
+    Id slot = kNoId;
+    Open* open = nullptr;
+    video::Placement place;
+    int w = 1;
+    int h = 1;
+  };
+  std::vector<Shown> shown;
+  std::vector<const model::OfxSlot*> slots;
+  if (c.kind == model::ClipKind::Generator) {
+    slots.push_back(&c.video.generator);
+  }
+  for (const model::OfxSlot& fx : c.video.effects) {
+    slots.push_back(&fx);
+  }
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
+  for (const model::OfxSlot* slot : slots) {
+    const auto it = open_.find(slot->id);
+    if (slot->bypass || it == open_.end()) {
+      continue;
+    }
+    Open& open = it->second;
+    if (open.editor == nullptr || !(open.made == *slot) || !open.showOverlay ||
+        !open.editor->hasOverlay()) {
+      continue;
+    }
+    Shown sh;
+    sh.slot = slot->id;
+    sh.open = &open;
+    sh.place = video::placement(layout, open.editor->width(), open.editor->height(), projectW,
+                                projectH, projectW, projectH);
+    // Os cantos da imagem na tela.
+    std::array<ImVec2, 4> corners;
+    const double uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    for (int k = 0; k < 4; ++k) {
+      double px = 0.0;
+      double py = 0.0;
+      sh.place.toCanvas(uv[k][0], uv[k][1], &px, &py);
+      corners[static_cast<std::size_t>(k)] = ImVec2(x + static_cast<float>(px * w / projectW),
+                                                    y + static_cast<float>(py * h / projectH));
+    }
+    const auto length = [](ImVec2 a, ImVec2 b) {
+      return std::hypot(static_cast<double>(b.x - a.x), static_cast<double>(b.y - a.y));
+    };
+    sh.w = static_cast<int>(std::clamp(std::lround(length(corners[0], corners[1])), 1L, 4096L));
+    sh.h = static_cast<int>(std::clamp(std::lround(length(corners[0], corners[3])), 1L, 4096L));
+    if (!drawOverlay(s, open, frame, sh.w, sh.h)) {
+      continue;
+    }
+    const auto id =
+        static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(open.overlaySrv.Get()));
+    dl->AddImageQuad(ImTextureRef(id), corners[0], corners[1], corners[2], corners[3]);
+    shown.push_back(sh);
+  }
+  dl->PopClipRect();
+  if (shown.empty()) {
+    penSlot_ = kNoId;
+    return;
+  }
+
+  // O mouse: a posição no quadro canônico de cada overlay.
+  ImGui::SetCursorScreenPos(ImVec2(x, y));
+  ImGui::InvisibleButton("##overlay", ImVec2(w, h));
+  const ImVec2 m = ImGui::GetIO().MousePos;
+  const bool moved = m.x != lastMouse_[0] || m.y != lastMouse_[1];
+  lastMouse_ = {m.x, m.y};
+  const auto pen = [&](const Shown& sh, ofx::PenEvent kind) {
+    double u = 0.0;
+    double v = 0.0;
+    sh.place.toImage(static_cast<double>(m.x - x) * projectW / w,
+                     static_cast<double>(m.y - y) * projectH / h, &u, &v);
+    ofx::Editor& ed = *sh.open->editor;
+    return ed.pen(kind, frame, sh.w, sh.h, u * ed.width(), (1.0 - v) * ed.height());
+  };
+  const auto held = std::find_if(shown.begin(), shown.end(),
+                                 [&](const Shown& sh) { return sh.slot == penSlot_; });
+  if (penSlot_ != kNoId && held == shown.end()) {
+    penSlot_ = kNoId;  // o overlay sumiu no meio do arrasto
+  }
+  if (ImGui::IsItemActivated()) {
+    for (auto sh = shown.rbegin(); sh != shown.rend(); ++sh) {
+      if (pen(*sh, ofx::PenEvent::Down)) {
+        penSlot_ = sh->slot;
+        break;
       }
+    }
+  } else if (penSlot_ != kNoId && ImGui::IsItemDeactivated()) {
+    const Id slot = penSlot_;
+    penSlot_ = kNoId;
+    pen(*held, ofx::PenEvent::Up);
+    commitOverlay(s, c.id, slot);
+  } else if (penSlot_ != kNoId && moved) {
+    pen(*held, ofx::PenEvent::Motion);
+  } else if (ImGui::IsItemHovered() && moved) {
+    // Sem botão: o plugin pode destacar o que está sob o mouse.
+    for (const Shown& sh : shown) {
+      pen(sh, ofx::PenEvent::Motion);
     }
   }
 }
@@ -631,6 +906,18 @@ void VideoInspector::slotParams(Session& s, const model::Clip& c, const model::O
   if (!open.error.empty()) {
     ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Plugin não carregou: %s",
                        open.error.c_str());
+  }
+  if (open.editor != nullptr && context != Context::Transition && open.editor->hasOverlay()) {
+    ImGui::Checkbox("Overlay no vídeo", &open.showOverlay);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("O plugin desenha sobre o vídeo e responde ao mouse.");
+    }
+    if (!open.overlayError.empty()) {
+      ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Overlay: %s", open.overlayError.c_str());
+    }
+  } else if (open.editor != nullptr && !open.editor->overlayError().empty()) {
+    ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Overlay recusado: %s",
+                       open.editor->overlayError().c_str());
   }
   std::vector<ofx::ParamInfo> params;
   if (open.editor != nullptr) {

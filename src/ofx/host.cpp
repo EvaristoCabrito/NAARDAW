@@ -15,6 +15,7 @@
 
 #include "core/log.h"
 #include "ofx/instance.h"
+#include "ofx/overlay.h"
 #include "ofx/plugin.h"
 
 namespace naar::ofx {
@@ -414,7 +415,50 @@ bool describeBinary(const std::filesystem::path& file, std::vector<PluginInfo>* 
 // --- Editor -----------------------------------------------------------------
 
 Editor::~Editor() {
+  overlay_.reset();   // antes da instância
   instance_.reset();  // antes do binário
+}
+
+int Editor::width() const {
+  return instance_->width();
+}
+
+int Editor::height() const {
+  return instance_->height();
+}
+
+bool Editor::hasOverlay() {
+  if (!overlayTried_) {
+    overlayTried_ = true;
+    overlay_ = Overlay::create(instance_.get(), &overlayError_);
+  }
+  return overlay_ != nullptr;
+}
+
+bool Editor::drawOverlay(double time, int w, int h, std::vector<std::uint8_t>* rgba,
+                         std::string* error) {
+  if (!hasOverlay()) {
+    *error = overlayError_.empty() ? "o plugin não tem overlay" : overlayError_;
+    return false;
+  }
+  return overlay_->draw({w, h, time}, rgba, error);
+}
+
+bool Editor::pen(PenEvent kind, double time, int w, int h, double x, double y) {
+  if (!hasOverlay()) {
+    return false;
+  }
+  return overlay_->pen(kind, {w, h, time}, x, y, kind == PenEvent::Motion ? 0.0 : 1.0);
+}
+
+void Editor::focus(bool gain, double time, int w, int h) {
+  if (hasOverlay()) {
+    overlay_->focus(gain, {w, h, time});
+  }
+}
+
+bool Editor::overlayChanged() {
+  return hasOverlay() && overlay_->takeRedraw();
 }
 
 std::vector<ParamInfo> Editor::params() const {
@@ -429,6 +473,9 @@ std::vector<video::ParamSetting> Editor::set(const video::ParamSetting& value, d
       p->setNumbers(value.numbers);
     }
     instance_->changed(value.name, time);
+    if (overlay_ != nullptr) {
+      overlay_->requestRedraw();
+    }
   }
   return values();
 }
@@ -436,6 +483,9 @@ std::vector<video::ParamSetting> Editor::set(const video::ParamSetting& value, d
 std::vector<video::ParamSetting> Editor::press(const std::string& button, double time) {
   if (instance_->params.find(button) != nullptr) {
     instance_->changed(button, time);
+    if (overlay_ != nullptr) {
+      overlay_->requestRedraw();
+    }
   }
   return values();
 }

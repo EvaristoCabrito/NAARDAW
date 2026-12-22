@@ -455,7 +455,8 @@ bool Instance::start(const video::EffectRef& effect, std::string* error) {
   props.addInt(kOfxImageEffectInstancePropSequentialRender, 0);
   props.addDouble(kOfxImageEffectPropFrameRate, fps);
   props.addInt(kOfxPropIsInteractive, 0);
-  params.copyFrom(d->params, setup_.rate);
+  const double project[2] = {static_cast<double>(setup_.width), static_cast<double>(setup_.height)};
+  params.copyFrom(d->params, setup_.rate, project);
   for (const auto& dc : d->clips()) {
     defineClip(dc->name());
   }
@@ -659,15 +660,15 @@ void Instance::purge() {
   p->action(kOfxActionPurgeCaches, handle(), nullptr, nullptr);
 }
 
-void Instance::changed(const std::string& param, double time) {
+void Instance::changed(const std::string& param, double time, const char* why) {
   Plugin* p = plugin();
   const std::lock_guard<std::recursive_mutex> lock(p->mutex());
   PropertySet reason;
-  reason.addString(kOfxPropChangeReason, kOfxChangeUserEdited);
+  reason.addString(kOfxPropChangeReason, why);
   PropertySet in;
   in.addString(kOfxPropType, kOfxTypeParameter);
   in.addString(kOfxPropName, param);
-  in.addString(kOfxPropChangeReason, kOfxChangeUserEdited);
+  in.addString(kOfxPropChangeReason, why);
   in.addDouble(kOfxPropTime, time);
   in.addDoubles(kOfxImageEffectPropRenderScale, {1.0, 1.0});
   p->action(kOfxActionBeginInstanceChanged, handle(), &reason, nullptr);

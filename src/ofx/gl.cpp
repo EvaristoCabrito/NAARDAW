@@ -348,6 +348,14 @@ unsigned Context::beginOutput(int w, int h) {
   return output_;
 }
 
+void Context::project(double w, double h) {
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(0.0, w, 0.0, h, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+}
+
 void Context::readOutput(video::CpuImage* out, int x, int y) {
   glPixelStorei(GL_PACK_ALIGNMENT, 4);
   glPixelStorei(GL_PACK_ROW_LENGTH, out->width);

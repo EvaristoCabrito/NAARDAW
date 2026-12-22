@@ -4,6 +4,7 @@
 // tamanho do painel com a proporção do projeto, e o seletor de qualidade.
 
 #include <cstdint>
+#include <functional>
 
 #include "ui/session.h"
 #include "video/video_player.h"
@@ -15,7 +16,10 @@ class VideoPreview {
   // A cada quadro desenhado, com o painel aberto ou não: mantém a sincronia,
   // a leitura antecipada e a contagem de quadros perdidos (seção 9).
   void update(Session& s);
-  void draw(Session& s, bool* open);
+  // overlay: chamado dentro da janela com a área do quadro do projeto na tela
+  // (x, y, largura, altura), para os overlays dos efeitos (etapa 9).
+  void draw(Session& s, bool* open,
+            const std::function<void(float, float, float, float)>& overlay = {});
 
   const video::VideoPlayer::Picture& picture() const { return picture_; }
 

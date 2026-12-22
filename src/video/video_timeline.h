@@ -34,6 +34,25 @@ struct Layout {
   Blend blend = Blend::Normal;
 };
 
+// Onde a imagem de uma camada fica no quadro, em pixels do quadro (de cima
+// para baixo): o posicionamento do compositor. u, v: 0..1 na imagem, v de
+// cima para baixo. O recorte não muda a posição.
+struct Placement {
+  double cx = 0.0;  // centro da imagem no quadro
+  double cy = 0.0;
+  double sx = 1.0;  // tamanho da imagem no quadro (com a escala)
+  double sy = 1.0;
+  double cos = 1.0;  // rotação
+  double sin = 0.0;
+
+  void toCanvas(double u, double v, double* px, double* py) const;
+  void toImage(double px, double py, double* u, double* v) const;
+};
+// imageW x imageH: a imagem (a proporção); canvasW x canvasH: o quadro;
+// projectW x projectH: a unidade de Layout::x e y.
+Placement placement(const Layout& layout, int imageW, int imageH, int canvasW, int canvasH,
+                    int projectW, int projectH);
+
 // Efeito OFX de um clip, como o host OFX precisa para criar a instância.
 struct ParamSetting {
   std::string name;

@@ -48,8 +48,13 @@ class Instance : public Effect {
               std::span<const video::EffectInputImage> extras = {});
   void purge();
 
-  // Edição (o inspetor): o usuário mudou `param`.
-  void changed(const std::string& param, double time);
+  // Edição (o inspetor): o usuário mudou `param` (ou o plugin, num overlay:
+  // kOfxChangePluginEdited).
+  void changed(const std::string& param, double time, const char* why = kOfxChangeUserEdited);
+  // O quadro canônico e o contexto (kOfxImageEffectContext*).
+  int width() const { return setup_.width; }
+  int height() const { return setup_.height; }
+  const std::string& context() const { return setup_.context; }
   void sync();
 
   OfxStatus clipImage(Clip* clip, double time, OfxPropertySetHandle* image) override;

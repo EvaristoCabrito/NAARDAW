@@ -357,12 +357,30 @@ Param* ParamSet::define(const std::string& type, const std::string& name, OfxSta
   return params_.back().get();
 }
 
-void ParamSet::copyFrom(const ParamSet& descriptor, Rational rate) {
+void ParamSet::copyFrom(const ParamSet& descriptor, Rational rate, const double projectSize[2]) {
   props.merge(descriptor.props);
   for (const auto& d : descriptor.params_) {
     auto p = std::make_unique<Param>(d->type(), d->name());
     p->props.merge(d->props);
     p->setFrameRate(rate);
+    if (!p->isText() &&
+        p->props.string(kOfxParamPropDefaultCoordinateSystem) == kOfxParamCoordinatesNormalised) {
+      // Quais componentes são x e quais são y no quadro (o deslocamento do
+      // projeto é zero).
+      const std::string type = p->props.string(kOfxParamPropDoubleType);
+      const bool xy = type == kOfxParamDoubleTypeXY || type == kOfxParamDoubleTypeXYAbsolute;
+      const bool x = xy || type == kOfxParamDoubleTypeX || type == kOfxParamDoubleTypeXAbsolute;
+      const bool y = type == kOfxParamDoubleTypeY || type == kOfxParamDoubleTypeYAbsolute;
+      if (PropertySet::Property* def = p->props.find(kOfxParamPropDefault);
+          def != nullptr && def->type == PropertySet::Type::Double) {
+        if ((x || y) && !def->doubles.empty()) {
+          def->doubles[0] *= x ? projectSize[0] : projectSize[1];
+        }
+        if (xy && def->doubles.size() > 1) {
+          def->doubles[1] *= projectSize[1];
+        }
+      }
+    }
     p->resetToDefault();
     params_.push_back(std::move(p));
   }

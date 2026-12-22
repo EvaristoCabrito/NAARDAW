@@ -50,7 +50,8 @@ void VideoPreview::update(Session& s) {
   picture_ = s.video().present(t, s.videoRolling());
 }
 
-void VideoPreview::draw(Session& s, bool* open) {
+void VideoPreview::draw(Session& s, bool* open,
+                        const std::function<void(float, float, float, float)>& overlay) {
   if (!ImGui::Begin("Vídeo", open)) {
     ImGui::End();
     return;
@@ -123,6 +124,11 @@ void VideoPreview::draw(Session& s, bool* open) {
     const ImVec2 ts = ImGui::CalcTextSize(text);
     dl->AddText(ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f),
                 IM_COL32(120, 120, 120, 255), text);
+  }
+  if (overlay && picture_.frame != nullptr) {
+    // Sobre o quadro do projeto; o Dummy depois fecha a área do painel.
+    overlay(p0.x, p0.y, w, h);
+    ImGui::SetCursorScreenPos(origin);
   }
   ImGui::Dummy(avail);
   ImGui::End();

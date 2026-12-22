@@ -720,7 +720,12 @@ void Studio::draw(unsigned dockspace) {
     mixer_.draw(*session_, editor_, &showMixer_);
   }
   if (showVideo_) {
-    preview_.draw(*session_, &showVideo_);
+    // Os overlays OFX usam os editores do inspetor: só com ele aberto.
+    preview_.draw(*session_, &showVideo_, [this](float x, float y, float w, float h) {
+      if (showInspector_) {
+        inspector_.videoOverlay(*session_, editor_, x, y, w, h);
+      }
+    });
   }
   if (editor_.showNotes) {
     // Dois cliques num clip MIDI: mostra e põe na frente.

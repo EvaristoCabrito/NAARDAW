@@ -31,6 +31,7 @@
 #include "naar_version.h"
 #include "ofx/gl.h"
 #include "ofx/objects.h"
+#include "ofx/overlay.h"
 #include "ofx/plugin.h"
 
 namespace naar::ofx {
@@ -318,6 +319,9 @@ const void* fetchSuite(OfxPropertySetHandle /*host*/, const char* name, int vers
   if (n == kOfxParameterSuite && version == 1) {
     return parameterSuite();
   }
+  if (n == kOfxInteractSuite && version == 1) {
+    return interactSuite();
+  }
   if (n == kOfxMemorySuite && version == 1) {
     return &kMemorySuite;
   }
@@ -347,7 +351,7 @@ PropertySet makeHostProperties() {
   p.addPointer(kOfxPropHostOSHandle, nullptr);
   p.addInt(kOfxImageEffectHostPropIsBackground, 0);
   p.addString(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginBottomLeft);
-  p.addInt(kOfxImageEffectPropSupportsOverlays, 0);
+  p.addInt(kOfxImageEffectPropSupportsOverlays, 1);
   p.addInt(kOfxImageEffectPropSupportsMultiResolution, 1);
   p.addInt(kOfxImageEffectPropSupportsTiles, 0);
   p.addInt(kOfxImageEffectPropTemporalClipAccess, 0);
