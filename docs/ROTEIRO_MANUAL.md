@@ -214,3 +214,22 @@ Também sem teste à mão.
 - O inspetor de vídeo e o editor de parâmetros OFX são desenhados pela janela (o `integration.recovery_video` a abre com vídeo), mas os controles de cada tipo de parâmetro não têm teste de clique.
 - Plugins OFX com interface própria (overlay), OpenGL, CUDA ou contexto General: ficam para a etapa 9 ou não são suportados (D-094, D-097).
 
+
+## Etapa 9 — OFX por GPU, overlays e isolado; expressão por nota; ponte de 32 bits
+
+Também sem teste à mão. Cada item entregue tem o seu teste de integração.
+
+### Automatizado
+
+- Renderização OFX por GPU (D-102): teste `ofx`, caso "GPU: o exemplo OpenGL do SDK e o Shadertoy renderizam por OpenGL". Pulado onde não há OpenGL 3.0, como no CI.
+- OFX no contexto geral (D-103): teste `ofx`, caso "OFX: contexto geral na cadeia"; teste `video`, caso "OFX (etapa 9): contexto geral com a máscara de outra trilha no preview e na exportação".
+- Overlays OFX (D-104): teste `ofx`, casos "OFX: overlay do naar-ofx-test" e "terceiros: os overlays do openfx-misc"; teste `video`, caso "overlay OFX: o quadrado do filtro aparece no preview e o mouse o arrasta".
+- OFX isolado (D-105): teste `ofx`, casos "OFX isolado: os quatro contextos renderizam no naar-ofxhost.exe igual ao NAAR", "OFX isolado: o editor e o overlay" e "OFX isolado: o plugin que cai ou trava leva só o efeito"; teste `video`, caso "OFX isolado (etapa 9): o efeito que cai no naar-ofxhost.exe falha só a camada"; teste `unit`, caso "vídeo (etapa 9): efeito, gerador e transição isolados".
+- Note Expression do VST3 e modulação polifônica do CLAP (D-106): teste `plugins`, casos "Note Expression (etapa 9)", "modulação polifônica (etapa 9)" e "gravação MPE (etapa 9)"; teste `unit`, casos "expressão por nota e modulação polifônica (etapa 9)" e "editor de notas com o mouse (etapa 9)".
+- Ponte de 32 bits (D-107): teste `plugins`, caso "ponte de 32 bits (etapa 9)": varredura pelo `naar-scan32.exe`, som igual ao do plugin de 64 bits no `naar-plughost32.exe`, isolamento travado e queda na sessão; teste `unit`, casos "time (etapa 9)" (as contas de 128 bits do x86) e "versão (etapa 9)".
+
+### Não verificado
+
+- Plugins de 32 bits comerciais: o teste usa os plugins de teste do repositório, compilados para x86.
+- Os overlays e o OpenGL não rodam no CI (sem OpenGL); rodam na máquina de desenvolvimento.
+- LV2 (opcional) não entrou nesta etapa (D-108).

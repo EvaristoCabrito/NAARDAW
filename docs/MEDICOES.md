@@ -605,3 +605,67 @@ Pioras acima de 10%:
 | total | 289,7 s |
 
 Os testes rodam também em Debug (16 de 17, o do VLC pulado, 349 s). O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
+
+## Etapa 9 — 2026-12-22
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas, RTX 3060 de 12 GB, monitor de 60 Hz), com o mesmo processo Python do usuário usando de 8 a 12 núcleos (D-099).
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Cada item entregue tem teste de integração próprio | Um ou mais casos por item, listados no [roteiro](ROTEIRO_MANUAL.md#etapa-9--ofx-por-gpu-overlays-e-isolado-expressão-por-nota-ponte-de-32-bits) | OFX por GPU (D-102), contexto geral (D-103), overlays (D-104), OFX isolado (D-105), Note Expression e modulação polifônica (D-106) e a ponte de 32 bits (D-107): todos com casos em `ofx`, `video`, `plugins` e `unit`. LV2 (opcional) não entrou (D-108) | ok |
+| 2. Nenhuma métrica da seção 12 piora mais que 10% | `tools/bench.ps1` contra a etapa 8 | Uma passou de 10% (a RAM do `audio32.naar`); é variação entre rodadas, explicada abaixo | ok |
+
+A ponte de 32 bits toca os plugins de teste compilados para x86 com o mesmo som dos de 64 bits: diferença 0 em todas as amostras, no VST3 e no CLAP.
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa8.json` (bruto em `docs/medicoes/etapa9.json`).
+
+| Métrica | Etapa 8 (21/12) | Etapa 9 (22/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 42,6 ms | 44,1 ms | +3,5% | ok |
+| Janela utilizável, mediana | 542,2 ms | 548,1 ms | +1,1% | ok |
+| RAM ao abrir | 46,0 MB | 47,2 MB | +2,6% | ok |
+| CPU parado (máquina) | 0,0033% | 0,0057% | +0,0024 ponto | ok; meta < 0,1% |
+| RAM privada parado | 59,6 MB | 61,5 MB | +3,2% | ok |
+| `naar.exe` | 2 920 960 bytes | 3 061 248 bytes | +4,8% | ok |
+| DLLs do FFmpeg | 9,4 MB | 9,4 MB | 0% | ok |
+| `audio32.naar`: carga p99 | 8,0% | 4,5% | −43,8% | ok |
+| `audio32.naar`: CPU do processo | 18,1% de um núcleo | 11,2% de um núcleo | −37,9% | ok |
+| `audio32.naar`: RAM privada | 40,3 MB | 46,3 MB | +14,9% | variação entre rodadas; ver abaixo |
+| `plugins.naar`: carga p99 | 39,5% | 37,0% | −6,3% | ok |
+| `video1080.naar`: quadros (vsyncs / perdidos / pulados) | 1 799 / 0 / 0 | 1 799 / 0 / 0 | — | ok |
+| `video1080.naar`: CPU, de 6 núcleos | 2,26% | 1,85% | −18,1% | ok; meta 10% |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | 0,74% | 0,77% | +4,1% | ok |
+| `audio32.naar` exportado em WAV | 7,57 s (39,9x) | 7,33 s (41,2x) | −3,2% | ok |
+| `export.naar` exportado em Web H.264 | 29,2 s (4,18x) | 24,8 s (4,93x) | −15,2% | ok; meta 3x |
+
+Piora acima de 10%:
+- **`audio32.naar`, RAM privada**: é variação entre rodadas do mesmo build. Na etapa 7, o mesmo projeto com o mesmo `naar.exe` mediu de 40,3 a 49,6 MB em rodadas seguidas, e as etapas 6 a 9 deram 40,6, 45,7, 40,3 e 46,3 MB. Três rodadas a mais do `audio32.naar` com o build desta etapa deram 45,7, 45,6 e 45,1 MB, dentro da mesma faixa. No caminho do áudio, só o `PluginEvent` cresceu (16 para 24 bytes, com a expressão por nota da D-106): 8 KB a mais por nó do grafo, nada perto de 6 MB.
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit (com a expressão por nota, as contas de 128 bits do x86 e as versões do plughost32) | 7,5 s |
+| video (com o contexto geral, os overlays e o OFX isolado) | 77,9 s |
+| ofx (com a GPU, os overlays e o naar-ofxhost.exe) | 26,9 s |
+| integration.startup | 2,2 s |
+| integration.audio_shared | 5,4 s |
+| integration.audio_exclusive | 5,3 s |
+| integration.audio_ks | 5,3 s |
+| integration.crash_dump | 0,3 s |
+| integration.recovery | 3,0 s |
+| integration.recovery_video | 2,8 s |
+| integration.bench_audio32 | 10,2 s |
+| integration.export_sync | 38,9 s |
+| integration.export_determinism | 8,4 s |
+| integration.export_speed | 31,2 s |
+| integration.export_player_windows | 11,1 s |
+| integration.export_player_vlc | pulado (sem VLC; roda no CI) |
+| plugins (com a Note Expression, a modulação polifônica e a ponte de 32 bits) | 96,0 s |
+| total | 332,7 s |
+
+Os testes rodam também em Debug (16 de 17, o do VLC pulado, 492 s). Os builds Release e Debug incluem o build x86 da ponte. O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
