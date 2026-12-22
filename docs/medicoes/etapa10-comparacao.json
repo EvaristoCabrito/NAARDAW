@@ -1,0 +1,54 @@
+{
+    "date":  "2026-12-22T19:26:59-03:00",
+    "machine_cpu":  "AMD Ryzen 9 5950X 16-Core Processor",
+    "logical_processors":  32,
+    "runs":  3,
+    "idle_seconds":  30,
+    "programs":  {
+                     "NAAR DAW":  {
+                                      "version":  "1.0.0",
+                                      "first_window_ms":  367,
+                                      "settled_ms":  2634,
+                                      "settled_runs":  3,
+                                      "working_set_mb":  52.3,
+                                      "private_mb":  62.1,
+                                      "idle_cpu_percent_one_core":  0.103,
+                                      "idle_cpu_percent_machine":  0.0032,
+                                      "processes":  1,
+                                      "install_mb":  15.6,
+                                      "forced_close":  false,
+                                      "runs_valid":  3,
+                                      "runs_discarded":  0
+                                  },
+                     "Audacity":  {
+                                      "version":  "3,7,8,0",
+                                      "first_window_ms":  1111,
+                                      "settled_ms":  null,
+                                      "settled_runs":  0,
+                                      "working_set_mb":  13,
+                                      "private_mb":  35.3,
+                                      "idle_cpu_percent_one_core":  6.232,
+                                      "idle_cpu_percent_machine":  0.1948,
+                                      "processes":  2,
+                                      "install_mb":  91.5,
+                                      "forced_close":  false,
+                                      "runs_valid":  3,
+                                      "runs_discarded":  0
+                                  },
+                     "DaVinci Resolve":  {
+                                             "version":  "21.0.3.7",
+                                             "first_window_ms":  10385,
+                                             "settled_ms":  85435,
+                                             "settled_runs":  1,
+                                             "working_set_mb":  17.2,
+                                             "private_mb":  2763.5,
+                                             "idle_cpu_percent_one_core":  12.266,
+                                             "idle_cpu_percent_machine":  0.3833,
+                                             "processes":  2,
+                                             "install_mb":  5079.4,
+                                             "forced_close":  false,
+                                             "runs_valid":  3,
+                                             "runs_discarded":  0
+                                         }
+                 }
+}

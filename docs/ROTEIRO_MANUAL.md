@@ -235,3 +235,27 @@ Também sem teste à mão. Cada item entregue tem o seu teste de integração.
 - Os overlays e o OpenGL não rodam no CI (sem OpenGL); rodam na máquina de desenvolvimento.
 - Plugins LV2 de terceiros: o teste usa o pacote de teste do repositório. Interfaces LV2 de outros toolkits (Gtk, Qt) não abrem; esses plugins usam o editor genérico (D-108).
 - A janela do editor genérico no inspetor (abrir com dois cliques, fechar, slot removido) não tem teste de clique; o desenho dos controles e a edição com o mouse têm.
+
+## Etapa 10 — Versão 1.0
+
+Também sem teste à mão.
+
+### Automatizado
+
+- Critério 1 (instalador abaixo de 40 MB, instala e desinstala sem deixar arquivos; D-109): teste `integration.installer`, em Release, com o Inno Setup 6. Gera o instalador, confere o tamanho, instala em modo silencioso, confere arquivos, atalho, associação do `.naar` (pelo Windows), os dois ícones, as DLLs de cada executável (a CRT vem da pasta do programa, a ponte x86 da subpasta `x86`, D-111), abre um projeto pelo comando registrado e desinstala, conferindo que não ficou nada. Pulado se o NAAR já estiver instalado no usuário. Para gerar só o instalador: `cmake --build --preset release --target naar_installer`.
+- Critério 2 (metas da seção 1 cumpridas e registradas): `tools/bench.ps1` e a tabela de metas em `docs/MEDICOES.md`.
+- Critério 3 (8 horas em loop sem queda e com a RAM crescendo menos de 5%; D-112, registrado com 1 hora a pedido do usuário): `tools/soak.ps1` com `plugins.naar` e `video1080.naar`, sem janela:
+
+```powershell
+./tools/soak.ps1 -Exe build/msvc/src/Release/naar.exe -Out soak.json -Hours 8
+```
+
+  O mesmo caminho roda por 2 minutos no teste `integration.soak`.
+- Relatório comparativo (seção 12; D-113): `tools/comparar.ps1`, com o DaVinci Resolve e o Audacity instalados na máquina.
+- Ícones no `naar.exe` e na janela (D-110): teste `integration.installer` (os dois ícones carregam do executável instalado).
+
+### Não verificado
+
+- A tela do instalador (assistente com cliques): o teste usa o modo silencioso, que passa pelas mesmas etapas sem janela.
+- O Explorer mostrando o ícone do `.naar` depois de instalar: o teste confere o registro e que o ícone carrega do executável, não a tela do Explorer.
+- O instalador não é assinado digitalmente (não há certificado): o Windows SmartScreen pode avisar na primeira execução.

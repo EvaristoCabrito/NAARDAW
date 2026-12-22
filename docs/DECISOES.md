@@ -529,7 +529,7 @@ Ainda não existe, porque o formato `.naar` nasce na etapa 2.
 
 A especificação só numera a versão 1.0, na etapa 10. Com as etapas 0 a 4 prontas, o usuário pediu que o estado atual se chamasse versão 0.1, com o crédito "NAAR DAW by Unlimited Data Games".
 
-- A versão fica no `project()` do `CMakeLists.txt` da raiz: 0.1.0. O CMake gera o `naar_version.h` a partir de `src/core/naar_version.h.in`, com o nome do produto (NAAR DAW), a empresa (Unlimited Data Games) e a versão.
+- A versão fica no `project()` do `CMakeLists.txt` da raiz: 0.1.0 (1.0.0 desde a etapa 10, D-109). O CMake gera o `naar_version.h` a partir de `src/core/naar_version.h.in`, com o nome do produto (NAAR DAW), a empresa (Unlimited Data Games) e a versão.
 - O mesmo cabeçalho alimenta:
   - o Sobre (Ajuda > Sobre o NAAR DAW), que mostra "NAAR DAW by Unlimited Data Games" e a versão;
   - o título da janela;
@@ -922,3 +922,36 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Interface: só `ui:WindowsUI`, filha da janela do editor (`ui:parent`), com `ui:resize`, `ui:idleInterface`, `instance-access` e `data-access`; valores vão e voltam por `write_function` e `port_event`. Interfaces de outros toolkits (Gtk, Qt, X11) não abrem no Windows sem uma camada como o suil, que não existe no vcpkg; para esses plugins, e para qualquer plugin sem editor, dois cliques no slot abrem o editor genérico de parâmetros (`ui/generic_editor`).
 - Só 64 bits: a ponte de 32 bits (D-107) não leva o lilv, e um pacote LV2 de 32 bits não abre.
 - O `naar-scan.exe` passou a ter o manifesto do NAAR (página de código UTF-8), para o lilv abrir pacotes em caminhos com acento; o `naar.exe` e o `naar-plughost.exe` já tinham.
+
+### D-109 · Instalador por usuário, com a CRT ao lado do programa
+
+- O instalador é do Inno Setup 6 (`installer/naar.iss`), gerado pelo `installer/build_installer.cmake`: o alvo `naar_installer` (build Release) e o teste `integration.installer` chamam o mesmo script. Sem o Inno Setup no computador, o alvo não existe e o teste é pulado.
+- Instala só para o usuário (`PrivilegesRequired=lowest`), sem pedir administrador, em `%LOCALAPPDATA%\Programs\NAAR`, a pasta padrão do Windows para programas por usuário. A espec pede que a instalação e a desinstalação não deixem arquivos fora de `%LOCALAPPDATA%\NAAR`. A leitura adotada: os arquivos do programa ficam numa pasta por usuário, que a desinstalação apaga inteira, e os dados que o NAAR cria (configurações, cache, logs, salvamento automático) ficam em `%LOCALAPPDATA%\NAAR`. Apagar os dados na desinstalação levaria os atalhos e as configurações do usuário sem perguntar; o manual diz que a pasta pode ser apagada à mão.
+- A CRT do Visual C++ vai ao lado do `naar.exe` (as quatro DLLs x64), como permite a licença do redistributable, em vez do instalador do redistributable, que pediria administrador. A CRT estática não serve: a porta `vst3sdk` do vcpkg não aceita `staticcrt`. O `cmake/NaarCrt.cmake` acha as DLLs do compilador em uso ou, se não houver, as mais novas da instalação do Visual Studio (o runner do CI tem o VS 2026 com o MSVC 14.44; as DLLs mais novas rodam o que as anteriores compilaram).
+- A associação do `.naar` fica em `HKCU\Software\Classes` (`.naar` → `NAAR.Projeto`, mais `OpenWithProgids`), com o ícone do projeto e o comando `"naar.exe" "%1"`. O `naar.exe` já abria um projeto passado na linha de comando. A desinstalação apaga as chaves.
+- Vão junto as licenças das bibliotecas do vcpkg (`share/<porta>/copyright`, menos as ferramentas de build `vcpkg-*`), na pasta `licencas`, e o manual curto (`docs/MANUAL.md`).
+- O teste instala em modo silencioso, confere arquivos, atalho, associação (pelo `AssocQueryString` do Windows), ícones e as DLLs que cada executável importa: tudo vem da pasta do programa ou do Windows, e a CRT nunca do Windows. Abre um projeto pelo comando registrado, desinstala e confere que nada ficou. Se o NAAR (ou outro programa com o `.naar`) já estiver instalado no usuário, o teste é pulado para não mexer nele.
+- A versão passa a 1.0.0 (D-064).
+
+### D-110 · Ícones gerados por script
+
+- Os ícones do programa e do projeto (`src/app/naar.ico` e `naar_doc.ico`) saem do `tools/make_icons.py`, só com a biblioteca padrão do Python: desenho vetorial simples (barras de forma de onda num quadrado arredondado; no do projeto, uma folha com o canto dobrado), em 16, 20, 24, 32, 40, 48, 64 e 256 pixels, cada tamanho rasterizado à parte com superamostragem 4×4. Sem arte de terceiros e sem ferramenta a instalar.
+- Até 64 pixels, as imagens vão em bitmap de 32 bits com alfa; só a de 256 vai em PNG. Com todas em PNG, o Windows decodificava o PNG de 32 pixels ao criar a janela, e a janela aparecia uns 10 ms depois (+20% sobre a etapa 9, medido A/B). Em bitmap, a abertura voltou à da etapa 9 (mediana de 15 aberturas alternadas: 47,9 ms contra 51,9 ms), e o `naar.exe` ganha 74 KB.
+- Os dois vão no `naar.exe` como recursos 1 e 2 (`version_info.rc`): o 1 é o do programa (janela, barra de tarefas, atalho), o 2, pelo índice 1, é o dos arquivos `.naar`. A janela carrega o ícone no tamanho do sistema (`SM_CXICON` e `SM_CXSMICON`).
+
+### D-111 · A ponte de 32 bits na subpasta x86
+
+- O `naar-scan32.exe` e o `naar-plughost32.exe` passam da pasta do `naar.exe` para a subpasta `x86` (`plugins::bridge32Dir`), com as três DLLs x86 da CRT do Visual C++. Na mesma pasta do programa elas teriam os mesmos nomes das de 64 bits; o Windows procura as DLLs primeiro na pasta do executável, então cada arquitetura acha a sua.
+- O build copia a CRT x86 só fora do Debug, porque o Debug usa as DLLs de depuração, que vêm com o Visual Studio.
+
+### D-112 · Teste de uso contínuo sem janela
+
+- O critério de 8 horas tocando `plugins.naar` e `video1080.naar` em loop roda no `naar.exe --soak-project <projeto> ... --soak-hours 8`, sem janela, pelo mesmo caminho do `--bench` (áudio num dispositivo nulo no ritmo do relógio, vídeo no D3D11 sem swap chain, a 60 Hz): uma janela aberta por 8 horas ficaria na frente do usuário. Os projetos se revezam a cada 10 minutos, cada vez numa sessão nova (abre, toca em loop, fecha), e a RAM do processo é medida a cada 30 s.
+- O crescimento de RAM compara a mediana da memória privada no segundo ciclo de cada projeto com a do último ciclo dele (o primeiro ciclo ainda carrega os plugins, os decodificadores e os caches pela primeira vez). Vale o pior dos projetos. Queda: o processo termina com 0 e nenhum slot de plugin caiu.
+- O JSON é regravado a cada amostra (`completed=false` até o fim), então uma queda no meio deixa o registro até ali. O `tools/soak.ps1` roda as horas pedidas (8 por padrão); o ctest roda o mesmo caminho por 2 minutos (`integration.soak`), com um projeto de plugins de teste.
+- Desvio: a pedido do usuário, a medição registrada desta etapa durou 1 hora, não 8, com os projetos se revezando a cada 5 minutos (6 ciclos de cada). Uma primeira rodada de 8 horas foi interrompida aos 56 minutos, quando o aplicativo que a rodava fechou, sem queda e com a RAM +0,24% até ali. As 8 horas continuam disponíveis no script (`-Hours 8`).
+
+### D-113 · Comparação com outros programas
+
+- A seção 12 pede a comparação com dois concorrentes na mesma máquina. Os instalados nela são o DaVinci Resolve 21 (editor de vídeo com áudio, o Fairlight) e o Audacity 3.7 (editor de áudio). O Ableton Live não está instalado (só o driver USB dele), e nenhum outro foi baixado.
+- Os projetos do bench não abrem nos outros programas, e cada um tem formato próprio. O equivalente medido em todos é o que não depende de projeto: tempo até a primeira janela, tempo até assentar, RAM e CPU parado com o programa aberto sem projeto (o Resolve abre no Gerenciador de Projetos), e o tamanho da instalação. O `tools/comparar.ps1` mede todos do mesmo jeito, pelo processo e os filhos dele, e fecha cada um pela janela.

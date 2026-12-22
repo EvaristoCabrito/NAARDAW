@@ -698,3 +698,110 @@ O LV2 só muda o tamanho: o `naar.exe` leva o código do host (portas, átomos, 
 Os testes rodam também em Debug (16 de 17, o do VLC pulado, 492 s). Os builds Release e Debug incluem o build x86 da ponte. O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
 
 Com o LV2, os builds Release e Debug passam limpos. Em Debug, o `plugins` passa inteiro (66 de 66 casos). Numa rodada com a máquina ocupada, dois casos do `naar-plughost.exe` com VST3 e CLAP falharam e passaram ao rodar de novo, sozinhos e com a suíte inteira. Em Release, com o build final, os 16 testes passam (o do VLC pulado), inclusive o `integration.bench_audio32`, que só falhou nas rodadas com a máquina mais ocupada (ver acima).
+
+## Etapa 10 — 2026-12-22
+
+Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas, RTX 3060 de 12 GB, monitor de 60 Hz). Durante as medições, o processo Python do usuário usava de 8 a 9 núcleos, e outros programas abertos (um motor de jogo, navegadores) deixavam a GPU em torno de 50% de uso.
+
+### Critérios da etapa
+
+| Critério | Como foi medido | Resultado | Situação |
+|---|---|---|---|
+| 1. Instalador abaixo de 40 MB; instala e desinstala sem deixar arquivos fora de `%LOCALAPPDATA%\NAAR` | Teste `integration.installer` (D-109) | 6 456 044 bytes (6,2 MB), com o FFmpeg, a CRT x64 e x86 e 18 licenças. Instala em `%LOCALAPPDATA%\Programs\NAAR` sem administrador; arquivos, atalho, associação do `.naar`, ícones e DLLs conferidos; o projeto abre pelo comando da associação; a desinstalação apaga a pasta, o atalho e as chaves | ok |
+| 2. Metas da seção 1 cumpridas e registradas | `tools/bench.ps1` (bruto em `docs/medicoes/etapa10.json`) | Tabela abaixo | ok com a máquina livre; ver o callback e o preview |
+| 3. 8 horas em loop (`plugins.naar` + `video1080.naar`) sem queda e com a RAM crescendo menos de 5% | `tools/soak.ps1` (D-112), registrado com 1 hora a pedido do usuário (bruto em `docs/medicoes/etapa10-soak.json`) | 1 hora, 5 minutos por projeto, 6 ciclos de cada (12 aberturas). Nenhuma queda de plugin, falta de disco nem NaN. RAM privada: +0,56% no pior projeto (`video1080.naar`: 2 523,6 → 2 537,7 MB entre o 2º e o 6º ciclo; `plugins.naar`: 2 940,4 → 2 927,3 MB). Vídeo: 102 669 quadros mostrados, 121 perdidos (0,12%) | ok, com 1 hora |
+
+A rodada de 8 horas anterior, interrompida aos 56 minutos quando o aplicativo que a rodava fechou, ia sem queda e com +0,24%.
+
+A memória privada do soak inclui as alocações do Direct3D do vídeo (o cache de quadros de 2 GB, como no `video1080_ram_private_mb` do bench). Ela fica no processo depois do primeiro projeto com vídeo, por isso o `plugins.naar` aparece com 2,9 GB no soak e 437 MB no bench, que abre um projeto por processo. O conjunto de trabalho ficou entre 110 e 210 MB.
+
+### Metas da seção 1
+
+| Métrica | Meta | Medido | Situação |
+|---|---|---|---|
+| Instalador | menor que 40 MB, com FFmpeg | 6,2 MB (6 456 044 bytes), com as 5 DLLs do FFmpeg | ok |
+| Abertura até a janela utilizável, projeto vazio | menor que 1 s | 531 ms, mediana de 10 aberturas | ok |
+| CPU parado, projeto aberto | menor que 0,5% | 0,0024% da máquina (0,078% de um núcleo), 60 s | ok |
+| RAM, projeto vazio | menor que 150 MB | 47,2 MB ao abrir; 61,1 MB de memória privada parado | ok |
+| Callback de áudio, 32 trilhas, bloco 128 | menor que 10% | p99 de 15% com a máquina ocupada; 4,5% com a máquina livre (etapa 9, 22/12 de manhã). O build da etapa 9, medido junto, deu os mesmos 13,5 a 14,5% (A/B abaixo). O teste `integration.bench_audio32` passa | ok com a máquina livre |
+| Preview 1080p H.264 | 60 qps sem queda, decodificação por hardware | 1 796 quadros mostrados, 0 perdidos, 3 pulados, 3 decodificadores de hardware. Em 3 rodadas alternadas de cada build, os dois tiveram uma rodada com perdas (etapa 9: 19; etapa 10: 24) e duas com 0; com a máquina livre, 0 (etapa 9) | ok com a máquina livre |
+
+### Benchmark (seção 12)
+
+`tools/bench.ps1` contra `docs/medicoes/etapa9-lv2.json` (bruto em `docs/medicoes/etapa10.json`).
+
+| Métrica | Etapa 9 (22/12) | Etapa 10 (22/12) | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 43,6 ms | 48,0 ms | +10,1% | ok no A/B (abaixo) |
+| Janela utilizável, mediana | 535,5 ms | 531,0 ms | −0,8% | ok |
+| RAM ao abrir | 47,1 MB | 47,2 MB | +0,2% | ok |
+| CPU parado (máquina) | 0,0049% | 0,0024% | −0,0025 ponto | ok |
+| RAM privada parado | 61,2 MB | 61,1 MB | −0,2% | ok |
+| `naar.exe` | 3 142 144 bytes | 3 265 536 bytes | +3,9% | ok (os ícones, D-110) |
+| DLLs do FFmpeg | 9,4 MB | 9,4 MB | 0% | ok |
+| `audio32.naar`: carga p99 | 11,0% | 15,0% | +36,4% | carga da máquina; o A/B dá o mesmo nos dois builds |
+| `audio32.naar`: CPU do processo | 17,7% de um núcleo | 18,1% de um núcleo | +1,7% | ok |
+| `audio32.naar`: RAM privada | 45,7 MB | 47,7 MB | +4,4% | ok |
+| `plugins.naar`: carga p99 | 40,0% | 41,0% | +2,5% | ok |
+| `video1080.naar`: CPU, de 6 núcleos | 3,21% | 2,75% | −14,3% | ok |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | 0,98% | 1,01% | +3,1% | ok |
+| `audio32.naar` exportado em WAV | 6,09 s | 7,72 s | +26,8% | carga da máquina; ver o A/B |
+| `export.naar` exportado em Web H.264 | 28,7 s | 81,6 s | +184,5% | GPU ocupada por outros programas; ver o A/B |
+
+Nada desta etapa passa pelo caminho do áudio, do vídeo ou da exportação: ela muda a versão, os ícones, a pasta da ponte de 32 bits e acrescenta o `--soak-project`, que o bench não usa. As pioras acima de 10% vêm da carga da máquina, que mudou muito entre rodadas: duas rodadas seguidas do mesmo build deram a janela em 65 e 356 ms, e a exportação Web H.264 em 82 e 70 s, contra 34 s no A/B e 43 s no teste `integration.export_speed`, que passou (acima de 3x) logo antes. Para separar o código da máquina, o build da etapa 9 (35de482) foi compilado numa pasta temporária e medido alternado com o desta etapa.
+
+### A/B: etapa 9 e etapa 10 alternadas, na mesma hora
+
+Duas rodadas completas do `tools/bench.ps1` de cada build, alternadas (9, 10, 9, 10), com os ícones ainda em PNG; depois, com os ícones finais, 15 aberturas alternadas de cada um, 3 rodadas alternadas do `video1080.naar` e 3 da exportação Web H.264.
+
+| Métrica | Etapa 9 | Etapa 10 | Situação |
+|---|---|---|---|
+| Janela visível, mediana (15 aberturas alternadas, ícones finais) | 51,9 ms | 47,9 ms | ok |
+| Janela utilizável, mediana (as mesmas 15) | 598,8 ms | 560,6 ms | ok |
+| `audio32.naar`: carga p99 (2 rodadas) | 14,5% e 13,5% | 15,0% e 14,5% | igual |
+| `video1080.naar`: quadros perdidos (3 rodadas) | 0, 19, 0 | 24, 0, 0 | igual |
+| `export.naar` em Web H.264 (3 rodadas) | 63,1 s, 39,1 s, 37,3 s | 45,4 s, 40,0 s, 38,5 s | igual |
+| `audio32.naar` em WAV (2 rodadas) | 7,91 s e 7,57 s | 5,72 s e 9,18 s | igual |
+
+Com os ícones em PNG, a janela aparecia uns 10 ms depois da etapa 9 nas duas rodadas (64 e 61 ms contra 57 e 47 ms): o Windows decodificava o PNG de 32 pixels ao criar a janela. Os ícones passaram a bitmap até 64 pixels (D-110), e a diferença sumiu.
+
+### Comparação com outros programas (seção 12, D-113)
+
+`tools/comparar.ps1` (bruto em `docs/medicoes/etapa10-comparacao.json`): cada programa aberto 4 vezes, a primeira descartada (aquece o disco), sem projeto; mediana das outras 3. RAM e CPU são da árvore de processos de cada um, parado por 30 s depois de assentar. Mesma máquina, mesma hora, com a mesma carga de fundo.
+
+| Programa | Versão | Primeira janela | Assentado (CPU < 2% de um núcleo) | RAM privada | CPU parado | Instalação |
+|---|---|---|---|---|---|---|
+| NAAR DAW | 1.0.0 | 0,37 s | 2,6 s | 62,1 MB | 0,10% de um núcleo | 15,6 MB (instalador de 6,2 MB) |
+| Audacity | 3.7.8 | 1,11 s | não assenta (fica entre 3 e 8% de um núcleo parado) | 35,3 MB | 6,2% de um núcleo | 91,5 MB |
+| DaVinci Resolve | 21.0.3.7 | 10,4 s (de 3,5 a 46 s) | 85 s em 1 de 3 aberturas; nas outras, não assenta em 90 s | 2 763,5 MB | 12,3% de um núcleo | 5 079 MB |
+
+- O conjunto de trabalho não entra na tabela: o Windows apara o de uma janela minimizada, e as janelas do Audacity e do Resolve foram minimizadas em algumas aberturas (3,7 a 80 MB no mesmo Audacity). A memória privada não muda com isso.
+- O Audacity é só de áudio e o Resolve é de vídeo com áudio (Fairlight); o NAAR fica entre os dois em escopo, abre 3 vezes mais rápido que o Audacity e quase 30 vezes mais rápido que o Resolve, e parado gasta 60 vezes menos CPU que o Audacity e 120 vezes menos que o Resolve. O Audacity usa menos memória privada (35 MB contra 62 MB): o NAAR já abre o dispositivo de vídeo (D3D11) e o ImGui.
+- O Ableton Live não está instalado nesta máquina, e nenhum outro programa foi baixado para a comparação.
+- Na primeira tentativa, as janelas do Audacity e do Resolve foram fechadas à mão no meio da medição. O script passou a descartar e contar as aberturas em que o programa fecha antes do fim (nenhuma na rodada registrada).
+
+### Testes (Release)
+
+| Teste | Tempo |
+|---|---|
+| unit | 9,1 s |
+| video | 86,1 s |
+| ofx | 10,7 s |
+| integration.startup | 3,6 s |
+| integration.audio_shared | 5,5 s |
+| integration.audio_exclusive | 5,4 s |
+| integration.audio_ks | 5,4 s |
+| integration.crash_dump | 0,4 s |
+| integration.recovery | 3,5 s |
+| integration.recovery_video | 3,3 s |
+| integration.bench_audio32 | 10,4 s |
+| integration.export_sync | 59,2 s |
+| integration.export_determinism | 11,2 s |
+| integration.export_speed | 43,1 s |
+| integration.export_player_windows | 18,0 s |
+| integration.export_player_vlc | pulado (sem VLC; roda no CI) |
+| integration.soak (novo, 2 minutos) | 110,9 s |
+| integration.installer (novo) | 20,6 s |
+| plugins | 101,1 s |
+
+Na rodada da suíte inteira, com o soak de 8 horas e a comparação rodando ao mesmo tempo, o `integration.export_speed` (2,9x, meta 3x) e dois casos do `plugins` falharam; os dois passaram sozinhos, sem o soak (export a mais de 3x; `plugins` 66 de 66). Em Debug, os 18 testes passam (o do VLC e o do instalador pulados: o instalador só sai do Release), e o `integration.soak` também. Os builds Release e Debug passam limpos, e o lint completo (clang-format e clang-tidy) também.
