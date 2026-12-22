@@ -31,7 +31,9 @@ target_compile_definitions(naar_unit_tests PRIVATE
   NAAR_EXE_PATH="$<TARGET_FILE:naar>"
   NAAR_SCAN_EXE_PATH="$<TARGET_FILE:naar-scan>"
   NAAR_PLUGHOST_EXE_PATH="$<TARGET_FILE:naar-plughost>"
-  NAAR_OFXHOST_EXE_PATH="$<TARGET_FILE:naar-ofxhost>")
+  NAAR_OFXHOST_EXE_PATH="$<TARGET_FILE:naar-ofxhost>"
+  # Ponte de 32 bits (etapa 9): copiada para a pasta do naar-plughost.exe.
+  NAAR_HAS_BRIDGE32=$<BOOL:$<TARGET_EXISTS:naar_bridge32>>)
 target_link_libraries(naar_unit_tests PRIVATE version)
 add_dependencies(naar_unit_tests naar naar-scan naar-plughost naar-ofxhost)
 add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)

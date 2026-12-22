@@ -248,7 +248,7 @@ bool IsolatedStage::render(const video::EffectChain::Frame& frame, const video::
   }
   const auto copyIn = [&](const ImageSlot& s, const video::CpuImage* image) {
     if (s.width > 0) {
-      std::memcpy(view_ + s.offset, image->pixels.data(), s.bytes());
+      std::memcpy(view_ + s.offset, image->pixels.data(), static_cast<std::size_t>(s.bytes()));
     }
   };
   copyIn(a, from);
@@ -276,7 +276,7 @@ bool IsolatedStage::render(const video::EffectChain::Frame& frame, const video::
   if (!process_->call(Op::Render, w, nullptr, timeoutMs_, error)) {
     return false;
   }
-  std::memcpy(out->pixels.data(), view_ + o.offset, o.bytes());
+  std::memcpy(out->pixels.data(), view_ + o.offset, static_cast<std::size_t>(o.bytes()));
   return true;
 }
 

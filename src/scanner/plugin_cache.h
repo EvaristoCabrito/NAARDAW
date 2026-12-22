@@ -36,9 +36,10 @@ struct ModuleEntry {
 };
 
 struct PluginCache {
-  // 2 (etapa 9): o contexto geral do OFX, com as entradas. Um cache do
-  // formato 1 é descartado e tudo é varrido de novo.
-  static constexpr int kFormatVersion = 2;
+  // 2 (etapa 9): o contexto geral do OFX, com as entradas. 3 (etapa 9): os
+  // plugins de 32 bits, que antes falhavam, são lidos pelo naar-scan32.exe.
+  // Um cache de formato anterior é descartado e tudo é varrido de novo.
+  static constexpr int kFormatVersion = 3;
   std::vector<ModuleEntry> modules;
 
   const ModuleEntry* find(std::string_view path) const;

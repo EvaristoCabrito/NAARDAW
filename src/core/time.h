@@ -54,6 +54,19 @@ inline constexpr Rational k60{60, 1};
 [[nodiscard]] std::int64_t mulDiv(std::int64_t a, std::int64_t b, std::int64_t c,
                                   Rounding rounding) noexcept;
 
+// As contas de 128 bits do mulDiv sem intrínsecos: o x86 (ponte de 32 bits,
+// etapa 9) não tem _umul128 nem _udiv128. Testadas contra eles no x64.
+namespace detail {
+struct U128 {
+  std::uint64_t hi = 0;
+  std::uint64_t lo = 0;
+};
+[[nodiscard]] U128 mul64Portable(std::uint64_t a, std::uint64_t b) noexcept;
+// Precondição: n.hi < d (o quociente cabe em 64 bits).
+[[nodiscard]] std::uint64_t div128Portable(U128 n, std::uint64_t d,
+                                           std::uint64_t& remainder) noexcept;
+}  // namespace detail
+
 [[nodiscard]] constexpr bool isExactSampleRate(std::int64_t sampleRate) noexcept {
   return sampleRate > 0 && kFlicksPerSecond % sampleRate == 0;
 }

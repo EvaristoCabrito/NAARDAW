@@ -16,6 +16,7 @@
 #include "platform/win/d3d11_device.h"
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
+#include "plugins/module_arch.h"
 #include "render/timeline.h"
 #include "sandbox/sandboxed_instance.h"
 
@@ -32,6 +33,7 @@ struct Session::LiveSlot {
   std::string error;
   bool crashed = false;
   bool sandboxed = false;  // a instância roda em naar-plughost.exe
+  bool x86 = false;        // plugin de 32 bits: sempre isolado, no naar-plughost32.exe
   // Reiniciar (latência ou barramentos mudaram) ou recarregar (o plugin
   // pediu): primeiro sai do grafo, depois mexe na instância.
   enum class Pending : std::uint8_t { None, Restart, Reload };
@@ -1045,8 +1047,9 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
   d.vendor = slot.vendor;
   d.path = slot.path;
   std::string error;
-  live.sandboxed = slot.sandboxed || mustIsolate(slot.path);
-  live.plugin = makeInstance(d, live.sandboxed, &error);
+  live.x86 = plugins::isModule32(d.format, platform::fromUtf8Path(d.path));
+  live.sandboxed = slot.sandboxed || live.x86 || mustIsolate(slot.path);
+  live.plugin = makeInstance(d, live.sandboxed, live.x86, &error);
   if (live.plugin == nullptr) {
     live.error = error.empty() ? "não carregou" : error;
     log::error("Plugin \"{}\" não carregou: {}", slot.name, live.error);
@@ -1067,11 +1070,12 @@ void Session::createInstance(LiveSlot& live, const model::PluginSlot& slot) {
 }
 
 std::unique_ptr<plugins::IPluginInstance> Session::makeInstance(const plugins::PluginDescription& d,
-                                                                bool sandboxed,
+                                                                bool sandboxed, bool x86,
                                                                 std::string* error) {
   if (sandboxed) {
-    return sandbox::createSandboxedInstance(
-        d, plughost_.empty() ? sandbox::defaultPlughostExe() : plughost_, error);
+    const fs::path plughost = plughost_.empty() ? sandbox::defaultPlughostExe() : plughost_;
+    return sandbox::createSandboxedInstance(d, x86 ? sandbox::plughost32Beside(plughost) : plughost,
+                                            error);
   }
   return plugins::createPluginInstance(d, error);
 }
@@ -1098,7 +1102,7 @@ void Session::syncPlugins() {
       if (const auto it = slots_.find(s.id); it != slots_.end()) {
         // "Isolado" mudou (pelo usuário ou desfazendo): abre de novo do outro jeito.
         LiveSlot& live = *it->second;
-        const bool isolate = s.sandboxed || (live.sandboxed && mustIsolate(s.path));
+        const bool isolate = s.sandboxed || live.x86 || (live.sandboxed && mustIsolate(s.path));
         if (live.plugin != nullptr && isolate != live.sandboxed &&
             live.pending == LiveSlot::Pending::None) {
           live.pending = LiveSlot::Pending::Reload;
@@ -1161,6 +1165,11 @@ bool Session::slotSandboxed(Id slot) const {
   return it != slots_.end() && it->second->sandboxed;
 }
 
+bool Session::slot32Bit(Id slot) const {
+  const auto it = slots_.find(slot);
+  return it != slots_.end() && it->second->x86;
+}
+
 void Session::setSandboxed(Id track, Id slot, bool sandboxed) {
   const auto it = slots_.find(slot);
   if (it == slots_.end()) {
@@ -1190,8 +1199,9 @@ Id Session::insertPlugin(Id track, std::size_t index, const plugins::PluginDescr
   }
   auto live = std::make_unique<LiveSlot>();
   live->listener = std::make_unique<SlotListener>(*this, *live);
-  live->sandboxed = mustIsolate(d.path);
-  live->plugin = makeInstance(d, live->sandboxed, error);
+  live->x86 = plugins::isModule32(d.format, platform::fromUtf8Path(d.path));
+  live->sandboxed = live->x86 || mustIsolate(d.path);
+  live->plugin = makeInstance(d, live->sandboxed, live->x86, error);
   if (live->plugin == nullptr) {
     return model::kNoId;
   }

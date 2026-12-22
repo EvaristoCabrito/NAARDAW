@@ -1,12 +1,22 @@
 # Plugins VST3 de teste (seção 15). Cada um vira um pacote
 #   ${NAAR_TEST_VST3_DIR}/<config>/<nome>.vst3/Contents/x86_64-win/<nome>.vst3
 # Os de varredura (crash-scan, hang-scan) não têm moduleinfo.json, para
-# obrigar o naar-scan.exe a carregar a DLL.
+# obrigar o naar-scan.exe a carregar a DLL. No build da ponte de 32 bits
+# (NAAR_BRIDGE_ONLY), alguns deles em Contents/x86-win, todos sem
+# moduleinfo.json: a varredura passa pelo naar-scan32.exe.
 
 set(NAAR_TEST_VST3_DIR "${CMAKE_CURRENT_BINARY_DIR}/vst3" CACHE INTERNAL "")
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+  set(_vst3_arch "x86-win")
+else()
+  set(_vst3_arch "x86_64-win")
+endif()
 
 function(naar_test_plugin name kind subcategories moduleinfo)
   add_library(${name} MODULE naar_test_plugin.cpp ${NAAR_VST3_PLUGIN_MAIN_SOURCES})
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    target_sources(${name} PRIVATE naar_test_plugin_x86.def)
+  endif()
   target_compile_definitions(${name} PRIVATE
     NAAR_TP_KIND=${kind}
     NAAR_TP_NAME="${name}"
@@ -18,9 +28,9 @@ function(naar_test_plugin name kind subcategories moduleinfo)
   set_target_properties(${name} PROPERTIES
     PREFIX ""
     SUFFIX ".vst3"
-    LIBRARY_OUTPUT_DIRECTORY "${bundle}/Contents/x86_64-win"
+    LIBRARY_OUTPUT_DIRECTORY "${bundle}/Contents/${_vst3_arch}"
     FOLDER "tests/plugins")
-  if(moduleinfo)
+  if(moduleinfo AND NOT NAAR_BRIDGE_ONLY)
     add_custom_command(TARGET ${name} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle}/Contents/Resources"
       COMMAND "${NAAR_VST3_MODULEINFOTOOL}" -create -version 1.0.0 -path "${bundle}"
@@ -31,11 +41,13 @@ endfunction()
 
 naar_test_plugin(naar-params     1 "Instrument|Synth" ON)
 naar_test_plugin(naar-crash      2 "Fx"               OFF)
-naar_test_plugin(naar-hang       3 "Fx"               OFF)
-naar_test_plugin(naar-latency    4 "Fx"               OFF)
-naar_test_plugin(naar-nan        5 "Fx"               OFF)
 naar_test_plugin(naar-crash-scan 6 "Fx"               OFF)
-naar_test_plugin(naar-hang-scan  7 "Fx"               OFF)
+if(NOT NAAR_BRIDGE_ONLY)
+  naar_test_plugin(naar-hang      3 "Fx"               OFF)
+  naar_test_plugin(naar-latency   4 "Fx"               OFF)
+  naar_test_plugin(naar-nan       5 "Fx"               OFF)
+  naar_test_plugin(naar-hang-scan 7 "Fx"               OFF)
+endif()
 
 # Os mesmos plugins em CLAP: ${NAAR_TEST_CLAP_DIR}/<config>/<nome>.clap.
 set(NAAR_TEST_CLAP_DIR "${CMAKE_CURRENT_BINARY_DIR}/clap" CACHE INTERNAL "")
@@ -60,10 +72,19 @@ endfunction()
 
 naar_test_plugin_clap(naar-params     1)
 naar_test_plugin_clap(naar-crash      2)
+naar_test_plugin_clap(naar-crash-scan 6)
+
+# Ponte de 32 bits: só estes, em
+#   ${NAAR_BRIDGE32_DIR}/tests/plugins/{vst3,clap}/<config>/.
+if(NAAR_BRIDGE_ONLY)
+  add_custom_target(naar_test_plugins DEPENDS naar-params naar-crash naar-crash-scan
+    naar-params-clap naar-crash-clap naar-crash-scan-clap)
+  return()
+endif()
+
 naar_test_plugin_clap(naar-hang       3)
 naar_test_plugin_clap(naar-latency    4)
 naar_test_plugin_clap(naar-nan        5)
-naar_test_plugin_clap(naar-crash-scan 6)
 naar_test_plugin_clap(naar-hang-scan  7)
 
 # Plugin OFX de teste (seção 15):
@@ -94,7 +115,7 @@ add_custom_target(naar_test_plugins DEPENDS naar-ofx-test naar-ofx-crash
 # --- Testes com os plugins: host, editor, motor, varredura e terceiros -------
 add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp clap_test.cpp scanner_test.cpp
   engine_test.cpp third_party_test.cpp sandbox_test.cpp record_test.cpp
-  automation_record_test.cpp export_test.cpp note_expression_test.cpp)
+  automation_record_test.cpp export_test.cpp note_expression_test.cpp bridge32_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
   naar_test_support doctest::doctest)
@@ -106,4 +127,14 @@ target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_PLUGHOST_EXE="$<TARGET_FILE:naar-plughost>")
 naar_target_defaults(naar_plugin_tests)
 add_dependencies(naar_plugin_tests naar_test_plugins naar-scan naar-plughost)
+# Ponte de 32 bits (etapa 9): os plugins de teste x86 e os executáveis 32,
+# copiados para a pasta do naar-plughost.exe.
+if(TARGET naar_bridge32)
+  target_compile_definitions(naar_plugin_tests PRIVATE NAAR_HAS_BRIDGE32=1
+    NAAR_TEST_VST3_X86_DIR="${NAAR_BRIDGE32_DIR}/tests/plugins/vst3/$<CONFIG>"
+    NAAR_TEST_CLAP_X86_DIR="${NAAR_BRIDGE32_DIR}/tests/plugins/clap/$<CONFIG>")
+  add_dependencies(naar_plugin_tests naar_bridge32)
+else()
+  target_compile_definitions(naar_plugin_tests PRIVATE NAAR_HAS_BRIDGE32=0)
+endif()
 add_test(NAME plugins COMMAND naar_plugin_tests --no-intro --duration=true)

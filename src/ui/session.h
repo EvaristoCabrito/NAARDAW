@@ -177,12 +177,15 @@ class Session {
   bool editorOpen(model::Id slot) const;
 
   // --- Isolamento (seção 6) -------------------------------------------------------
-  // plughost: naar-plughost.exe. forced(caminho do módulo): o módulo tem de
+  // plughost: naar-plughost.exe; o naar-plughost32.exe dos plugins de 32 bits
+  // fica ao lado dele. forced(caminho do módulo): o módulo tem de
   // rodar isolado (lista de bloqueio). Chamar antes de abrir um projeto.
   void setIsolation(std::filesystem::path plughost,
                     std::function<bool(const std::string& modulePath)> forced);
   bool slotCrashed(model::Id slot) const;
   bool slotSandboxed(model::Id slot) const;
+  // Plugin de 32 bits (etapa 9): sempre isolado, no naar-plughost32.exe.
+  bool slot32Bit(model::Id slot) const;
   // Liga ou desliga o isolamento do slot (desfazível) e recarrega o plugin
   // com o estado de agora. Módulo da lista de bloqueio continua isolado.
   void setSandboxed(model::Id track, model::Id slot, bool sandboxed);
@@ -277,7 +280,8 @@ class Session {
   void syncPlugins();
   void createInstance(LiveSlot& live, const model::PluginSlot& slot);
   std::unique_ptr<plugins::IPluginInstance> makeInstance(const plugins::PluginDescription& d,
-                                                         bool sandboxed, std::string* error);
+                                                         bool sandboxed, bool x86,
+                                                         std::string* error);
   bool mustIsolate(const std::string& modulePath) const;
   bool usable(const LiveSlot& live) const;
   void rebuildGraph();

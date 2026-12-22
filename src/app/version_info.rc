@@ -18,8 +18,14 @@
 #elif NAAR_RC_FILE == 4
 #define NAAR_FILE_DESCRIPTION "NAAR DAW - efeito OFX isolado"
 #define NAAR_FILE_NAME "naar-ofxhost.exe"
+#elif NAAR_RC_FILE == 5
+#define NAAR_FILE_DESCRIPTION "NAAR DAW - varredura de plugins de 32 bits"
+#define NAAR_FILE_NAME "naar-scan32.exe"
+#elif NAAR_RC_FILE == 6
+#define NAAR_FILE_DESCRIPTION "NAAR DAW - plugin de 32 bits isolado"
+#define NAAR_FILE_NAME "naar-plughost32.exe"
 #else
-#error "NAAR_RC_FILE precisa ser 1, 2, 3 ou 4"
+#error "NAAR_RC_FILE precisa ser de 1 a 6"
 #endif
 
 VS_VERSION_INFO VERSIONINFO

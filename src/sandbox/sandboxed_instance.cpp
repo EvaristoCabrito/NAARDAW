@@ -604,6 +604,10 @@ std::filesystem::path defaultPlughostExe() {
   return platform::executablePath().parent_path() / L"naar-plughost.exe";
 }
 
+std::filesystem::path plughost32Beside(const std::filesystem::path& plughostExe) {
+  return plughostExe.parent_path() / L"naar-plughost32.exe";
+}
+
 std::unique_ptr<plugins::IPluginInstance> createSandboxedInstance(
     const plugins::PluginDescription& description, const std::filesystem::path& plughostExe,
     std::string* error) {

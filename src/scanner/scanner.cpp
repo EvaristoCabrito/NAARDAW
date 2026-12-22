@@ -10,6 +10,7 @@
 
 #include "core/log.h"
 #include "platform/win/files.h"
+#include "plugins/module_arch.h"
 #include "platform/win/paths.h"
 
 namespace naar::scanner {
@@ -55,14 +56,28 @@ HANDLE scanJob() {
 
 }  // namespace
 
-std::vector<fs::path> defaultVst3Folders() {
+namespace {
+
+// As pastas Common Files de 64 e de 32 bits, com `sub` no fim.
+std::vector<fs::path> commonFolders(const wchar_t* sub) {
   std::vector<fs::path> folders;
-  PWSTR common = nullptr;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFilesCommon, 0, nullptr, &common))) {
-    folders.push_back(fs::path(common) / L"VST3");
+  for (const KNOWNFOLDERID& id : {FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86}) {
+    PWSTR known = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &known))) {
+      fs::path folder = fs::path(known) / sub;
+      if (std::find(folders.begin(), folders.end(), folder) == folders.end()) {
+        folders.push_back(std::move(folder));
+      }
+    }
+    CoTaskMemFree(known);
   }
-  CoTaskMemFree(common);
   return folders;
+}
+
+}  // namespace
+
+std::vector<fs::path> defaultVst3Folders() {
+  return commonFolders(L"VST3");
 }
 
 std::vector<fs::path> findVst3Modules(const std::vector<fs::path>& folders) {
@@ -94,13 +109,8 @@ std::vector<fs::path> findVst3Modules(const std::vector<fs::path>& folders) {
 }
 
 std::vector<fs::path> defaultClapFolders() {
-  std::vector<fs::path> folders;
+  std::vector<fs::path> folders = commonFolders(L"CLAP");
   PWSTR known = nullptr;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFilesCommon, 0, nullptr, &known))) {
-    folders.push_back(fs::path(known) / L"CLAP");
-  }
-  CoTaskMemFree(known);
-  known = nullptr;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known))) {
     folders.push_back(fs::path(known) / L"Programs" / L"Common" / L"CLAP");
   }
@@ -129,11 +139,7 @@ std::vector<fs::path> findClapModules(const std::vector<fs::path>& folders) {
 }
 
 fs::path vst3Binary(const fs::path& module) {
-  std::error_code ec;
-  if (fs::is_directory(module, ec)) {
-    return module / L"Contents" / L"x86_64-win" / module.filename();
-  }
-  return module;
+  return plugins::moduleBinary(plugins::PluginFormat::Vst3, module);
 }
 
 std::vector<fs::path> defaultOfxFolders() {
@@ -160,7 +166,8 @@ ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
   if (!CreateProcessW(scanExe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                       CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
     result.status = ModuleStatus::Failed;
-    result.reason = std::format("não foi possível abrir o naar-scan.exe ({})", GetLastError());
+    result.reason = std::format("não foi possível abrir o {} ({})",
+                                platform::toUtf8(scanExe.filename().wstring()), GetLastError());
     return result;
   }
   if (HANDLE job = scanJob()) {
@@ -307,6 +314,7 @@ void Scanner::run(bool rescanAll) {
     plugins::PluginFormat format;
     std::string path;
     platform::FileStamp stamp;
+    bool x86 = false;  // só existe em 32 bits: lido pelo naar-scan32.exe
   };
   std::vector<Work> work;
   std::set<std::string> present;
@@ -315,7 +323,8 @@ void Scanner::run(bool rescanAll) {
     for (const Found& f : modules) {
       const fs::path binary =
           f.format == plugins::PluginFormat::Vst3 ? vst3Binary(f.module) : f.module;
-      Work w{f.module, f.format, platform::toUtf8(f.module.wstring()), platform::fileStamp(binary)};
+      Work w{f.module, f.format, platform::toUtf8(f.module.wstring()), platform::fileStamp(binary),
+             f.format != plugins::PluginFormat::Ofx && plugins::isModule32(f.format, f.module)};
       present.insert(w.path);
       const ModuleEntry* cached = cache_.find(w.path);
       if (!rescanAll && cached != nullptr && cached->size == w.stamp.size &&
@@ -362,7 +371,11 @@ void Scanner::run(bool rescanAll) {
     } else {
       entry.plugins.clear();
       ++spawned_;
-      ScanResult r = scanOutOfProcess(config_.scanExe, w.module, config_.timeout, w.format);
+      const fs::path scanExe = !w.x86 ? config_.scanExe
+                               : !config_.scanExe32.empty()
+                                   ? config_.scanExe32
+                                   : config_.scanExe.parent_path() / L"naar-scan32.exe";
+      ScanResult r = scanOutOfProcess(scanExe, w.module, config_.timeout, w.format);
       entry.status = r.status;
       entry.reason = std::move(r.reason);
       entry.plugins = std::move(r.plugins);

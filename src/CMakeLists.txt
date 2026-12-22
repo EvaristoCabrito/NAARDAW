@@ -20,8 +20,12 @@ endif()
 configure_file(core/naar_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/naar_version.h @ONLY)
 
 # Informações de versão de um executável: 1 naar.exe, 2 naar-scan.exe,
-# 3 naar-plughost.exe, 4 naar-ofxhost.exe (app/version_info.rc).
+# 3 naar-plughost.exe, 4 naar-ofxhost.exe (app/version_info.rc). No build da
+# ponte de 32 bits, 2 e 3 viram 5 naar-scan32.exe e 6 naar-plughost32.exe.
 function(naar_version_info target kind)
+  if(NAAR_BRIDGE_ONLY)
+    math(EXPR kind "${kind} + 3")
+  endif()
   target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app/version_info.rc)
   target_compile_definitions(${target} PRIVATE NAAR_RC_FILE=${kind})
 endfunction()
@@ -77,6 +81,7 @@ naar_target_defaults(naar_ipc)
 add_library(naar_plugins STATIC
   plugins/plugin_types.h plugins/plugin_types.cpp
   plugins/plugin_instance.h
+  plugins/module_arch.h plugins/module_arch.cpp
   plugins/guarded_call.h plugins/guarded_call.cpp
   plugins/vst3/vst3_param_changes.h plugins/vst3/vst3_param_changes.cpp
   plugins/vst3/vst3_instance.h plugins/vst3/vst3_instance.cpp
@@ -125,6 +130,38 @@ target_link_libraries(naar-plughost PRIVATE naar_sandbox naar_plugin_window naar
 naar_target_defaults(naar-plughost)
 naar_version_info(naar-plughost 3)
 
+# --- ofx: host OpenFX (etapa 8, seção 8) --------------------------------------
+add_library(naar_ofx STATIC
+  ofx/properties.h ofx/properties.cpp
+  ofx/objects.h ofx/params.cpp
+  ofx/instance.h ofx/effect.cpp
+  ofx/plugin.h ofx/plugin.cpp
+  ofx/suites.cpp
+  ofx/gl.h ofx/gl.cpp ofx/overlay.h ofx/overlay.cpp
+  ofx/isolated_protocol.h ofx/isolated_protocol.cpp
+  ofx/isolated.h ofx/isolated.cpp
+  ofx/host.h ofx/host.cpp)
+# Só os tipos de video/effects.h (cabeçalho): o naar-scan.exe não leva o vídeo.
+target_link_libraries(naar_ofx PUBLIC naar_core naar_ipc
+  PRIVATE unofficial::openfx::OpenFx opengl32)
+naar_target_defaults(naar_ofx)
+
+# Ponte de 32 bits (etapa 9, D-107): o build x86 (NAAR_BRIDGE_ONLY, chamado
+# pelo principal em cmake/Bridge32.cmake) para aqui, com o naar-scan32.exe e o
+# naar-plughost32.exe. O resto do NAAR é só de 64 bits.
+if(NAAR_BRIDGE_ONLY)
+  set_target_properties(naar-scan PROPERTIES OUTPUT_NAME naar-scan32)
+  set_target_properties(naar-plughost PROPERTIES OUTPUT_NAME naar-plughost32)
+  add_custom_target(naar_bridge DEPENDS naar-scan naar-plughost)
+  return()
+endif()
+
+# naar-ofxhost.exe: um efeito OFX isolado por processo (etapa 9).
+add_executable(naar-ofxhost ofx/ofxhost_main.cpp app/naar.manifest)
+target_link_libraries(naar-ofxhost PRIVATE naar_ofx naar_ipc naar_platform ole32)
+naar_target_defaults(naar-ofxhost)
+naar_version_info(naar-ofxhost 4)
+
 # --- audio: motor, grafo, streaming de disco e leitura de mídia -------------
 add_library(naar_audio STATIC
   audio/media_reader.h audio/media_reader.cpp
@@ -158,28 +195,6 @@ target_link_directories(naar_video PUBLIC ${FFMPEG_LIBRARY_DIRS})
 target_link_libraries(naar_video PUBLIC naar_core naar_platform
   PRIVATE ${FFMPEG_LIBRARIES} d3dcompiler)
 naar_target_defaults(naar_video)
-
-# --- ofx: host OpenFX (etapa 8, seção 8) --------------------------------------
-add_library(naar_ofx STATIC
-  ofx/properties.h ofx/properties.cpp
-  ofx/objects.h ofx/params.cpp
-  ofx/instance.h ofx/effect.cpp
-  ofx/plugin.h ofx/plugin.cpp
-  ofx/suites.cpp
-  ofx/gl.h ofx/gl.cpp ofx/overlay.h ofx/overlay.cpp
-  ofx/isolated_protocol.h ofx/isolated_protocol.cpp
-  ofx/isolated.h ofx/isolated.cpp
-  ofx/host.h ofx/host.cpp)
-# Só os tipos de video/effects.h (cabeçalho): o naar-scan.exe não leva o vídeo.
-target_link_libraries(naar_ofx PUBLIC naar_core naar_ipc
-  PRIVATE unofficial::openfx::OpenFx opengl32)
-naar_target_defaults(naar_ofx)
-
-# naar-ofxhost.exe: um efeito OFX isolado por processo (etapa 9).
-add_executable(naar-ofxhost ofx/ofxhost_main.cpp app/naar.manifest)
-target_link_libraries(naar-ofxhost PRIVATE naar_ofx naar_ipc naar_platform ole32)
-naar_target_defaults(naar-ofxhost)
-naar_version_info(naar-ofxhost 4)
 
 # --- render: exportação offline de áudio e vídeo (etapa 7) ------------------
 add_library(naar_render STATIC
@@ -238,8 +253,11 @@ add_executable(naar WIN32
 target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui naar_studio
   imgui::imgui dwmapi)
 # naar-scan.exe, naar-plughost.exe e naar-ofxhost.exe ficam ao lado de naar.exe
-# (mesma pasta de saída).
+# (mesma pasta de saída); a ponte de 32 bits é copiada para lá também.
 add_dependencies(naar naar-scan naar-plughost naar-ofxhost)
+if(TARGET naar_bridge32)
+  add_dependencies(naar naar_bridge32)
+endif()
 naar_version_info(naar 1)
 # dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
 # (MMCSS), winmm.dll (entradas MIDI) e ksuser.dll (Kernel Streaming) só quando

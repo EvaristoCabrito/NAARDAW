@@ -363,11 +363,14 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("%s · %s%s\nDois cliques: editor · Botão direito: opções",
                         slot.vendor.c_str(), slot.path.c_str(),
-                        s.slotSandboxed(sid) ? "\nIsolado em naar-plughost.exe" : "");
+                        s.slot32Bit(sid) ? "\nPlugin de 32 bits, isolado em naar-plughost32.exe"
+                        : s.slotSandboxed(sid) ? "\nIsolado em naar-plughost.exe"
+                                               : "");
     }
     if (ImGui::BeginPopupContextItem("opcoes")) {
+      // Um plugin de 32 bits só roda isolado: a opção fica marcada e travada.
       bool isolated = s.slotSandboxed(sid);
-      if (ImGui::MenuItem("Isolado", nullptr, &isolated)) {
+      if (ImGui::MenuItem("Isolado", nullptr, &isolated, !s.slot32Bit(sid))) {
         s.setSandboxed(id, sid, isolated);
       }
       ImGui::EndPopup();

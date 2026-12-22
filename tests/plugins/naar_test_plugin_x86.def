@@ -1,0 +1,5 @@
+; Plugins VST3 de teste de 32 bits (etapa 9): no x86, o GetPluginFactory é
+; __stdcall e sai decorado (_GetPluginFactory@0). Como o winexport.def do SDK
+; do VST3, o .def exporta o nome que os hosts procuram.
+EXPORTS
+  GetPluginFactory

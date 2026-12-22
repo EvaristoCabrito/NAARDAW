@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -58,3 +59,17 @@ TEST_CASE(
     CHECK(versionString(exes[i], L"OriginalFilename") == names[i]);
   }
 }
+
+#if NAAR_HAS_BRIDGE32
+TEST_CASE("versão (etapa 9): naar-scan32.exe e naar-plughost32.exe, ao lado do naar.exe") {
+  const std::filesystem::path dir = std::filesystem::path(NAAR_PLUGHOST_EXE_PATH).parent_path();
+  for (const char* name : {"naar-scan32.exe", "naar-plughost32.exe"}) {
+    CAPTURE(name);
+    const std::string exe = naar::platform::toUtf8((dir / name).wstring());
+    CHECK(versionString(exe.c_str(), L"ProductName") == NAAR_PRODUCT_NAME);
+    CHECK(versionString(exe.c_str(), L"CompanyName") == NAAR_COMPANY_NAME);
+    CHECK(versionString(exe.c_str(), L"ProductVersion") == NAAR_VERSION);
+    CHECK(versionString(exe.c_str(), L"OriginalFilename") == name);
+  }
+}
+#endif

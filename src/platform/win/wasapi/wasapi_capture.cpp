@@ -137,8 +137,8 @@ bool Capture::open(IMMDevice* device, bool loopback, ShareMode mode, std::uint32
   // esvazia a fila).
   margin_ = periodFrames + periodFrames / 2;
   latency_ = periodFrames + margin_;
-  const auto capacity = std::bit_ceil(std::max<std::uint64_t>(
-      rate / 2, 8ull * (static_cast<std::uint64_t>(periodFrames) + maxBlock)));
+  const auto capacity = static_cast<std::size_t>(std::bit_ceil(std::max<std::uint64_t>(
+      rate / 2, 8ull * (static_cast<std::uint64_t>(periodFrames) + maxBlock))));
   mask_ = capacity - 1;
   storage_.assign(capacity * channels_, 0.0f);
   ring_.resize(channels_);

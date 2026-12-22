@@ -26,23 +26,28 @@ namespace naar::scanner {
 struct ScanConfig {
   std::filesystem::path cacheFile;  // plugins.json
   std::filesystem::path scanExe;    // naar-scan.exe
+  // naar-scan32.exe, para módulos de 32 bits; vazio: ao lado do scanExe.
+  std::filesystem::path scanExe32;
   std::vector<std::filesystem::path> vst3Folders;
   std::vector<std::filesystem::path> clapFolders;
   std::vector<std::filesystem::path> ofxFolders;
   std::chrono::milliseconds timeout{15000};
 };
 
-// %CommonProgramFiles%\VST3.
+// %CommonProgramFiles%\VST3 e a mesma pasta dos plugins de 32 bits
+// (%CommonProgramFiles(x86)%\VST3).
 std::vector<std::filesystem::path> defaultVst3Folders();
 
 // Pacotes .vst3 (pastas com Contents) e arquivos .vst3 soltos.
 std::vector<std::filesystem::path> findVst3Modules(
     const std::vector<std::filesystem::path>& folders);
 
-// O binário que identifica o módulo na chave do cache.
+// O binário que identifica o módulo na chave do cache (o de 64 bits do
+// pacote; o de 32 bits se for o único).
 std::filesystem::path vst3Binary(const std::filesystem::path& module);
 
-// %CommonProgramFiles%\CLAP e %LOCALAPPDATA%\Programs\Common\CLAP.
+// %CommonProgramFiles%\CLAP, %CommonProgramFiles(x86)%\CLAP e
+// %LOCALAPPDATA%\Programs\Common\CLAP.
 std::vector<std::filesystem::path> defaultClapFolders();
 
 // Arquivos .clap (no Windows, a própria DLL).

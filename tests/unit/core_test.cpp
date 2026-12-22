@@ -3,6 +3,10 @@
 
 #include <doctest/doctest.h>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -40,6 +44,77 @@ std::string rateName(Rational r) {
 // ---------------------------------------------------------------------------
 // core/time
 // ---------------------------------------------------------------------------
+
+namespace {
+
+// As contas de 128 bits do compilador, para conferir as portáveis.
+detail::U128 referenceMul(std::uint64_t a, std::uint64_t b) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  detail::U128 r;
+  r.lo = _umul128(a, b, &r.hi);
+  return r;
+#else
+  const unsigned __int128 p = static_cast<unsigned __int128>(a) * b;
+  return {static_cast<std::uint64_t>(p >> 64), static_cast<std::uint64_t>(p)};
+#endif
+}
+
+std::uint64_t referenceDiv(detail::U128 n, std::uint64_t d, std::uint64_t& remainder) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  return _udiv128(n.hi, n.lo, d, &remainder);
+#else
+  const unsigned __int128 v = (static_cast<unsigned __int128>(n.hi) << 64) | n.lo;
+  remainder = static_cast<std::uint64_t>(v % d);
+  return static_cast<std::uint64_t>(v / d);
+#endif
+}
+
+}  // namespace
+
+TEST_CASE("time (etapa 9): as contas de 128 bits sem intrínsecos, do x86, batem com as do x64") {
+  // Gerador fixo: sempre os mesmos números, nos extremos e no meio.
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;
+  const auto next = [&] {
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    return state;
+  };
+  const std::uint64_t edges[] = {0,
+                                 1,
+                                 2,
+                                 0xFFFFFFFFull,
+                                 0x100000000ull,
+                                 0x7FFFFFFFFFFFFFFFull,
+                                 0xFFFFFFFFFFFFFFFFull,
+                                 705600000ull,
+                                 48000ull};
+  std::vector<std::uint64_t> values(std::begin(edges), std::end(edges));
+  for (int i = 0; i < 200; ++i) {
+    values.push_back(next() >> (i % 64));
+  }
+  for (const std::uint64_t a : values) {
+    for (const std::uint64_t b : values) {
+      const detail::U128 p = detail::mul64Portable(a, b);
+      const detail::U128 expected = referenceMul(a, b);
+      REQUIRE(p.hi == expected.hi);
+      REQUIRE(p.lo == expected.lo);
+      // O produto dividido por b e por hi + 1: os dois são maiores que a
+      // parte alta, como o mulDiv garante.
+      for (const std::uint64_t d : {b, p.hi + 1}) {
+        if (d == 0 || d <= p.hi) {
+          continue;
+        }
+        std::uint64_t r1 = 0;
+        std::uint64_t r2 = 0;
+        const std::uint64_t q1 = referenceDiv(p, d, r1);
+        const std::uint64_t q2 = detail::div128Portable(p, d, r2);
+        REQUIRE(q2 == q1);
+        REQUIRE(r2 == r1);
+      }
+    }
+  }
+}
 
 TEST_CASE("time: mulDiv arredonda como definido em core/time.h") {
   CHECK(mulDiv(7, 1, 2, Rounding::Down) == 3);

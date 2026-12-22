@@ -5,22 +5,28 @@
   "description": "NAAR: DAW e editor de vídeo leve para Windows",
   "builtin-baseline": "cdf9806d2285c3a1894247ee2f53172f75f315e8",
   "dependencies": [
-    {
-      "name": "imgui",
-      "features": [ "docking-experimental", "dx11-binding", "win32-binding" ]
-    },
     "clap-cleveraudio",
-    "doctest",
-    {
-      "name": "ffmpeg",
-      "default-features": false,
-      "features": [ "avcodec", "avformat", "swresample", "swscale", "amf", "mp3lame", "nvcodec", "qsv" ]
-    },
     "openfx",
     "vst3sdk",
     "yyjson"
   ],
+  "default-features": [ "app" ],
   "features": {
+    "app": {
+      "description": "O NAAR inteiro. Sem ela (NAAR_BRIDGE_ONLY), só a ponte de 32 bits",
+      "dependencies": [
+        {
+          "name": "imgui",
+          "features": [ "docking-experimental", "dx11-binding", "win32-binding" ]
+        },
+        "doctest",
+        {
+          "name": "ffmpeg",
+          "default-features": false,
+          "features": [ "avcodec", "avformat", "swresample", "swscale", "amf", "mp3lame", "nvcodec", "qsv" ]
+        }
+      ]
+    },
     "profile": {
       "description": "Medição com Tracy (NAAR_PROFILE=ON)",
       "dependencies": [ "tracy" ]

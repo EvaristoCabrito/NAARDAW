@@ -60,6 +60,19 @@ struct AudioShared {
   float output[kMaxChannels][kMaxBlock];
 };
 
+// Ponte de 32 bits (etapa 9): o naar-plughost32.exe mapeia a mesma memória.
+// Os tipos não têm ponteiros nem size_t, e o MSVC alinha double e int64 em 8
+// bytes nas duas arquiteturas; estes valores travam o leiaute igual.
+// __builtin_offsetof: o offsetof do MSVC não é constante para o clang-tidy.
+static_assert(sizeof(plugins::PluginEvent) == 24);
+static_assert(sizeof(plugins::ParamChange) == 16);
+static_assert(sizeof(plugins::TransportInfo) == 72);
+static_assert(__builtin_offsetof(AudioShared, transport) == 24);
+static_assert(__builtin_offsetof(AudioShared, answered) == 90240);
+static_assert(__builtin_offsetof(AudioShared, outParams) == 114840);
+static_assert(__builtin_offsetof(AudioShared, input) == 180416);
+static_assert(sizeof(AudioShared) == 311488);
+
 // Nomes dos objetos de uma instância isolada, derivados de uma base única.
 inline std::wstring sharedName(const std::wstring& base) {
   return L"Local\\" + base + L"-audio";

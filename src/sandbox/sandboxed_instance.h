@@ -28,6 +28,11 @@ constexpr std::chrono::milliseconds kHangLimit{1000};
 // naar-plughost.exe ao lado do executável atual.
 std::filesystem::path defaultPlughostExe();
 
+// Ponte de 32 bits (etapa 9): o naar-plughost32.exe ao lado de um
+// naar-plughost.exe. O protocolo é o mesmo; a memória compartilhada tem o
+// mesmo leiaute nas duas arquiteturas (protocol.h).
+std::filesystem::path plughost32Beside(const std::filesystem::path& plughostExe);
+
 std::unique_ptr<plugins::IPluginInstance> createSandboxedInstance(
     const plugins::PluginDescription& description, const std::filesystem::path& plughostExe,
     std::string* error);
