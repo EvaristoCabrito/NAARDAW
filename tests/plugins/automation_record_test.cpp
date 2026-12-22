@@ -87,7 +87,7 @@ model::Id volumeTrack(ui::Session& s, model::AutomationMode mode, double fixed) 
   s.edit("trilha", [&](model::Transaction& tx) {
     t = model::edits::addTrack(tx, model::TrackKind::Audio, "Voz", 0);
     tx.track(t)->volumeDb = model::normalizedToVolume(fixed);
-    const model::AutomationTarget target{model::AutomationTargetKind::Volume, model::kNoId, 0};
+    const model::AutomationTarget target{model::AutomationTargetKind::Volume, model::kNoId, 0, {}};
     const model::Id lane = model::edits::ensureLane(tx, t, target);
     model::edits::setLanePoints(
         tx, t, lane,
@@ -167,7 +167,7 @@ TEST_CASE("automação Write: grava do play ao stop o valor do fader, que manda 
   r.s.play();
   r.pumpTo(seconds(1.5));
   CHECK(held(r.s, t));
-  CHECK(r.s.automationWriting(t, {kVolume, model::kNoId, 0}));
+  CHECK(r.s.automationWriting(t, {kVolume, model::kNoId, 0, {}}));
   // Mexer no fader: o motor usa o valor ao vivo, a faixa não toca.
   ui::applyVolume(r.s, t, ui::LiveEdit::Changed, 0.2f);
   r.pumpTo(seconds(2.5));
@@ -203,7 +203,7 @@ TEST_CASE("automação Touch e Latch: escrevem do toque em diante; Touch volta a
     r.pumpTo(seconds(1.0));
     CHECK_FALSE(held(r.s, t));                       // sem toque: toca a curva
     ui::applyPan(r.s, t, ui::LiveEdit::Held, 0.0f);  // outro alvo: nada muda
-    CHECK_FALSE(r.s.automationWriting(t, {kVolume, model::kNoId, 0}));
+    CHECK_FALSE(r.s.automationWriting(t, {kVolume, model::kNoId, 0, {}}));
     ui::applyVolume(r.s, t, ui::LiveEdit::Changed, 0.9f);
     CHECK(held(r.s, t));
     r.pumpTo(seconds(1.5));
@@ -242,7 +242,7 @@ TEST_CASE("automação Touch de parâmetro: mexer no editor do plugin é o toque
     std::string error;
     const model::Id slot = r.s.insertPlugin(t, 0, testClapDescription("naar-params"), &error);
     REQUIRE_MESSAGE(slot != model::kNoId, error);
-    const model::AutomationTarget target{model::AutomationTargetKind::PluginParam, slot, 0};
+    const model::AutomationTarget target{model::AutomationTargetKind::PluginParam, slot, 0, {}};
     r.s.edit("faixa", [&](model::Transaction& tx) {
       const model::Id lane = model::edits::ensureLane(tx, t, target);
       model::edits::setLanePoints(

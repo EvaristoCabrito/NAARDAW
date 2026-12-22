@@ -303,7 +303,7 @@ TEST_CASE("motor: automação de volume em leitura") {
   f.addClip(t, media, 0, kRate);
   {
     Transaction tx(f.project, "automação");
-    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Volume, kNoId, 0});
+    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Volume, kNoId, 0, {}});
     edits::setLanePoints(tx, t, lane,
                          {{0, volumeToNormalized(0.0f), CurveShape::Linear},
                           {samples(kRate), volumeToNormalized(kMinVolumeDb), CurveShape::Linear}});
@@ -363,7 +363,7 @@ TEST_CASE("salvar e abrir: o JSON e o render saem idênticos") {
     edits::setFade(tx, c, true, {samples(2000 + i * 500), static_cast<CurveShape>(i)});
     edits::addSend(tx, t, bus);
     tx.track(t)->volumeDb = -1.5f * static_cast<float>(i);
-    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Pan, kNoId, 0});
+    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Pan, kNoId, 0, {}});
     edits::setLanePoints(tx, t, lane, {{0, 0.2, CurveShape::Slow}, {samples(kRate), 0.9}});
   }
   const SerializedProject saved = serializeProject(f.project, f.dir.path());
@@ -390,7 +390,7 @@ TEST_CASE("motor: o callback não aloca nem trava (verificador de tempo real)") 
     f.addClip(t, m, 0, 12 * kRate64);
     Transaction tx(f.project, "rota");
     edits::addSend(tx, t, bus);
-    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Volume, kNoId, 0});
+    const Id lane = edits::ensureLane(tx, t, {AutomationTargetKind::Volume, kNoId, 0, {}});
     edits::setLanePoints(tx, t, lane, {{0, 0.5}, {samples(kRate), 0.8}});
   }
 

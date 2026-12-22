@@ -25,7 +25,7 @@ namespace {
 constexpr int kBits = 16;
 constexpr int kBlock = 16;
 
-enum class Kind { Filter, Generator, Transition, Bytes };
+enum class Kind : std::uint8_t { Filter, Generator, Transition, Bytes };
 
 // Um pixel RGBA em float, convertido para o formato da imagem.
 template <typename T>
@@ -36,11 +36,11 @@ float channel<float>(float v) {
 }
 template <>
 unsigned short channel<unsigned short>(float v) {
-  return static_cast<unsigned short>(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
+  return static_cast<unsigned short>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
 }
 template <>
 unsigned char channel<unsigned char>(float v) {
-  return static_cast<unsigned char>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+  return static_cast<unsigned char>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
 }
 
 template <typename T>

@@ -3,7 +3,7 @@
 #include <ofxImageEffect.h>
 #include <ofxOpenGLRender.h>
 
-#include <bit>
+#include <cstring>
 #include <format>
 #include <map>
 #include <mutex>
@@ -27,6 +27,17 @@ namespace {
 
 using GetCount = int(__cdecl*)();
 using GetPlugin = OfxPlugin*(__cdecl*)(int);
+
+// FARPROC é um ponteiro de função genérico; o tipo verdadeiro é o que a
+// especificação dá ao nome exportado.
+template <typename F>
+F procAddress(HMODULE module, const char* name) {
+  const FARPROC p = GetProcAddress(module, name);
+  F f = nullptr;
+  static_assert(sizeof(f) == sizeof(p));
+  std::memcpy(static_cast<void*>(&f), static_cast<const void*>(&p), sizeof(f));
+  return f;
+}
 
 Mutex gRegistryMutex;
 std::map<std::wstring, std::weak_ptr<Binary>>& registry() {
@@ -244,10 +255,9 @@ std::shared_ptr<Binary> Binary::open(const std::filesystem::path& path, std::str
     *error = std::format("não carregou ({})", GetLastError());
     return nullptr;
   }
-  // As duas funções que a especificação do OpenFX manda exportar. FARPROC é
-  // um ponteiro de função genérico: o tipo verdadeiro é o da especificação.
-  const auto count = std::bit_cast<GetCount>(GetProcAddress(module, "OfxGetNumberOfPlugins"));
-  const auto get = std::bit_cast<GetPlugin>(GetProcAddress(module, "OfxGetPlugin"));
+  // As duas funções que a especificação do OpenFX manda exportar.
+  const auto count = procAddress<GetCount>(module, "OfxGetNumberOfPlugins");
+  const auto get = procAddress<GetPlugin>(module, "OfxGetPlugin");
   if (count == nullptr || get == nullptr) {
     FreeLibrary(module);
     *error = "não exporta OfxGetNumberOfPlugins e OfxGetPlugin";
