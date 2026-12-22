@@ -6,6 +6,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -331,4 +332,62 @@ TEST_CASE(
   CHECK(f.e.showNotes);
   // Nada mudou no projeto (só a seleção).
   CHECK(f.s.project().clip(clip)->notes.size() == 8);
+}
+
+TEST_CASE("editor de notas com o mouse (etapa 9): a faixa de expressão desenha e apaga a da nota") {
+  Fixture f;
+  const model::Id clip = ui::actions::addMidiClip(f.s, f.e, f.track, kSecond / 3, 4);
+  REQUIRE(clip != model::kNoId);
+  model::Id note = model::kNoId;
+  f.s.edit("nota", [&](model::Transaction& tx) {
+    note = edits::addNote(tx, clip, {model::kNoId, kSecond / 2, 2 * kSecond, 60, 100, 0, {}});
+  });
+  const model::Project before = f.s.project();
+
+  HeadlessGui gui;
+  ui::NoteEditorView view;
+  view.setLane(static_cast<int>(naar::NoteExpression::Pressure));
+  bool open = true;
+  gui.setDraw([&] { view.draw(f.s, f.e, &open); });
+  gui.frame();
+  gui.frame();
+  const ui::NoteLayout l = view.layout();
+  REQUIRE(l.velY1 > l.velY0);
+  // A faixa vai de 0 (embaixo) a 1 (em cima) na pressão; a volta é exata.
+  constexpr auto kP = naar::NoteExpression::Pressure;
+  CHECK(l.yOfExpression(kP, 0.0) == doctest::Approx(l.velY1));
+  CHECK(l.yOfExpression(kP, 1.0) == doctest::Approx(l.velY0));
+  CHECK(l.expressionAt(kP, l.yOfExpression(kP, 0.3)) == doctest::Approx(0.3).epsilon(1e-6));
+  // A afinação tem o neutro no meio.
+  constexpr auto kT = naar::NoteExpression::Tuning;
+  CHECK(l.yOfExpression(kT, 0.0) == doctest::Approx((l.velY0 + l.velY1) / 2.0f));
+
+  // Arrastar de 1 s (pressão 0,25) a 2 s (0,75) sobre a nota: um ponto por
+  // posição do mouse (o arrasto passa por 7), nos tempos contados do início
+  // da nota, subindo.
+  gui.drag(ImVec2(l.xAt(kSecond), l.yOfExpression(kP, 0.25)),
+           ImVec2(l.xAt(2 * kSecond), l.yOfExpression(kP, 0.75)));
+  const std::vector<model::NoteExpressionPoint>& x = f.clip().notes.at(0).expression;
+  REQUIRE(x.size() == 7);
+  const double perPixel = static_cast<double>(kSecond) / l.pxPerSec;
+  const Flicks firstError = x.front().time - kSecond / 2;
+  const Flicks lastError = x.back().time - 3 * kSecond / 2;
+  CHECK(std::fabs(static_cast<double>(firstError)) <= 1.5 * perPixel);
+  CHECK(x.front().value == doctest::Approx(0.25).epsilon(0.02));
+  CHECK(std::fabs(static_cast<double>(lastError)) <= 1.5 * perPixel);
+  CHECK(x.back().value == doctest::Approx(0.75).epsilon(0.02));
+  for (std::size_t i = 1; i < x.size(); ++i) {
+    CHECK(x[i].kind == kP);
+    CHECK(x[i].time > x[i - 1].time);
+    CHECK(x[i].value > x[i - 1].value);
+  }
+
+  // Botão direito sobre a nota apaga a pressão dela.
+  gui.drag(ImVec2(l.xAt(kSecond * 3 / 2), l.yOfExpression(kP, 0.5)),
+           ImVec2(l.xAt(kSecond * 3 / 2), l.yOfExpression(kP, 0.5)), 1);
+  CHECK(f.clip().notes.at(0).expression.empty());
+  CHECK(f.clip().notes.at(0).id == note);
+  REQUIRE(f.s.undo());
+  REQUIRE(f.s.undo());
+  CHECK(f.s.project() == before);
 }

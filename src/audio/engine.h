@@ -245,6 +245,7 @@ class Engine final : public platform::IAudioCallback {
   // teclado, os eventos ao vivo. Ordenados por deslocamento.
   void gatherEvents(Node& node) noexcept;
   void runInserts(Node& node) noexcept;
+  static const plugins::EventBuffer* withPolyMods(Node& node, const InsertSlot& ins) noexcept;
   void mixInputs(Node& node) noexcept;
   void applyFader(Node& node) noexcept;
   void collectLive(CompiledGraph* g, std::uint32_t frames, std::int64_t now) noexcept;

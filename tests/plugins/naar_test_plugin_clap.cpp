@@ -2,7 +2,9 @@
 // (naar_test_plugin.cpp), com a API C do CLAP. NAAR_TP_KIND escolhe o tipo:
 //
 //   1 naar-params      1000 parâmetros; ecoa cada evento de parâmetro na saída
-//                      MIDI (CC) com o mesmo deslocamento; toca um seno nas notas
+//                      MIDI (CC) com o mesmo deslocamento; toca um seno nas notas;
+//                      expressão de volume e afinação e modulação por nota do
+//                      parâmetro 1 (o nível) na nota que soa (etapa 9)
 //   2 naar-crash       acessa memória inválida depois de N blocos (parâmetro 1)
 //   3 naar-hang        laço infinito depois de N blocos (parâmetro 1)
 //   4 naar-latency     atrasa o sinal em L amostras e informa L (parâmetro 1);
@@ -288,6 +290,23 @@ class Plugin {
     } else if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) {
       const auto* n = reinterpret_cast<const clap_event_note_t*>(e);  // NOLINT
       applyNote(e->type == CLAP_EVENT_NOTE_ON && n->velocity > 0.0, n->key);
+      if (e->type == CLAP_EVENT_NOTE_ON) {
+        noteId_ = n->note_id;
+      }
+    } else if (e->type == CLAP_EVENT_NOTE_EXPRESSION) {
+      const auto* x = reinterpret_cast<const clap_event_note_expression_t*>(e);  // NOLINT
+      if (noteOn_ && x->note_id == noteId_) {
+        if (x->expression_id == CLAP_NOTE_EXPRESSION_VOLUME) {
+          volume_ = x->value;
+        } else if (x->expression_id == CLAP_NOTE_EXPRESSION_TUNING) {
+          frequency_ = 440.0 * std::pow(2.0, (note_ - 69 + x->value) / 12.0);
+        }
+      }
+    } else if (e->type == CLAP_EVENT_PARAM_MOD) {
+      const auto* m = reinterpret_cast<const clap_event_param_mod_t*>(e);  // NOLINT
+      if (m->param_id == 1 && noteOn_ && m->note_id == noteId_) {
+        levelMod_ = m->amount;
+      }
     } else if (e->type == CLAP_EVENT_MIDI) {
       const auto* m = reinterpret_cast<const clap_event_midi_t*>(e);  // NOLINT
       const int status = m->data[0] & 0xF0;
@@ -301,6 +320,8 @@ class Plugin {
     if (on) {
       noteOn_ = true;
       note_ = key;
+      volume_ = 1.0;
+      levelMod_ = 0.0;
       frequency_ = 440.0 * std::pow(2.0, (key - 69) / 12.0);
       phase_ = 0.0;
     } else if (key == note_) {
@@ -365,7 +386,8 @@ class Plugin {
       const auto gain = static_cast<float>(value(0));
       float sine = 0.0f;
       if (kKind == kParams && noteOn_) {
-        sine = static_cast<float>(std::cos(phase_) * value(1) * 0.3 * value(0));
+        sine = static_cast<float>(std::cos(phase_) * volume_ * (value(1) + levelMod_) * 0.3 *
+                                  value(0));
         phase_ += 2.0 * 3.14159265358979323846 * frequency_ / sampleRate_;
       }
       for (std::uint32_t c = 0; c < out.channel_count; ++c) {
@@ -428,6 +450,9 @@ class Plugin {
   std::size_t writePos_ = 0;
   bool noteOn_ = false;
   int note_ = -1;
+  std::int32_t noteId_ = -1;
+  double volume_ = 1.0;    // CLAP_NOTE_EXPRESSION_VOLUME da nota
+  double levelMod_ = 0.0;  // CLAP_EVENT_PARAM_MOD do parâmetro 1 na nota
   double frequency_ = 440.0;
   double phase_ = 0.0;
   std::unique_ptr<Editor> editor_;
@@ -444,6 +469,9 @@ const clap_plugin_params_t Plugin::kParamsExt{
       *info = clap_param_info_t{};
       info->id = index;
       info->flags = CLAP_PARAM_IS_AUTOMATABLE | (r.stepped ? CLAP_PARAM_IS_STEPPED : 0u);
+      if (kKind == kParams && index == 1) {
+        info->flags |= CLAP_PARAM_IS_MODULATABLE | CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID;
+      }
       info->min_value = r.min;
       info->max_value = r.max;
       info->default_value = r.def;

@@ -11,6 +11,10 @@ namespace naar::model::edits {
 
 namespace {
 
+double finiteOr(double x, double fallback) {
+  return std::isfinite(x) ? x : fallback;
+}
+
 std::vector<Id> tracksOf(const Project& p, TrackKind kind) {
   std::vector<Id> ids;
   for (const Track& t : p.tracks) {
@@ -136,6 +140,11 @@ void clampNote(MidiNote& n) {
   n.key = std::clamp(n.key, 0, 127);
   n.velocity = std::clamp(n.velocity, 1, 127);
   n.channel = std::clamp(n.channel, 0, 15);
+  for (NoteExpressionPoint& p : n.expression) {
+    const NoteExpressionRange r = noteExpressionRange(p.kind);
+    p.value = std::clamp(finiteOr(p.value, r.neutral), r.low, r.high);
+  }
+  sortExpression(n);
 }
 
 // Um clip MIDI na mesma posição musical depois de o mapa mudar.
@@ -150,8 +159,12 @@ void remapMidiClip(Clip& c, const TempoMap& from, const TempoMap& to) {
   for (MidiNote& n : c.notes) {
     const Flicks a = remapTime(from, to, origin + n.start);
     const Flicks b = remapTime(from, to, origin + n.end());
+    for (NoteExpressionPoint& p : n.expression) {
+      p.time = remapTime(from, to, origin + n.start + p.time) - a;
+    }
     n.start = a - newOrigin;
     n.length = std::max<Flicks>(b - a, 1);
+    sortExpression(n);
   }
   sortNotes(c);
 }
@@ -824,6 +837,19 @@ void addMidiControl(Transaction& tx, Id track, Id slot, MidiControl control) {
   }
 }
 
+void setPolyMods(Transaction& tx, Id track, Id slot, std::vector<PolyModulation> mods) {
+  for (PolyModulation& m : mods) {
+    m.depth = std::clamp(finiteOr(m.depth, 0.0), -1.0, 1.0);
+  }
+  if (Track* t = tx.track(track)) {
+    for (PluginSlot& s : t->inserts) {
+      if (s.id == slot) {
+        s.polyMods = mods;
+      }
+    }
+  }
+}
+
 void removeMidiControl(Transaction& tx, Id track, Id slot, std::size_t index) {
   if (Track* t = tx.track(track)) {
     for (PluginSlot& s : t->inserts) {
@@ -907,6 +933,55 @@ void recordAutomation(Transaction& tx, Id track, const AutomationTarget& target,
 
 // --- MIDI ---------------------------------------------------------------------
 
+void sortExpression(MidiNote& note) {
+  std::erase_if(note.expression,
+                [&](const NoteExpressionPoint& p) { return p.time < 0 || p.time > note.length; });
+  std::stable_sort(note.expression.begin(), note.expression.end(),
+                   [](const NoteExpressionPoint& a, const NoteExpressionPoint& b) {
+                     return a.time != b.time ? a.time < b.time : a.kind < b.kind;
+                   });
+}
+
+void setNoteExpression(Transaction& tx, Id clip, Id note, std::vector<NoteExpressionPoint> points) {
+  if (Clip* c = midiClip(tx, clip)) {
+    for (MidiNote& n : c->notes) {
+      if (n.id == note) {
+        n.expression = std::move(points);
+        clampNote(n);
+        return;
+      }
+    }
+  }
+}
+
+void drawNoteExpression(Transaction& tx, Id clip, Id note, NoteExpression kind,
+                        std::vector<NoteExpressionPoint> drawn) {
+  const MidiNote* found = nullptr;
+  if (const Clip* c = tx.project().clip(clip)) {
+    for (const MidiNote& n : c->notes) {
+      if (n.id == note) {
+        found = &n;
+      }
+    }
+  }
+  if (found == nullptr) {
+    return;
+  }
+  std::vector<NoteExpressionPoint> points = found->expression;
+  Flicks from = std::numeric_limits<Flicks>::max();
+  Flicks to = std::numeric_limits<Flicks>::min();
+  for (NoteExpressionPoint& p : drawn) {
+    p.kind = kind;
+    from = std::min(from, p.time);
+    to = std::max(to, p.time);
+  }
+  std::erase_if(points, [&](const NoteExpressionPoint& p) {
+    return p.kind == kind && (drawn.empty() || (p.time >= from && p.time <= to));
+  });
+  points.insert(points.end(), drawn.begin(), drawn.end());
+  setNoteExpression(tx, clip, note, std::move(points));
+}
+
 void sortNotes(Clip& clip) {
   std::stable_sort(clip.notes.begin(), clip.notes.end(), [](const MidiNote& a, const MidiNote& b) {
     if (a.start != b.start) {
@@ -968,6 +1043,7 @@ void resizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, Flicks del
   for (MidiNote& n : c->notes) {
     if (contains(notes, n.id)) {
       n.length = std::max(n.length + delta, kMinNoteLength);
+      sortExpression(n);
     }
   }
 }
@@ -1191,10 +1267,6 @@ void dropLanesOf(Clip& c, Id slot) {
   std::erase_if(c.video.automation, [&](const AutomationLane& l) {
     return l.target.kind == AutomationTargetKind::OfxParam && l.target.slot == slot;
   });
-}
-
-double finiteOr(double x, double fallback) {
-  return std::isfinite(x) ? x : fallback;
 }
 
 }  // namespace

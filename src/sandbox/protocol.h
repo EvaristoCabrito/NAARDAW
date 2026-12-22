@@ -24,7 +24,8 @@
 
 namespace naar::sandbox {
 
-constexpr std::uint32_t kProtocolVersion = 1;
+// 2 (etapa 9): PluginEvent com expressão e ParamMod; ParamInfo::polyphonic.
+constexpr std::uint32_t kProtocolVersion = 2;
 constexpr int kMaxChannels = 2;
 constexpr int kMaxBlock = 8192;
 constexpr std::uint32_t kMaxEvents = 1024;
@@ -172,7 +173,7 @@ inline void write(Writer& w, const std::vector<plugins::ParamInfo>& params) {
     w.f64(p.defaultValue);
     w.i32(p.stepCount);
     w.u8(static_cast<std::uint8_t>((p.automatable ? 1 : 0) | (p.readOnly ? 2 : 0) |
-                                   (p.isBypass ? 4 : 0)));
+                                   (p.isBypass ? 4 : 0) | (p.polyphonic ? 8 : 0)));
   }
 }
 
@@ -190,6 +191,7 @@ inline std::vector<plugins::ParamInfo> readParams(Reader& r) {
     p.automatable = (flags & 1) != 0;
     p.readOnly = (flags & 2) != 0;
     p.isBypass = (flags & 4) != 0;
+    p.polyphonic = (flags & 8) != 0;
     params.push_back(std::move(p));
   }
   return params;

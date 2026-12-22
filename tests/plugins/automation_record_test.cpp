@@ -1,12 +1,13 @@
 // Gravação MIDI e gravação de automação (etapa 5): notas do teclado viram um
-// clip na posição que o músico ouvia; Write, Touch e Latch escrevem a faixa
-// enquanto o transporte anda e voltam à curva antiga depois (D-071).
+// clip na posição que o músico ouvia (e, do MPE, a expressão delas, etapa 9); Write, Touch e Latch
+// escrevem a faixa enquanto o transporte anda e voltam à curva antiga depois (D-071).
 
 #include <doctest/doctest.h>
 #include <windows.h>
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -155,6 +156,85 @@ TEST_CASE("gravação MIDI: as notas do teclado viram um clip onde o músico as 
   // Desfazer tira o clip num passo só.
   REQUIRE(r.s.undo());
   CHECK(r.s.project().findTrack(t)->clips.empty());
+}
+
+TEST_CASE(
+    "gravação MPE (etapa 9): bend, pressão e CC74 do canal da nota viram a expressão dela; o "
+    "canal 1 é global") {
+  TempDir dir("gravar-mpe");
+  Rig r(dir.path());
+  model::Id t = model::kNoId;
+  r.s.edit("trilha", [&](model::Transaction& tx) {
+    t = model::edits::addTrack(tx, model::TrackKind::Audio, "MPE", 0);
+  });
+  std::string error;
+  REQUIRE_MESSAGE(
+      r.s.insertPlugin(t, 0, testClapDescription("naar-params"), &error) != model::kNoId, error);
+  ui::actions::toggleArm(r.s, t);
+  r.pump();
+  r.s.locate(0);
+  REQUIRE_MESSAGE(r.s.record(&error), error);
+  r.pumpTo(seconds(0.25));
+  const auto send = [&](std::uint8_t status, std::uint8_t d1, std::uint8_t d2) {
+    REQUIRE(r.s.engine().pushMidi({audio::midiClockNow(), status, d1, d2}));
+  };
+  // Canal 2: bend de +12 semitons antes de tocar (o valor inicial da nota).
+  // 8192 + 12/48 x 8192 = 10240 = 80 x 128.
+  send(0xE1, 0, 80);
+  send(0x91, 60, 100);
+  // Canal 1 (global): uma nota e um bend que não vira expressão de nota.
+  send(0x90, 64, 90);
+  send(0xE0, 0, 100);
+  r.pump(20);
+  const std::int64_t pressAt = r.s.engine().position();
+  send(0xD1, 64, 0);  // pressão do canal 2
+  r.pump(20);
+  send(0xB1, 74, 127);  // brilho
+  send(0xB1, 7, 127);   // outro CC: fica de fora
+  r.pump(20);
+  send(0xE1, 0, 64);  // bend de volta ao centro
+  r.pump(10);
+  send(0x81, 60, 0);
+  send(0x80, 64, 0);
+  r.pump(10);
+  r.s.stop();
+  CHECK(r.s.recordStats().midiOverflows == 0);
+
+  const model::Track* tr = r.s.project().findTrack(t);
+  REQUIRE(tr->clips.size() == 1);
+  const model::Clip& c = tr->clips.front();
+  REQUIRE(c.notes.size() == 2);
+  const model::MidiNote* mpe = nullptr;
+  const model::MidiNote* global = nullptr;
+  for (const model::MidiNote& n : c.notes) {
+    (n.channel == 1 ? mpe : global) = &n;
+  }
+  REQUIRE(mpe != nullptr);
+  REQUIRE(global != nullptr);
+  CHECK(mpe->key == 60);
+  CHECK(global->key == 64);
+  CHECK(global->expression.empty());
+
+  using P = model::NoteExpressionPoint;
+  const std::vector<P>& x = mpe->expression;
+  REQUIRE(x.size() == 4);
+  CHECK(x[0].time == 0);
+  CHECK(x[0].kind == NoteExpression::Tuning);
+  CHECK(x[0].value == doctest::Approx(12.0));
+  CHECK(x[1].kind == NoteExpression::Pressure);
+  CHECK(x[1].value == doctest::Approx(64.0 / 127.0));
+  CHECK(x[2].kind == NoteExpression::Brightness);
+  CHECK(x[2].value == doctest::Approx(1.0));
+  CHECK(x[3].kind == NoteExpression::Tuning);
+  CHECK(x[3].value == doctest::Approx(0.0).epsilon(0.01));
+  // A pressão no instante em que chegou (dentro de um bloco), contado do
+  // início da nota.
+  const std::int64_t rate = static_cast<std::int64_t>(kRate);
+  const std::int64_t noteStart = flicksToSamples(c.origin() + mpe->start, rate);
+  const std::int64_t pressure = noteStart + flicksToSamples(x[1].time, rate);
+  CHECK(std::llabs(pressure - (pressAt - kBlock)) <= 2 * kBlock);
+  CHECK(x[1].time < x[2].time);
+  CHECK(x[2].time < x[3].time);
 }
 
 TEST_CASE("automação Write: grava do play ao stop o valor do fader, que manda no som") {

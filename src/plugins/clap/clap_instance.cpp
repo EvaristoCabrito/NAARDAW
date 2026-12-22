@@ -188,6 +188,8 @@ union EventStorage {
   clap_event_header_t header;
   clap_event_note_t note;
   clap_event_param_value_t param;
+  clap_event_param_mod_t mod;
+  clap_event_note_expression_t expression;
   clap_event_midi_t midi;
 };
 
@@ -312,6 +314,7 @@ class ClapInstance final : public IPluginInstance {
     double min = 0.0;
     double max = 1.0;
     bool stepped = false;
+    bool polyphonic = false;  // aceita CLAP_EVENT_PARAM_MOD por nota
     // Devolvido em todo evento do parâmetro. A espec permite nulo, mas há
     // plugins (clap-juce-extensions antigo, Odin 2) que caem sem ele.
     void* cookie = nullptr;
@@ -395,6 +398,7 @@ class ClapInstance final : public IPluginInstance {
   bool addInput(const EventStorage& e) noexcept;
   void sortInputs() noexcept;
   void convertEvent(const PluginEvent& ev) noexcept;
+  bool perNoteEvent(const PluginEvent& ev, std::uint32_t time, EventStorage* e) const noexcept;
   void readOutputs(ProcessBlock* block) noexcept;
   void fillTransport(const TransportInfo* t) noexcept;
   void zeroOutputs(ProcessBlock& block, int frames) noexcept;
@@ -788,6 +792,9 @@ void ClapInstance::readParams() {
     r.min = info.min_value;
     r.max = info.max_value;
     r.stepped = (info.flags & CLAP_PARAM_IS_STEPPED) != 0;
+    r.polyphonic = (info.flags & CLAP_PARAM_IS_MODULATABLE) != 0 &&
+                   (info.flags & (CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID |
+                                  CLAP_PARAM_IS_MODULATABLE_PER_KEY)) != 0;
     r.cookie = info.cookie;
     ranges_[info.id] = r;
     if ((info.flags & CLAP_PARAM_IS_HIDDEN) != 0) {
@@ -802,6 +809,7 @@ void ClapInstance::readParams() {
     p.automatable = (info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0;
     p.readOnly = (info.flags & CLAP_PARAM_IS_READONLY) != 0;
     p.isBypass = (info.flags & CLAP_PARAM_IS_BYPASS) != 0;
+    p.polyphonic = r.polyphonic;
     params_.push_back(std::move(p));
   }
 }
@@ -924,6 +932,61 @@ void ClapInstance::sortInputs() noexcept {
   }
 }
 
+// NoteExpression e ParamMod (etapa 9) na nota ev.noteId. As unidades da
+// expressão são as do CLAP; o ParamMod vem em -1..1 da faixa do parâmetro.
+bool ClapInstance::perNoteEvent(const PluginEvent& ev, std::uint32_t time,
+                                EventStorage* e) const noexcept {
+  if (ev.type == PluginEvent::Type::NoteExpression) {
+    clap_event_note_expression_t& x = e->expression;
+    x.header.size = sizeof(clap_event_note_expression_t);
+    x.header.time = time;
+    x.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    x.header.type = CLAP_EVENT_NOTE_EXPRESSION;
+    x.header.flags = CLAP_EVENT_IS_LIVE;
+    switch (ev.expression) {
+      case NoteExpression::Tuning:
+        x.expression_id = CLAP_NOTE_EXPRESSION_TUNING;
+        break;
+      case NoteExpression::Volume:
+        x.expression_id = CLAP_NOTE_EXPRESSION_VOLUME;
+        break;
+      case NoteExpression::Pan:
+        x.expression_id = CLAP_NOTE_EXPRESSION_PAN;
+        break;
+      case NoteExpression::Pressure:
+        x.expression_id = CLAP_NOTE_EXPRESSION_PRESSURE;
+        break;
+      case NoteExpression::Brightness:
+        x.expression_id = CLAP_NOTE_EXPRESSION_BRIGHTNESS;
+        break;
+    }
+    x.note_id = ev.noteId;
+    x.port_index = 0;
+    x.channel = ev.channel;
+    x.key = ev.data1;
+    x.value = ev.value;
+    return true;
+  }
+  const auto it = ranges_.find(ev.param);
+  if (it == ranges_.end() || !it->second.polyphonic) {
+    return false;
+  }
+  clap_event_param_mod_t& m = e->mod;
+  m.header.size = sizeof(clap_event_param_mod_t);
+  m.header.time = time;
+  m.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+  m.header.type = CLAP_EVENT_PARAM_MOD;
+  m.header.flags = CLAP_EVENT_IS_LIVE;
+  m.param_id = ev.param;
+  m.cookie = it->second.cookie;
+  m.note_id = ev.noteId;
+  m.port_index = 0;
+  m.channel = ev.channel;
+  m.key = ev.data1;
+  m.amount = static_cast<double>(ev.value) * (it->second.max - it->second.min);
+  return true;
+}
+
 void ClapInstance::convertEvent(const PluginEvent& ev) noexcept {
   if (!noteIn_) {
     return;
@@ -933,7 +996,11 @@ void ClapInstance::convertEvent(const PluginEvent& ev) noexcept {
   const bool midi = (noteDialects_ & CLAP_NOTE_DIALECT_MIDI) != 0;
   const auto time = static_cast<std::uint32_t>(std::max(ev.sampleOffset, 0));
   const bool isNote = ev.type == PluginEvent::Type::NoteOn || ev.type == PluginEvent::Type::NoteOff;
-  if (isNote && clapNotes) {
+  if (ev.type == PluginEvent::Type::NoteExpression || ev.type == PluginEvent::Type::ParamMod) {
+    if (!clapNotes || !perNoteEvent(ev, time, &e)) {
+      return;  // por nota só no dialeto CLAP; o MIDI não tem como dizer
+    }
+  } else if (isNote && clapNotes) {
     e.note.header.size = sizeof(clap_event_note_t);
     e.note.header.time = time;
     e.note.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
@@ -981,6 +1048,9 @@ void ClapInstance::convertEvent(const PluginEvent& ev) noexcept {
         status = 0xA0;
         d2 = to7(ev.value);
         break;
+      case PluginEvent::Type::NoteExpression:
+      case PluginEvent::Type::ParamMod:
+        return;  // tratados acima
     }
     e.midi.header.size = sizeof(clap_event_midi_t);
     e.midi.header.time = time;

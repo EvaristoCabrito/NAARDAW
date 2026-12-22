@@ -61,12 +61,21 @@ struct Connection {
   DelayLine delay;
 };
 
+// Modulação polifônica de um insert (etapa 9): cada expressão de nota vira
+// também um ParamMod do parâmetro.
+struct CompiledPolyMod {
+  NoteExpression source = NoteExpression::Pressure;
+  std::uint32_t param = 0;
+  double depth = 0.0;
+};
+
 struct InsertSlot {
   plugins::IPluginInstance* plugin = nullptr;
   std::uint64_t slotId = 0;
   std::uint32_t tail = 0;
   bool instrument = false;
   plugins::ParamChangeBuffer params;  // automação deste bloco
+  std::vector<CompiledPolyMod> polyMods;
 };
 
 // Controlador MIDI externo -> parâmetro de um insert (etapa 3).
@@ -105,14 +114,18 @@ struct CompiledLane {
   double valueAt(std::int64_t t) const noexcept;
 };
 
-// Nota de um clip MIDI já no tempo da timeline (etapa 5). No mesmo instante,
-// os soltar vêm antes dos tocar (a mesma tecla repetida toca de novo).
+// Nota de um clip MIDI já no tempo da timeline (etapa 5), e a expressão dela
+// (etapa 9). No mesmo instante: soltar, tocar, expressão (a mesma tecla
+// repetida toca de novo; a expressão do início vem depois do tocar).
 struct ClipNoteEvent {
+  enum class Kind : std::uint8_t { Off, On, Expression };
   std::int64_t t = 0;  // amostras
-  bool on = false;
+  Kind kind = Kind::Off;
   std::uint8_t channel = 0;
   std::uint8_t key = 0;
-  float velocity = 0.0f;
+  NoteExpression expression = NoteExpression::Tuning;
+  float value = 0.0f;  // On: velocidade; Expression: o valor
+  std::int32_t noteId = -1;
 };
 
 // Teclas soando num instrumento por causa dos clips: 16 canais x 128.
@@ -174,6 +187,9 @@ struct Node {
   std::vector<ClipNoteEvent> noteEvents;  // por t
   std::vector<plugins::PluginEvent> eventStorage;
   plugins::EventBuffer events;
+  // Os eventos com os ParamMod de um insert (só com modulação polifônica).
+  std::vector<plugins::PluginEvent> modEventStorage;
+  plugins::EventBuffer modEvents;
   SoundingNotes sounding;         // estado da thread de áudio
   std::int64_t nextNotePos = -1;  // onde o próximo bloco começa se o tempo não pular
   bool releaseSounding = false;   // grafo novo: soltar o que o anterior deixou soando

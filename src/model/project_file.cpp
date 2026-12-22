@@ -305,7 +305,8 @@ class Writer {
       yyjson_mut_obj_add_val(d, co, "fadeOut", fade(c.fadeOut));
       yyjson_mut_obj_add_uint(d, co, "link", c.linkGroup);
       if (c.kind == ClipKind::Midi) {
-        // [id, início, duração, tecla, velocidade, canal]
+        // [id, início, duração, tecla, velocidade, canal] e, com expressão,
+        // [[tempo, "tipo", valor], ...] no fim.
         yyjson_mut_val* notes = yyjson_mut_obj_add_arr(d, co, "notes");
         for (const MidiNote& n : c.notes) {
           yyjson_mut_val* no = yyjson_mut_arr_add_arr(d, notes);
@@ -315,6 +316,15 @@ class Writer {
           yyjson_mut_arr_add_int(d, no, n.key);
           yyjson_mut_arr_add_int(d, no, n.velocity);
           yyjson_mut_arr_add_int(d, no, n.channel);
+          if (!n.expression.empty()) {
+            yyjson_mut_val* ex = yyjson_mut_arr_add_arr(d, no);
+            for (const NoteExpressionPoint& p : n.expression) {
+              yyjson_mut_val* po = yyjson_mut_arr_add_arr(d, ex);
+              yyjson_mut_arr_add_int(d, po, p.time);
+              yyjson_mut_arr_add_str(d, po, noteExpressionKey(p.kind));
+              yyjson_mut_arr_add_real(d, po, p.value);
+            }
+          }
         }
       }
       if (c.kind == ClipKind::Video || c.kind == ClipKind::Generator) {
@@ -339,6 +349,13 @@ class Writer {
         yyjson_mut_obj_add_int(d, mo, "channel", m.channel);
         yyjson_mut_obj_add_int(d, mo, "controller", m.controller);
         yyjson_mut_obj_add_uint(d, mo, "param", m.param);
+      }
+      yyjson_mut_val* polyMods = yyjson_mut_obj_add_arr(d, so, "polyMods");
+      for (const PolyModulation& m : s.polyMods) {
+        yyjson_mut_val* mo = yyjson_mut_arr_add_obj(d, polyMods);
+        yyjson_mut_obj_add_str(d, mo, "source", noteExpressionKey(m.source));
+        yyjson_mut_obj_add_uint(d, mo, "param", m.param);
+        yyjson_mut_obj_add_real(d, mo, "depth", m.depth);
       }
       if (s.state.size() > kInlineStateLimit) {
         const std::string rel = std::format("states/{}.bin", s.id);
@@ -586,6 +603,34 @@ bool parseKind(const std::string& s, TrackKind* out) {
     }
   }
   return false;
+}
+
+// [[tempo, "tipo", valor], ...] de uma nota (etapa 9).
+bool parseExpression(Reader& r, yyjson_val* ex, MidiNote* note) {
+  if (!yyjson_is_arr(ex)) {
+    return r.fail("clip MIDI: expressão da nota não é lista");
+  }
+  std::size_t i = 0;
+  std::size_t n = 0;
+  yyjson_val* po = nullptr;
+  yyjson_arr_foreach(ex, i, n, po) {
+    NoteExpressionPoint p;
+    if (!yyjson_is_arr(po) || yyjson_arr_size(po) != 3 || !yyjson_is_int(yyjson_arr_get(po, 0)) ||
+        !yyjson_is_str(yyjson_arr_get(po, 1)) || !yyjson_is_num(yyjson_arr_get(po, 2)) ||
+        !parseNoteExpressionKey(yyjson_get_str(yyjson_arr_get(po, 1)), &p.kind)) {
+      return r.fail("clip MIDI: ponto de expressão inválido");
+    }
+    p.time = yyjson_get_sint(yyjson_arr_get(po, 0));
+    p.value = yyjson_get_num(yyjson_arr_get(po, 2));
+    const NoteExpressionRange range = noteExpressionRange(p.kind);
+    if (p.time < 0 || p.time > note->length || !std::isfinite(p.value) || p.value < range.low ||
+        p.value > range.high) {
+      return r.fail("clip MIDI: ponto de expressão fora da faixa");
+    }
+    note->expression.push_back(p);
+  }
+  edits::sortExpression(*note);
+  return true;
 }
 
 bool parseLane(Reader& r, yyjson_val* lo, AutomationLane* out) {
@@ -862,7 +907,9 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
           std::size_t m = 0;
           yyjson_val* no = nullptr;
           yyjson_arr_foreach(notes, k, m, no) {
-            bool ok = yyjson_is_arr(no) && yyjson_arr_size(no) == 6 &&
+            // 5 -> 6: a expressão da nota (sétimo item) é nova.
+            const std::size_t size = yyjson_is_arr(no) ? yyjson_arr_size(no) : 0;
+            bool ok = (size == 6 || (size == 7 && r.format >= 6)) &&
                       yyjson_is_uint(yyjson_arr_get(no, 0));
             for (std::size_t f = 1; ok && f < 6; ++f) {
               ok = yyjson_is_int(yyjson_arr_get(no, f));
@@ -881,7 +928,10 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
                 note.velocity < 1 || note.velocity > 127 || note.channel < 0 || note.channel > 15) {
               return r.fail("clip MIDI: nota fora da faixa");
             }
-            c.notes.push_back(note);
+            if (size == 7 && !parseExpression(r, yyjson_arr_get(no, 6), &note)) {
+              return false;
+            }
+            c.notes.push_back(std::move(note));
           }
         }
         edits::sortNotes(c);
@@ -935,6 +985,29 @@ bool parseTrack(Reader& r, yyjson_val* o, const ParseOptions& options, Track* t)
             }
             m.param = static_cast<std::uint32_t>(param);
             s.midi.push_back(m);
+          }
+        }
+      }
+      if (r.format >= 6) {
+        if (yyjson_val* polyMods = r.array(so, "polyMods", sw)) {
+          std::size_t mi = 0;
+          std::size_t mn = 0;
+          yyjson_val* mo = nullptr;
+          yyjson_arr_foreach(polyMods, mi, mn, mo) {
+            if (!yyjson_is_obj(mo)) {
+              return r.fail("modulação polifônica: não é objeto");
+            }
+            PolyModulation m;
+            const std::string source = r.string(mo, "source", "modulação polifônica");
+            const std::uint64_t param = r.id(mo, "param", "modulação polifônica");
+            m.depth = r.number(mo, "depth", "modulação polifônica");
+            if (r.ok() &&
+                (!parseNoteExpressionKey(source.c_str(), &m.source) || param > UINT32_MAX ||
+                 !std::isfinite(m.depth) || m.depth < -1.0 || m.depth > 1.0)) {
+              return r.fail("modulação polifônica: valores fora da faixa");
+            }
+            m.param = static_cast<std::uint32_t>(param);
+            s.polyMods.push_back(m);
           }
         }
       }
@@ -1201,7 +1274,8 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   //         modos de gravação.
   // 3 -> 4: clips de vídeo; fluxos ganham "width", "height" e "frameRate".
   // 5 -> 6: slots OFX ganham "general" e "inputs" (contexto geral) e
-  //         "isolated" (processo à parte).
+  //         "isolated" (processo à parte); notas, a expressão (sétimo
+  //         item); slots de plugin, "polyMods" (modulação polifônica).
   r.format = format;
 
   Project p;

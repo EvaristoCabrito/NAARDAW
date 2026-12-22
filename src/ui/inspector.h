@@ -44,6 +44,7 @@ class InspectorView {
   void automationPanel(Session& s, EditorState& e, const model::Track& t);
   void midiPanel(Session& s, const model::Track& t);
   void learnPopup(Session& s, const model::Track& t);
+  void polyModPanel(Session& s, const model::Track& t);
 
   std::array<char, 128> name_{};
   model::Id nameTrack_ = model::kNoId;
@@ -65,6 +66,10 @@ class InspectorView {
   std::vector<std::pair<model::Id, std::uint64_t>> editMarks_;  // lastEdit() por slot
   std::array<char, 64> learnSearch_{};
   bool learning_ = false;
+  // Profundidade da modulação por nota sendo arrastada (vale ao soltar).
+  model::Id depthSlot_ = model::kNoId;
+  std::size_t depthIndex_ = 0;
+  float depth_ = 0.0f;
   VideoInspector video_;
 };
 

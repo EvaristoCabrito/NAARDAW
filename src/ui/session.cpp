@@ -1,6 +1,7 @@
 #include "ui/session.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <cwchar>
@@ -649,39 +650,102 @@ void Session::addRecordedMidi(model::Transaction& tx, std::vector<Id>& clips) {
   const Flicks from = recordFrom_;
   const Flicks to = std::max(cursor_, from + 1);
   // Cada nota liga com o próximo soltar da mesma tecla e canal; as que
-  // ficaram presas acabam no stop.
+  // ficaram presas acabam no stop. A expressão (MPE, etapa 9) vai à nota que
+  // soa no canal (os canais 2 a 16 são de uma nota só; o 1 é o global) ou,
+  // na pressão da tecla, à nota daquela tecla.
   struct Open {
     Flicks start;
     int velocity;
+    std::vector<model::NoteExpressionPoint> expression;  // tempo absoluto
   };
   std::map<int, std::vector<Open>> open;
   std::vector<model::MidiNote> notes;
-  const auto addNote = [&](Flicks start, Flicks end, int key, int channel, int velocity) {
-    start = std::clamp(start, from, to);
+  const auto addNote = [&](const Open& o, Flicks end, int key, int channel) {
+    const Flicks start = std::clamp(o.start, from, to);
     end = std::clamp(end, start, to);
     model::MidiNote n;
     n.start = start - from;
     n.length = std::max<Flicks>(end - start, samplesToFlicks(1, rate));
     n.key = key;
     n.channel = channel;
-    n.velocity = velocity;
-    notes.push_back(n);
+    n.velocity = o.velocity;
+    for (model::NoteExpressionPoint p : o.expression) {
+      p.time = std::max<Flicks>(p.time - start, 0);
+      n.expression.push_back(p);
+    }
+    model::edits::sortExpression(n);
+    notes.push_back(std::move(n));
+  };
+  // O MPE manda a expressão inicial antes do tocar: fica guardada no canal.
+  using Point = model::NoteExpressionPoint;
+  std::array<std::vector<Point>, 16> pending;
+  const auto newestOn = [&](int channel) -> Open* {
+    Open* best = nullptr;
+    for (auto it = open.lower_bound(channel * 128);
+         it != open.end() && it->first < channel * 128 + 128; ++it) {
+      if (!it->second.empty() && (best == nullptr || it->second.back().start >= best->start)) {
+        best = &it->second.back();
+      }
+    }
+    return best;
   };
   for (const audio::RecordedMidi& m : midiEvents_) {
+    using K = audio::RecordedMidi::Kind;
     const int slot = m.channel * 128 + m.key;
     const Flicks t = samplesToFlicks(m.pos, rate);
-    if (m.on) {
+    if (m.kind != K::Note) {
+      Point p;
+      p.time = t;
+      p.value = m.velocity;
+      switch (m.kind) {
+        case K::Bend:
+          // ±48 semitons, a faixa padrão dos canais de nota do MPE.
+          p.kind = NoteExpression::Tuning;
+          p.value = (static_cast<double>(m.velocity) * 16383.0 - 8192.0) / 8192.0 * 48.0;
+          break;
+        case K::ChannelPressure:
+        case K::KeyPressure:
+          p.kind = NoteExpression::Pressure;
+          break;
+        case K::Brightness:
+        case K::Note:
+          p.kind = NoteExpression::Brightness;
+          break;
+      }
+      const NoteExpressionRange range = noteExpressionRange(p.kind);
+      p.value = std::clamp(p.value, range.low, range.high);
+      Open* target = nullptr;
+      if (m.kind == K::KeyPressure) {
+        auto it = open.find(slot);
+        target = it != open.end() && !it->second.empty() ? &it->second.back() : nullptr;
+      } else if (m.channel != 0) {
+        target = newestOn(m.channel);
+        if (target == nullptr) {
+          std::erase_if(pending[m.channel], [&](const Point& q) { return q.kind == p.kind; });
+          pending[m.channel].push_back(p);
+        }
+      }
+      if (target != nullptr) {
+        target->expression.push_back(p);
+      }
+    } else if (m.on) {
       const int velocity = std::clamp(static_cast<int>(std::lround(m.velocity * 127.0f)), 1, 127);
-      open[slot].push_back({t, velocity});
+      Open o{t, velocity, {}};
+      for (Point p : pending[m.channel]) {
+        p.time = t;
+        o.expression.push_back(p);
+      }
+      pending[m.channel].clear();
+      open[slot].push_back(std::move(o));
     } else if (auto it = open.find(slot); it != open.end() && !it->second.empty()) {
-      const Open o = it->second.front();
+      const Open o = std::move(it->second.front());
       it->second.erase(it->second.begin());
-      addNote(o.start, t, m.key, m.channel, o.velocity);
+      addNote(o, t, m.key, m.channel);
     }
   }
   for (const auto& [slot, list] : open) {
     for (const Open& o : list) {
-      addNote(o.start, to, slot % 128, slot / 128, o.velocity);
+      addNote(o, to, slot % 128, slot / 128);
     }
   }
   midiEvents_.clear();

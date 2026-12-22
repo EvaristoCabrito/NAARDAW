@@ -275,6 +275,7 @@ void InspectorView::trackPanel(Session& s, EditorState& e,
   }
   insertsPanel(s, t, plugins);
   midiPanel(s, t);
+  polyModPanel(s, t);
   if (!master) {
     sendsPanel(s, t);
   }
@@ -686,6 +687,100 @@ void InspectorView::midiPanel(Session& s, const model::Track& t) {
     ImGui::OpenPopup("aprender");
   }
   learnPopup(s, t);
+}
+
+// Modulação polifônica (etapa 9): a expressão de cada nota modula, só nela,
+// um parâmetro do instrumento que aceite isso (CLAP).
+void InspectorView::polyModPanel(Session& s, const model::Track& t) {
+  bool header = false;
+  for (const model::PluginSlot& slot : t.inserts) {
+    const plugins::IPluginInstance* p = s.instance(slot.id);
+    if (p == nullptr || !p->description().isInstrument) {
+      continue;
+    }
+    std::vector<plugins::ParamInfo> poly;
+    for (std::uint32_t i = 0; i < p->paramCount(); ++i) {
+      plugins::ParamInfo info = p->paramInfo(i);
+      if (info.polyphonic) {
+        poly.push_back(std::move(info));
+      }
+    }
+    if (poly.empty() && slot.polyMods.empty()) {
+      continue;
+    }
+    if (!header) {
+      ImGui::SeparatorText("Modulação por nota");
+      header = true;
+    }
+    ImGui::PushID(static_cast<int>(slot.id));
+    std::vector<model::PolyModulation> mods = slot.polyMods;
+    bool commit = false;
+    for (std::size_t i = 0; i < mods.size() && !commit; ++i) {
+      model::PolyModulation& m = mods[i];
+      ImGui::PushID(static_cast<int>(i));
+      ImGui::SetNextItemWidth(7.0f * ImGui::GetFontSize());
+      if (ImGui::BeginCombo("##fonte", noteExpressionName(m.source))) {
+        for (int k = 0; k < kNoteExpressionCount; ++k) {
+          const auto kind = static_cast<NoteExpression>(k);
+          if (ImGui::Selectable(noteExpressionName(kind), kind == m.source)) {
+            m.source = kind;
+            commit = true;
+          }
+        }
+        ImGui::EndCombo();
+      }
+      ImGui::SameLine();
+      ImGui::Text("-> %s", paramName(*p, m.param).c_str());
+      ImGui::SameLine();
+      const bool dragging = depthSlot_ == slot.id && depthIndex_ == i;
+      float depth = dragging ? depth_ : static_cast<float>(m.depth);
+      ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
+      ImGui::SliderFloat("##profundidade", &depth, -1.0f, 1.0f, "%.2f");
+      if (ImGui::IsItemActivated()) {
+        depthSlot_ = slot.id;
+        depthIndex_ = i;
+      }
+      if (ImGui::IsItemActive()) {
+        depth_ = depth;
+      }
+      if (ImGui::IsItemDeactivated()) {
+        depthSlot_ = kNoId;
+        m.depth = depth;
+        commit = ImGui::IsItemDeactivatedAfterEdit();
+      }
+      ImGui::SetItemTooltip("Quanto da faixa do parâmetro a expressão no máximo move");
+      ImGui::SameLine();
+      if (ImGui::SmallButton("x")) {
+        mods.erase(mods.begin() + static_cast<std::ptrdiff_t>(i));
+        commit = true;
+      }
+      ImGui::PopID();
+    }
+    if (!poly.empty()) {
+      if (ImGui::SmallButton("Modular parâmetro...")) {
+        ImGui::OpenPopup("poly");
+      }
+      if (ImGui::BeginPopup("poly")) {
+        for (const plugins::ParamInfo& info : poly) {
+          ImGui::PushID(static_cast<int>(info.id));
+          if (ImGui::Selectable(info.name.c_str())) {
+            mods.push_back({NoteExpression::Pressure, info.id, 0.5});
+            commit = true;
+          }
+          ImGui::PopID();
+        }
+        ImGui::EndPopup();
+      }
+    }
+    ImGui::PopID();
+    if (commit) {
+      const Id tid = t.id;
+      const Id sid = slot.id;
+      s.edit("Modulação por nota",
+             [&](model::Transaction& tx) { edits::setPolyMods(tx, tid, sid, mods); });
+      return;  // a lista mudou
+    }
+  }
 }
 
 void InspectorView::learnPopup(Session& s, const model::Track& t) {

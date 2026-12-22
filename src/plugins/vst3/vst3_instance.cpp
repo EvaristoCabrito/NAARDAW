@@ -21,6 +21,7 @@
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstevents.h>
 #include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivstnoteexpression.h>
 #include <pluginterfaces/vst/ivstprocesscontext.h>
 #include <pluginterfaces/vst/vstspeaker.h>
 #include <public.sdk/source/common/memorystream.h>
@@ -276,6 +277,8 @@ class Vst3Instance final : public IPluginInstance {
   void readBuses();
   void readParams();
   void buildMidiMap();
+  void readNoteExpressions();
+  void addEvent(Event& e, const PluginEvent& ev) noexcept;
   void allocateBuffers();
   void fillContext(const TransportInfo* transport, int frames) noexcept;
   void convertEvents(const EventBuffer& events) noexcept;
@@ -313,6 +316,10 @@ class Vst3Instance final : public IPluginInstance {
   IPtr<EventList> outEvents_;
   ProcessContext context_{};
   ProcessData data_{};
+  // Tipos de Note Expression padrão (bit = NoteExpressionTypeID) que o
+  // controller anuncia no barramento 0 (etapa 9). Refeito em
+  // kNoteExpressionChanged, durante o áudio.
+  std::atomic<std::uint32_t> noteExpressions_{0};
   // Mapa MIDI -> parâmetro (IMidiMapping); -1 = sem mapeamento. Atômico porque
   // pode ser refeito na interface (kMidiCCAssignmentChanged) durante o áudio.
   std::unique_ptr<std::atomic<std::int64_t>[]> midiMap_;
@@ -397,6 +404,7 @@ bool Vst3Instance::init(const ClassInfo& info, std::string* error) {
   midiMap_ = std::make_unique<std::atomic<std::int64_t>[]>(static_cast<std::size_t>(kMidiChannels) *
                                                            kMidiControllers);
   buildMidiMap();
+  readNoteExpressions();
   return true;
 }
 
@@ -514,6 +522,26 @@ void Vst3Instance::buildMidiMap() {
       }
     }
   });
+}
+
+void Vst3Instance::readNoteExpressions() {
+  std::uint32_t mask = 0;
+  if (controller_ && eventInBuses_ > 0) {
+    call([&] {
+      FUnknownPtr<INoteExpressionController> nec(controller_.get());
+      if (!nec) {
+        return;
+      }
+      const int32 count = nec->getNoteExpressionCount(0, 0);
+      for (int32 i = 0; i < count; ++i) {
+        NoteExpressionTypeInfo info{};
+        if (nec->getNoteExpressionInfo(0, 0, i, info) == kResultTrue && info.typeId < 32) {
+          mask |= 1u << info.typeId;
+        }
+      }
+    });
+  }
+  noteExpressions_.store(mask, std::memory_order_relaxed);
 }
 
 bool Vst3Instance::prepare(double sampleRate, int maxBlock, ProcessMode mode) {
@@ -691,6 +719,18 @@ void Vst3Instance::fillContext(const TransportInfo* t, int frames) noexcept {
   context_.continousTimeSamples += frames;
 }
 
+void Vst3Instance::addEvent(Event& e, const PluginEvent& ev) noexcept {
+  if (eventInBuses_ == 0) {
+    return;
+  }
+  e.busIndex = 0;
+  e.sampleOffset = ev.sampleOffset;
+  e.flags = Event::kIsLive;
+  if (inEvents_->addEvent(e) != kResultOk) {
+    log::code(log::kCodeQueueFull, ev.data1, 1);
+  }
+}
+
 void Vst3Instance::convertEvents(const EventBuffer& events) noexcept {
   for (std::uint32_t i = 0; i < events.count; ++i) {
     const PluginEvent& ev = events.data[i];
@@ -723,23 +763,63 @@ void Vst3Instance::convertEvents(const EventBuffer& events) noexcept {
         break;
       }
       case PluginEvent::Type::PolyPressure: {
-        if (eventInBuses_ == 0) {
-          break;
-        }
         Event e{};
-        e.busIndex = 0;
-        e.sampleOffset = ev.sampleOffset;
-        e.flags = Event::kIsLive;
         e.type = Event::kPolyPressureEvent;
         e.polyPressure.channel = ev.channel;
         e.polyPressure.pitch = ev.data1;
         e.polyPressure.pressure = ev.value;
         e.polyPressure.noteId = ev.noteId;
-        if (inEvents_->addEvent(e) != kResultOk) {
-          log::code(log::kCodeQueueFull, ev.data1, 1);
-        }
+        addEvent(e, ev);
         break;
       }
+      case PluginEvent::Type::NoteExpression: {
+        // A pressão da nota é o PolyPressure do VST3; o resto, os tipos
+        // padrão que o controller anuncia (unidades normalizadas).
+        Event e{};
+        if (ev.expression == NoteExpression::Pressure) {
+          e.type = Event::kPolyPressureEvent;
+          e.polyPressure.channel = ev.channel;
+          e.polyPressure.pitch = ev.data1;
+          e.polyPressure.pressure = ev.value;
+          e.polyPressure.noteId = ev.noteId;
+          addEvent(e, ev);
+          break;
+        }
+        NoteExpressionTypeID type = kVolumeTypeID;
+        double value = 0.0;
+        switch (ev.expression) {
+          case NoteExpression::Tuning:
+            type = kTuningTypeID;
+            value = 0.5 + ev.value / 240.0;
+            break;
+          case NoteExpression::Volume:
+            type = kVolumeTypeID;
+            value = ev.value / 4.0;
+            break;
+          case NoteExpression::Pan:
+            type = kPanTypeID;
+            value = ev.value;
+            break;
+          case NoteExpression::Brightness:
+            type = kBrightnessTypeID;
+            value = ev.value;
+            break;
+          case NoteExpression::Pressure:
+            break;
+        }
+        if (ev.noteId < 0 ||
+            (noteExpressions_.load(std::memory_order_relaxed) & (1u << type)) == 0) {
+          break;
+        }
+        e.type = Event::kNoteExpressionValueEvent;
+        e.noteExpressionValue.typeId = type;
+        e.noteExpressionValue.noteId = ev.noteId;
+        e.noteExpressionValue.value = std::clamp(value, 0.0, 1.0);
+        addEvent(e, ev);
+        break;
+      }
+      case PluginEvent::Type::ParamMod:
+        break;  // o VST3 não tem modulação por nota de parâmetros
       case PluginEvent::Type::ControlChange:
       case PluginEvent::Type::PitchBend:
       case PluginEvent::Type::ChannelPressure: {
@@ -1004,6 +1084,9 @@ bool Vst3Instance::idle() {
     }
     if ((flags & kMidiCCAssignmentChanged) != 0) {
       buildMidiMap();
+    }
+    if ((flags & kNoteExpressionChanged) != 0) {
+      readNoteExpressions();
     }
     if ((flags & kLatencyChanged) != 0 && listener_ != nullptr) {
       listener_->latencyChanged();

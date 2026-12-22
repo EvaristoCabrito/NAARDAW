@@ -82,12 +82,16 @@ struct RecordTake {
 
 // Nota tocada ao vivo durante a gravação, na posição da timeline que o
 // músico ouvia ao tocar (amostras).
+// Nota tocada ou solta; ou, para a expressão por nota (MPE, etapa 9), pitch
+// bend, pressão (do canal ou da tecla `key`) e CC74 (brilho).
 struct RecordedMidi {
+  enum class Kind : std::uint8_t { Note, Bend, ChannelPressure, KeyPressure, Brightness };
   std::int64_t pos = 0;
+  Kind kind = Kind::Note;
   std::uint8_t channel = 0;
   std::uint8_t key = 0;
   bool on = false;
-  float velocity = 0.0f;
+  float velocity = 0.0f;  // Note: a velocidade; os outros: o valor, 0..1
 };
 
 struct RecordSession {

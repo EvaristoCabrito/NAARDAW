@@ -218,7 +218,12 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
         g->midiControls.push_back({m.channel, m.controller, static_cast<int>(pos),
                                    static_cast<int>(node->inserts.size()), m.param});
       }
-      node->inserts.push_back(ins);
+      if (ins.instrument) {
+        for (const model::PolyModulation& m : s.polyMods) {
+          ins.polyMods.push_back({m.source, m.param, m.depth});
+        }
+      }
+      node->inserts.push_back(std::move(ins));
     }
 
     // Automação: fora da gravação, escrita, toque e trava tocam como leitura.
@@ -259,6 +264,14 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
       node->eventStorage.assign(kNodeEvents, plugins::PluginEvent{});
       node->events.data = node->eventStorage.data();
       node->events.capacity = kNodeEvents;
+      if (std::any_of(node->inserts.begin(), node->inserts.end(),
+                      [](const InsertSlot& s) { return !s.polyMods.empty(); })) {
+        node->modEventStorage.assign(std::size_t{2} * kNodeEvents, plugins::PluginEvent{});
+        node->modEvents.data = node->modEventStorage.data();
+        node->modEvents.capacity = 2 * kNodeEvents;
+      }
+      // Cada nota de clip tem um id (o do Note Expression e da modulação).
+      std::int32_t nextNoteId = 0;
       for (const model::Clip& c : t.clips) {
         if (c.kind != model::ClipKind::Midi) {
           continue;
@@ -274,14 +287,23 @@ std::unique_ptr<CompiledGraph> buildGraph(const GraphBuildInput& in) {
               std::max(flicksToSamples(std::min(at + note.length, c.end()), rate), on + 1);
           const auto ch = static_cast<std::uint8_t>(note.channel);
           const auto key = static_cast<std::uint8_t>(note.key);
-          node->noteEvents.push_back(
-              {on, true, ch, key, static_cast<float>(note.velocity) / 127.0f});
-          node->noteEvents.push_back({off, false, ch, key, 0.0f});
+          const std::int32_t id = nextNoteId++;
+          using K = ClipNoteEvent::Kind;
+          node->noteEvents.push_back({on, K::On, ch, key, NoteExpression::Tuning,
+                                      static_cast<float>(note.velocity) / 127.0f, id});
+          for (const model::NoteExpressionPoint& point : note.expression) {
+            const std::int64_t when = std::max(flicksToSamples(at + point.time, rate), on);
+            if (when < off) {
+              node->noteEvents.push_back(
+                  {when, K::Expression, ch, key, point.kind, static_cast<float>(point.value), id});
+            }
+          }
+          node->noteEvents.push_back({off, K::Off, ch, key, NoteExpression::Tuning, 0.0f, id});
         }
       }
       std::stable_sort(node->noteEvents.begin(), node->noteEvents.end(),
                        [](const ClipNoteEvent& a, const ClipNoteEvent& b) {
-                         return a.t != b.t ? a.t < b.t : (!a.on && b.on);
+                         return a.t != b.t ? a.t < b.t : a.kind < b.kind;
                        });
     }
 

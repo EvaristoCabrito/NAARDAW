@@ -12,6 +12,9 @@
 // - Arrastar a barra de velocidade de uma nota muda a dela (ou a de todas as
 //   escolhidas, se ela estiver entre elas).
 // - Quantizar leva o começo das escolhidas (ou de todas) à grade.
+// - A faixa de baixo mostra a velocidade ou um tipo de expressão por nota
+//   (etapa 9): arrastar sobre uma nota desenha os pontos dela; botão direito
+//   apaga os desse tipo.
 // Cada arrasto é um só passo de desfazer, gravado ao soltar o mouse.
 
 #include <imgui.h>
@@ -58,6 +61,9 @@ struct NoteLayout {
   int keyAt(float y) const;     // 0..127
   float yOfVelocity(int velocity) const;
   int velocityAt(float y) const;  // 1..127
+  // Faixa de expressão (a mesma área da de velocidade), na faixa do tipo.
+  float yOfExpression(NoteExpression kind, double value) const;
+  double expressionAt(NoteExpression kind, float y) const;
 };
 
 enum class NoteZone : std::uint8_t { None, Body, End };
@@ -85,9 +91,20 @@ class NoteEditorView {
   double grid() const { return kNoteGrids[gridIndex_].quarters; }
   void setGrid(int index) { gridIndex_ = index; }
   int newVelocity() const { return velocity_; }
+  // Faixa de baixo: -1 velocidade; senão o NoteExpression (o combo "Faixa").
+  void setLane(int lane) { lane_ = lane; }
 
  private:
-  enum class Drag : std::uint8_t { None, Pending, Draw, Move, Resize, Velocity, Marquee };
+  enum class Drag : std::uint8_t {
+    None,
+    Pending,
+    Draw,
+    Move,
+    Resize,
+    Velocity,
+    Expression,
+    Marquee
+  };
 
   void fit(const model::Project& p, const model::Clip& c);
   void drawToolbar(Session& s, EditorState& e);
@@ -96,6 +113,8 @@ class NoteEditorView {
   void drawVelocity(EditorState& e, const model::Clip& c, ImDrawList* dl);
   void handleNotes(Session& s, EditorState& e, const model::Clip& c);
   void handleVelocity(Session& s, EditorState& e, const model::Clip& c);
+  void drawExpression(EditorState& e, const model::Clip& c, ImDrawList* dl);
+  void handleExpression(Session& s, EditorState& e, const model::Clip& c);
   void finish(Session& s, EditorState& e, const model::Clip& c);
   Flicks snapNearest(const Session& s, Flicks t) const;
   Flicks snapFloor(const Session& s, Flicks t) const;
@@ -117,6 +136,9 @@ class NoteEditorView {
   Flicks drawStart_ = 0;
   int drawKey_ = 60;
   int dragVelocity_ = 100;
+  // Faixa de baixo: -1 velocidade; senão o NoteExpression mostrado.
+  int lane_ = -1;
+  std::vector<model::NoteExpressionPoint> drawn_;  // desenho em curso, em pressNote_
 };
 
 }  // namespace naar::ui

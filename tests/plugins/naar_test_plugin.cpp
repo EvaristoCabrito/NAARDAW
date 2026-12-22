@@ -2,7 +2,9 @@
 // comportamento vem de NAAR_TP_KIND na compilação:
 //
 //   1 naar-params      1000 parâmetros; ecoa cada ponto de parâmetro na saída
-//                      MIDI (CC) com o mesmo deslocamento; toca um seno nas notas
+//                      MIDI (CC) com o mesmo deslocamento; toca um seno nas notas;
+//                      Note Expression de volume e afinação na nota que soa
+//                      (INoteExpressionController, etapa 9)
 //   2 naar-crash       acessa memória inválida depois de N blocos (parâmetro 1)
 //   3 naar-hang        laço infinito depois de N blocos (parâmetro 1); o
 //                      parâmetro 2 atrasa 30 ms o bloco N (0: nenhum)
@@ -22,6 +24,7 @@
 #include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/gui/iplugviewcontentscalesupport.h>
 #include <pluginterfaces/vst/ivstevents.h>
+#include <pluginterfaces/vst/ivstnoteexpression.h>
 #include <pluginterfaces/vst/ivstparameterchanges.h>
 #include <public.sdk/source/common/pluginview.h>
 #include <public.sdk/source/main/pluginfactory.h>
@@ -207,7 +210,7 @@ class Processor final : public AudioEffect {
         if (!noteOn_) {
           continue;
         }
-        const auto s = static_cast<float>(std::cos(phase_)) * level;
+        const auto s = static_cast<float>(std::cos(phase_) * volume_) * level;
         phase_ += 2.0 * 3.14159265358979323846 * frequency_ / sampleRate_;
         for (int32 c = 0; c < out.numChannels; ++c) {
           out.channelBuffers32[c][i] += s;
@@ -282,10 +285,14 @@ class Processor final : public AudioEffect {
     }
   }
 
+  // Nota ou expressão (expression >= 0: o typeId, value normalizado).
   struct PendingNote {
     int32 offset = 0;
     bool on = false;
     int16 pitch = 0;
+    int32 noteId = -1;
+    int32 expression = -1;
+    double value = 0.0;
   };
 
   // Notas deste bloco, por deslocamento (aplicadas no laço de amostras).
@@ -305,8 +312,13 @@ class Processor final : public AudioEffect {
       if (e.type == Event::kNoteOnEvent) {
         n.on = e.noteOn.velocity > 0.0f;
         n.pitch = e.noteOn.pitch;
+        n.noteId = e.noteOn.noteId;
       } else if (e.type == Event::kNoteOffEvent) {
         n.pitch = e.noteOff.pitch;
+      } else if (e.type == Event::kNoteExpressionValueEvent) {
+        n.noteId = e.noteExpressionValue.noteId;
+        n.expression = static_cast<int32>(e.noteExpressionValue.typeId);
+        n.value = e.noteExpressionValue.value;
       } else {
         continue;
       }
@@ -319,10 +331,25 @@ class Processor final : public AudioEffect {
     }
   }
 
+  // Volume: 0,25 = 0 dB, ganho = 4 x valor. Afinação: 0,5 = nada, faixa de
+  // ±120 semitons (as unidades da especificação VST3).
   void applyNote(const PendingNote& n) {
-    if (n.on) {
+    if (n.expression >= 0) {
+      if (!noteOn_ || n.noteId != noteId_) {
+        return;
+      }
+      if (n.expression == kVolumeTypeID) {
+        volume_ = 4.0 * n.value;
+      } else if (n.expression == kTuningTypeID) {
+        tuning_ = 240.0 * (n.value - 0.5);
+        frequency_ = 440.0 * std::pow(2.0, (note_ - 69 + tuning_) / 12.0);
+      }
+    } else if (n.on) {
       noteOn_ = true;
       note_ = n.pitch;
+      noteId_ = n.noteId;
+      volume_ = 1.0;
+      tuning_ = 0.0;
       frequency_ = 440.0 * std::pow(2.0, (n.pitch - 69) / 12.0);
       phase_ = 0.0;
     } else if (n.pitch == note_) {
@@ -340,6 +367,9 @@ class Processor final : public AudioEffect {
   std::size_t writePos_ = 0;
   bool noteOn_ = false;
   int16 note_ = -1;
+  int32 noteId_ = -1;
+  double volume_ = 1.0;
+  double tuning_ = 0.0;
   double frequency_ = 440.0;
   double phase_ = 0.0;
 };
@@ -416,8 +446,41 @@ class Editor final : public CPluginView, public IPlugViewContentScaleSupport {
 
 // --- Controller --------------------------------------------------------------
 
-class Controller final : public EditController {
+// naar-params anuncia volume e afinação por nota; os outros, nada.
+class Controller final : public EditController, public INoteExpressionController {
  public:
+  OBJ_METHODS(Controller, EditController)
+  DEFINE_INTERFACES
+  DEF_INTERFACE(INoteExpressionController)
+  END_DEFINE_INTERFACES(EditController)
+  REFCOUNT_METHODS(EditController)
+
+  int32 PLUGIN_API getNoteExpressionCount(int32 busIndex, int16 /*channel*/) override {
+    return kKind == kParams && busIndex == 0 ? 2 : 0;
+  }
+  tresult PLUGIN_API getNoteExpressionInfo(int32 busIndex, int16 channel, int32 index,
+                                           NoteExpressionTypeInfo& info) override {
+    if (index < 0 || index >= getNoteExpressionCount(busIndex, channel)) {
+      return kResultFalse;
+    }
+    info = NoteExpressionTypeInfo{};
+    info.typeId = index == 0 ? kVolumeTypeID : kTuningTypeID;
+    info.valueDesc.defaultValue = index == 0 ? 0.25 : 0.5;
+    info.valueDesc.minimum = 0.0;
+    info.valueDesc.maximum = 1.0;
+    info.associatedParameterId = kNoParamId;
+    info.flags = index == 1 ? NoteExpressionTypeInfo::kIsBipolar : 0;
+    return kResultTrue;
+  }
+  tresult PLUGIN_API getNoteExpressionStringByValue(int32, int16, NoteExpressionTypeID,
+                                                    NoteExpressionValue, String128) override {
+    return kResultFalse;
+  }
+  tresult PLUGIN_API getNoteExpressionValueByString(int32, int16, NoteExpressionTypeID,
+                                                    const TChar*, NoteExpressionValue&) override {
+    return kResultFalse;
+  }
+
   static FUnknown* create(void*) { return static_cast<IEditController*>(new Controller()); }
 
   tresult PLUGIN_API initialize(FUnknown* context) override {

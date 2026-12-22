@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/curve.h"
+#include "core/note_expression.h"
 #include "core/time.h"
 
 namespace naar::model {
@@ -37,6 +38,16 @@ struct Fade {
 // Nota de um clip MIDI (etapa 5). O tempo conta da origem do conteúdo do clip
 // (Clip::origin()), como a posição na fonte de um clip de áudio: aparar o
 // começo do clip não move as notas.
+// Ponto da expressão de uma nota (etapa 9): o valor vale do ponto até o
+// próximo do mesmo tipo (degraus, como o MPE chega).
+struct NoteExpressionPoint {
+  Flicks time = 0;  // desde o início da nota
+  NoteExpression kind = NoteExpression::Tuning;
+  double value = 0.0;  // na unidade do tipo (core/note_expression.h)
+
+  friend bool operator==(const NoteExpressionPoint&, const NoteExpressionPoint&) = default;
+};
+
 struct MidiNote {
   Id id = kNoId;
   Flicks start = 0;
@@ -44,6 +55,8 @@ struct MidiNote {
   int key = 60;        // 0..127
   int velocity = 100;  // 1..127
   int channel = 0;     // 0..15
+  // Por tempo; os de um mesmo tempo, por tipo.
+  std::vector<NoteExpressionPoint> expression{};
 
   Flicks end() const noexcept { return start + length; }
   friend bool operator==(const MidiNote&, const MidiNote&) = default;
@@ -90,6 +103,17 @@ struct MidiControl {
   friend bool operator==(const MidiControl&, const MidiControl&) = default;
 };
 
+// A expressão `source` de cada nota modula o parâmetro `param` (um que o
+// plugin aceita por nota): depth -1..1 da faixa do parâmetro quando a
+// expressão vai ao extremo.
+struct PolyModulation {
+  NoteExpression source = NoteExpression::Pressure;
+  std::uint32_t param = 0;
+  double depth = 0.5;
+
+  friend bool operator==(const PolyModulation&, const PolyModulation&) = default;
+};
+
 struct PluginSlot {
   Id id = kNoId;
   std::string format = "vst3";
@@ -103,6 +127,9 @@ struct PluginSlot {
   // ou porque o módulo está na lista de bloqueio.
   bool sandboxed = false;
   std::vector<MidiControl> midi;  // controladores MIDI mapeados
+  // Modulação polifônica (etapa 9): a expressão de cada nota modula o
+  // parâmetro só naquela nota.
+  std::vector<PolyModulation> polyMods{};
 
   friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };

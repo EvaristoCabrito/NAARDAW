@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/note_expression.h"
+
 namespace naar::plugins {
 
 // Ofx: efeitos de vídeo OpenFX (etapa 8). Só entram no cache de plugins; o
@@ -62,18 +64,25 @@ struct ParamInfo {
   bool automatable = true;
   bool readOnly = false;
   bool isBypass = false;
+  // Aceita modulação por nota (CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID, etapa 9).
+  bool polyphonic = false;
 };
 
 // Eventos de nota/MIDI com deslocamento em amostras dentro do bloco.
 struct PluginEvent {
   // ChannelPressure: aftertouch do canal (value). PolyPressure: da nota data1.
+  // NoteExpression (etapa 9): a expressão `expression` da nota noteId (tecla
+  // data1), value na unidade dela (core/note_expression.h). ParamMod: a
+  // modulação por nota do parâmetro `param`, value em -1..1 da faixa dele.
   enum class Type : std::uint8_t {
     NoteOn,
     NoteOff,
     ControlChange,
     PitchBend,
     ChannelPressure,
-    PolyPressure
+    PolyPressure,
+    NoteExpression,
+    ParamMod,
   };
   Type type = Type::NoteOn;
   std::uint8_t channel = 0;
@@ -81,6 +90,8 @@ struct PluginEvent {
   std::int32_t sampleOffset = 0;
   float value = 0.0f;  // velocidade, valor do CC ou pitch bend, normalizado
   std::int32_t noteId = -1;
+  NoteExpression expression = NoteExpression::Tuning;
+  std::uint32_t param = 0;
 };
 
 // Buffers de tamanho fixo, alocados fora da thread de áudio.

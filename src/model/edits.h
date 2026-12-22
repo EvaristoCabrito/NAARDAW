@@ -91,6 +91,9 @@ void setPluginSandboxed(Transaction& tx, Id track, Id slot, bool sandboxed);
 // mesmo canal passa a mandar só nesse parâmetro do slot (o anterior sai).
 void addMidiControl(Transaction& tx, Id track, Id slot, MidiControl control);
 void removeMidiControl(Transaction& tx, Id track, Id slot, std::size_t index);
+// Modulação polifônica do slot (etapa 9): substitui as rotas. A profundidade
+// fica em -1..1.
+void setPolyMods(Transaction& tx, Id track, Id slot, std::vector<PolyModulation> mods);
 
 // --- Automação ----------------------------------------------------------------
 
@@ -130,6 +133,16 @@ void quantizeNotes(Transaction& tx, Id clip, std::span<const Id> notes, double g
 void setNotes(Transaction& tx, Id clip, std::vector<MidiNote> notes);
 // Ordena as notas por início, tecla e id.
 void sortNotes(Clip& clip);
+// Expressão da nota (etapa 9): substitui os pontos. Os valores ficam na faixa
+// do tipo e os tempos dentro da nota.
+void setNoteExpression(Transaction& tx, Id clip, Id note, std::vector<NoteExpressionPoint> points);
+// Desenho na faixa de expressão: os pontos do tipo `kind` entre o primeiro e
+// o último de `drawn` dão lugar a `drawn` (os de outros tipos ficam). Sem
+// pontos desenhados, apaga todos os do tipo.
+void drawNoteExpression(Transaction& tx, Id clip, Id note, NoteExpression kind,
+                        std::vector<NoteExpressionPoint> drawn);
+// Os pontos dentro da nota (0..length) e em ordem de tempo e tipo.
+void sortExpression(MidiNote& note);
 
 // --- Andamento (etapa 5) --------------------------------------------------------
 

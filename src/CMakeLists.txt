@@ -2,6 +2,7 @@
 add_library(naar_core STATIC
   core/time.h core/time.cpp
   core/curve.h core/curve.cpp
+  core/note_expression.h core/note_expression.cpp
   core/spsc_queue.h core/mpsc_queue.h core/cpu_relax.h
   core/log.h core/log.cpp
   core/rt_check.h core/rt_check.cpp

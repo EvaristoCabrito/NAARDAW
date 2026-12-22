@@ -94,7 +94,7 @@ add_custom_target(naar_test_plugins DEPENDS naar-ofx-test naar-ofx-crash
 # --- Testes com os plugins: host, editor, motor, varredura e terceiros -------
 add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp clap_test.cpp scanner_test.cpp
   engine_test.cpp third_party_test.cpp sandbox_test.cpp record_test.cpp
-  automation_record_test.cpp export_test.cpp)
+  automation_record_test.cpp export_test.cpp note_expression_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
   naar_test_support doctest::doctest)

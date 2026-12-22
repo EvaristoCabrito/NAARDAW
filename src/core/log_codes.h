@@ -17,7 +17,8 @@ inline constexpr std::uint32_t kCodePluginNonFinite = 1003;
 // fila (0 parâmetros dentro do plugin, 1 eventos dentro do plugin, 2
 // parâmetros da interface, 3 eventos ao vivo, 4 automação, 5 e 6
 // controladores MIDI, 7 grafos aposentados, 8 eventos do instrumento de uma
-// trilha).
+// trilha, 9 comandos da interface, 10 eventos com a modulação polifônica de
+// um insert, a = o slot).
 inline constexpr std::uint32_t kCodeQueueFull = 1004;
 
 }  // namespace naar::log

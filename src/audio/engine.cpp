@@ -897,12 +897,20 @@ void Engine::gatherEvents(Node& node) noexcept {
     for (std::size_t i = lo; i < node.noteEvents.size() && node.noteEvents[i].t < pos + n; ++i) {
       const ClipNoteEvent& e = node.noteEvents[i];
       const auto offset = static_cast<std::int32_t>(e.t - pos);
-      if (e.on) {
-        push({T::NoteOn, e.channel, e.key, offset, e.velocity, -1});
+      using K = ClipNoteEvent::Kind;
+      if (e.kind == K::On) {
+        push({T::NoteOn, e.channel, e.key, offset, e.value, e.noteId});
         node.sounding.set(e.channel, e.key, true);
-      } else if (node.sounding.test(e.channel, e.key)) {
-        // Só solta o que tocou (a nota que começou antes de posicionar fica muda).
-        push({T::NoteOff, e.channel, e.key, offset, 0.0f, -1});
+      } else if (!node.sounding.test(e.channel, e.key)) {
+        // A nota que começou antes de posicionar fica muda: nem expressão
+        // nem soltar.
+        continue;
+      } else if (e.kind == K::Expression) {
+        plugins::PluginEvent x{T::NoteExpression, e.channel, e.key, offset, e.value, e.noteId};
+        x.expression = e.expression;
+        push(x);
+      } else {
+        push({T::NoteOff, e.channel, e.key, offset, 0.0f, e.noteId});
         node.sounding.set(e.channel, e.key, false);
       }
     }
@@ -927,6 +935,37 @@ void Engine::gatherEvents(Node& node) noexcept {
   }
 }
 
+// Os eventos do nó e, depois de cada expressão de nota, o ParamMod de cada
+// rota do insert com essa fonte (etapa 9).
+const plugins::EventBuffer* Engine::withPolyMods(Node& node, const InsertSlot& ins) noexcept {
+  using T = plugins::PluginEvent::Type;
+  plugins::EventBuffer& out = node.modEvents;
+  out.clear();
+  bool full = false;
+  for (std::uint32_t i = 0; i < node.events.count; ++i) {
+    const plugins::PluginEvent& e = node.events.data[i];
+    full = !out.push(e) || full;
+    if (e.type != T::NoteExpression) {
+      continue;
+    }
+    for (const CompiledPolyMod& m : ins.polyMods) {
+      if (m.source != e.expression) {
+        continue;
+      }
+      plugins::PluginEvent mod = e;
+      mod.type = T::ParamMod;
+      mod.param = m.param;
+      mod.value = static_cast<float>(
+          std::clamp(m.depth * noteExpressionAmount(e.expression, e.value), -1.0, 1.0));
+      full = !out.push(mod) || full;
+    }
+  }
+  if (full) {
+    log::code(log::kCodeQueueFull, static_cast<std::int64_t>(ins.slotId), 10);
+  }
+  return &out;
+}
+
 void Engine::runInserts(Node& node) noexcept {
   const auto n = static_cast<int>(blockFrames_);
   for (InsertSlot& ins : node.inserts) {
@@ -937,6 +976,9 @@ void Engine::runInserts(Node& node) noexcept {
     b.numOutputChannels = 2;
     b.numFrames = n;
     b.inEvents = ins.instrument && node.events.capacity > 0 ? &node.events : nullptr;
+    if (b.inEvents != nullptr && !ins.polyMods.empty()) {
+      b.inEvents = withPolyMods(node, ins);
+    }
     b.inParams = &ins.params;
     b.transport = &transport_;
     ins.plugin->process(b);
@@ -1031,12 +1073,33 @@ void Engine::recordMidi(const CompiledGraph& g) noexcept {
   const std::int64_t heard = static_cast<std::int64_t>(callbackFrames_) +
                              static_cast<std::int64_t>(g.totalLatency) +
                              outputLatency_.load(std::memory_order_relaxed);
+  using K = RecordedMidi::Kind;
   for (std::uint32_t i = 0; i < g.blockEvents.count; ++i) {
     const plugins::PluginEvent& e = g.blockEvents.data[i];
-    if (e.type != T::NoteOn && e.type != T::NoteOff) {
-      continue;
-    }
     RecordedMidi m;
+    switch (e.type) {
+      case T::NoteOn:
+      case T::NoteOff:
+        m.kind = K::Note;
+        break;
+      case T::PitchBend:
+        m.kind = K::Bend;
+        break;
+      case T::ChannelPressure:
+        m.kind = K::ChannelPressure;
+        break;
+      case T::PolyPressure:
+        m.kind = K::KeyPressure;
+        break;
+      case T::ControlChange:
+        if (e.data1 != 74) {
+          continue;
+        }
+        m.kind = K::Brightness;
+        break;
+      default:
+        continue;
+    }
     m.pos = blockPos_ + e.sampleOffset - heard;
     m.channel = e.channel;
     m.key = e.data1;

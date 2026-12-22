@@ -85,6 +85,18 @@ int NoteLayout::velocityAt(float y) const {
   return std::clamp(static_cast<int>(std::lround(v)), 1, 127);
 }
 
+float NoteLayout::yOfExpression(NoteExpression kind, double value) const {
+  const NoteExpressionRange r = noteExpressionRange(kind);
+  const double f = (std::clamp(value, r.low, r.high) - r.low) / (r.high - r.low);
+  return velY1 - (velY1 - velY0) * static_cast<float>(f);
+}
+
+double NoteLayout::expressionAt(NoteExpression kind, float y) const {
+  const NoteExpressionRange r = noteExpressionRange(kind);
+  const double f = std::clamp(static_cast<double>((velY1 - y) / (velY1 - velY0)), 0.0, 1.0);
+  return r.low + f * (r.high - r.low);
+}
+
 NoteHit hitNote(const NoteLayout& layout, const model::Clip& clip, float x, float y, float edge) {
   NoteHit hit;
   const Flicks origin = clip.origin();
@@ -220,10 +232,15 @@ void NoteEditorView::draw(Session& s, EditorState& e, bool* open) {
   layout_.velY1 = layout_.velY0 + velH;
   ImGui::SetCursorScreenPos(ImVec2(layout_.x0, layout_.velY0));
   ImGui::InvisibleButton("##velocidade", ImVec2(layout_.x1 - layout_.x0, velH));
-  handleVelocity(s, e, clip);
-  drawVelocity(e, clip, dl);
+  if (lane_ < 0) {
+    handleVelocity(s, e, clip);
+    drawVelocity(e, clip, dl);
+  } else {
+    handleExpression(s, e, clip);
+    drawExpression(e, clip, dl);
+  }
   dl->AddText(ImVec2(origin.x + 4.0f * k, layout_.velY0 + 2.0f * k), IM_COL32(150, 150, 160, 255),
-              "Vel.");
+              lane_ < 0 ? "Vel." : noteExpressionName(static_cast<NoteExpression>(lane_)));
 
   ImGui::SetCursorScreenPos(origin);
   ImGui::Dummy(avail);
@@ -253,6 +270,24 @@ void NoteEditorView::drawToolbar(Session& s, EditorState& e) {
   ImGui::SliderInt("Velocidade", &velocity_, 1, 127);
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Velocidade das notas desenhadas");
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(110.0f * k);
+  if (ImGui::BeginCombo("Faixa", lane_ < 0
+                                     ? "Velocidade"
+                                     : noteExpressionName(static_cast<NoteExpression>(lane_)))) {
+    if (ImGui::Selectable("Velocidade", lane_ < 0)) {
+      lane_ = -1;
+    }
+    for (int i = 0; i < kNoteExpressionCount; ++i) {
+      if (ImGui::Selectable(noteExpressionName(static_cast<NoteExpression>(i)), lane_ == i)) {
+        lane_ = i;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("O que a faixa de baixo mostra: a velocidade ou a expressão de cada nota");
   }
   ImGui::SameLine();
   if (ImGui::Button("-")) {
@@ -501,7 +536,7 @@ void NoteEditorView::handleNotes(Session& s, EditorState& e, const model::Clip& 
           std::max(snapNearest(s, layout_.timeAt(m.x)), drawStart_ + gridStep(s, drawStart_));
     }
   }
-  if (drag_ != Drag::None && drag_ != Drag::Velocity &&
+  if (drag_ != Drag::None && drag_ != Drag::Velocity && drag_ != Drag::Expression &&
       ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     finish(s, e, c);
   }
@@ -546,6 +581,114 @@ void NoteEditorView::handleVelocity(Session& s, EditorState& e, const model::Cli
     const int v = dragVelocity_;
     s.edit("Velocidade",
            [&](model::Transaction& tx) { edits::setNoteVelocity(tx, clip, targets, v); });
+  }
+}
+
+// A expressão de cada nota como degraus do início ao fim dela, a partir do
+// valor neutro; o desenho em curso por cima.
+void NoteEditorView::drawExpression(EditorState& e, const model::Clip& c, ImDrawList* dl) {
+  const float k = scale();
+  const auto kind = static_cast<NoteExpression>(lane_);
+  const ImVec2 a(layout_.x0, layout_.velY0);
+  const ImVec2 b(layout_.x1, layout_.velY1);
+  dl->PushClipRect(a, b, true);
+  dl->AddRectFilled(a, b, IM_COL32(24, 24, 29, 255));
+  const float yNeutral = layout_.yOfExpression(kind, noteExpressionRange(kind).neutral);
+  dl->AddLine(ImVec2(a.x, yNeutral), ImVec2(b.x, yNeutral), IM_COL32(60, 60, 70, 255));
+  const Flicks origin = c.origin();
+  for (const model::MidiNote& n : c.notes) {
+    const bool sel = contains(e.selectedNotes, n.id);
+    const ImU32 color = sel ? IM_COL32(255, 200, 120, 255) : IM_COL32(120, 160, 230, 200);
+    const std::vector<model::NoteExpressionPoint>& points =
+        drag_ == Drag::Expression && n.id == pressNote_ ? drawn_ : n.expression;
+    double value = noteExpressionRange(kind).neutral;
+    Flicks from = 0;
+    const auto segment = [&](Flicks to) {
+      const float y = layout_.yOfExpression(kind, value);
+      dl->AddLine(ImVec2(layout_.xAt(origin + n.start + from), y),
+                  ImVec2(layout_.xAt(origin + n.start + to), y), color, 2.0f * k);
+    };
+    for (const model::NoteExpressionPoint& p : points) {
+      if (p.kind != kind) {
+        continue;
+      }
+      segment(p.time);
+      from = p.time;
+      value = p.value;
+    }
+    segment(n.length);
+  }
+  dl->PopClipRect();
+}
+
+void NoteEditorView::handleExpression(Session& s, EditorState& e, const model::Clip& c) {
+  const ImVec2 m = ImGui::GetIO().MousePos;
+  const auto kind = static_cast<NoteExpression>(lane_);
+  const Flicks origin = c.origin();
+  // A nota sob o mouse no tempo (as escolhidas primeiro).
+  const auto noteAt = [&](float x) -> const model::MidiNote* {
+    const Flicks t = layout_.timeAt(x) - origin;
+    const model::MidiNote* best = nullptr;
+    for (const model::MidiNote& n : c.notes) {
+      if (t >= n.start && t <= n.end() && (best == nullptr || contains(e.selectedNotes, n.id))) {
+        best = &n;
+      }
+    }
+    return best;
+  };
+  const bool hovered = ImGui::IsItemHovered();
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (const model::MidiNote* n = noteAt(m.x)) {
+      const Id clip = c.id;
+      const Id note = n->id;
+      s.edit("Apagar expressão",
+             [&](model::Transaction& tx) { edits::drawNoteExpression(tx, clip, note, kind, {}); });
+    }
+    return;
+  }
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (const model::MidiNote* n = noteAt(m.x)) {
+      pressNote_ = n->id;
+      drawn_.clear();
+      drag_ = Drag::Expression;
+    }
+  }
+  if (drag_ != Drag::Expression) {
+    return;
+  }
+  const model::MidiNote* note = nullptr;
+  for (const model::MidiNote& n : c.notes) {
+    if (n.id == pressNote_) {
+      note = &n;
+    }
+  }
+  if (note == nullptr) {
+    drag_ = Drag::None;
+    return;
+  }
+  if (ImGui::IsItemActive()) {
+    // Um ponto por pixel no máximo, no tempo do mouse dentro da nota.
+    const Flicks t =
+        std::clamp<Flicks>(layout_.timeAt(m.x) - origin - note->start, 0, note->length);
+    const double v = layout_.expressionAt(kind, m.y);
+    if (drawn_.empty() ||
+        std::fabs(layout_.xAt(origin + note->start + drawn_.back().time) - m.x) >= 1.0f) {
+      drawn_.push_back({t, kind, v});
+    } else {
+      drawn_.back().value = v;
+    }
+  }
+  if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    drag_ = Drag::None;
+    std::vector<model::NoteExpressionPoint> drawn = std::move(drawn_);
+    drawn_.clear();
+    std::stable_sort(drawn.begin(), drawn.end(),
+                     [](const auto& x, const auto& y) { return x.time < y.time; });
+    const Id clip = c.id;
+    const Id id = note->id;
+    s.edit("Expressão", [&](model::Transaction& tx) {
+      edits::drawNoteExpression(tx, clip, id, kind, std::move(drawn));
+    });
   }
 }
 

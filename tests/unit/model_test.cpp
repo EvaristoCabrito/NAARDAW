@@ -964,6 +964,134 @@ TEST_CASE("clips MIDI: notas, modos de automação e entrada salvam e abrem igua
   refused("com mídia", [&](Clip& c) { c.media = p.media[0].id; });
 }
 
+TEST_CASE(
+    "expressão por nota e modulação polifônica (etapa 9): salvam e abrem; editar a nota leva a "
+    "expressão junto; desfaz") {
+  Project p = makeTestProject();
+  UndoStack undo;
+  const auto edit = [&](auto&& fn) {
+    Transaction tx(p, "expressão");
+    fn(tx);
+    if (auto cmd = tx.finish()) {
+      undo.push(std::move(cmd));
+    }
+  };
+  const Id track = p.tracks[0].id;
+  Id clip = kNoId;
+  Id a = kNoId;
+  Id slot = kNoId;
+  edit([&](Transaction& tx) {
+    clip = edits::addMidiClip(tx, track, 0, 4 * kSec);
+    MidiNote n{kNoId, 0, 2 * kSec, 60, 100, 1, {}};
+    // Fora da ordem, valor fora da faixa e um ponto depois do fim da nota.
+    n.expression = {{kSec, NoteExpression::Pressure, 0.5},
+                    {0, NoteExpression::Tuning, 100.0},
+                    {3 * kSec, NoteExpression::Brightness, 0.5}};
+    a = edits::addNote(tx, clip, n);
+    PluginSlot s;
+    s.format = "clap";
+    s.name = "Sinte";
+    slot = edits::insertPlugin(tx, track, 0, s);
+    edits::setPolyMods(tx, track, slot,
+                       {{NoteExpression::Pressure, 7, 0.75}, {NoteExpression::Tuning, 3, -2.0}});
+  });
+  const auto expr = [&]() -> const std::vector<NoteExpressionPoint>& {
+    return p.clip(clip)->notes.at(0).expression;
+  };
+  REQUIRE(expr().size() == 2);
+  CHECK(expr()[0] == NoteExpressionPoint{0, NoteExpression::Tuning, 48.0});
+  CHECK(expr()[1] == NoteExpressionPoint{kSec, NoteExpression::Pressure, 0.5});
+  const auto slotIn = [&](const Project& q) -> const PluginSlot* {
+    for (const PluginSlot& x : q.findTrack(track)->inserts) {
+      if (x.id == slot) {
+        return &x;
+      }
+    }
+    return nullptr;
+  };
+  const auto noteIn = [&](Project& q) -> MidiNote& {
+    Id t = kNoId;
+    std::size_t index = 0;
+    REQUIRE(q.findClip(clip, &t, &index));
+    return q.findTrack(t)->clips[index].notes.at(0);
+  };
+  const PluginSlot* s = slotIn(p);
+  REQUIRE(s != nullptr);
+  REQUIRE(s->polyMods.size() == 2);
+  CHECK(s->polyMods[1].depth == -1.0);  // limitada a -1..1
+
+  const SerializedProject saved = serializeProject(p, "C:/proj");
+  CHECK(saved.json.find("\"pressure\"") != std::string::npos);
+  CHECK(saved.json.find("\"polyMods\"") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(saved, &loaded, &error), error);
+  CHECK(loaded == p);
+  CHECK(serializeProject(loaded, "C:/proj").json == saved.json);
+
+  // O formato 5 não tinha a expressão nem as rotas: a nota de 7 itens e as
+  // rotas são recusadas / ignoradas; sem a expressão, abre.
+  {
+    SerializedProject five = saved;
+    five.json.replace(five.json.find("\"format\": 6"), 11, "\"format\": 5");
+    Project out;
+    CHECK_FALSE(parseWithStates(five, &out, &error));
+    Project plain = p;
+    noteIn(plain).expression.clear();
+    SerializedProject fiveOk = serializeProject(plain, "C:/proj");
+    fiveOk.json.replace(fiveOk.json.find("\"format\": 6"), 11, "\"format\": 5");
+    REQUIRE_MESSAGE(parseWithStates(fiveOk, &out, &error), error);
+    CHECK(out.clip(clip)->notes[0].expression.empty());
+    REQUIRE(slotIn(out) != nullptr);
+    CHECK(slotIn(out)->polyMods.empty());
+  }
+  // Ponto inválido: o arquivo é recusado.
+  const auto refused = [&](const char* what, auto&& spoil) {
+    Project bad = p;
+    spoil(noteIn(bad).expression[0]);
+    Project out;
+    CHECK_FALSE_MESSAGE(parseWithStates(serializeProject(bad, "C:/proj"), &out, &error), what);
+  };
+  refused("afinação 49", [](NoteExpressionPoint& x) { x.value = 49.0; });
+  refused("tempo negativo", [](NoteExpressionPoint& x) { x.time = -1; });
+  refused("depois da nota", [](NoteExpressionPoint& x) { x.time = 3 * kSec; });
+
+  // Encurtar a nota tira os pontos que sobram; desfazer os traz de volta.
+  const Project before = p;
+  edit(
+      [&](Transaction& tx) { edits::resizeNotes(tx, clip, std::vector<Id>{a}, -kSec - kSec / 2); });
+  REQUIRE(expr().size() == 1);
+  CHECK(expr()[0].kind == NoteExpression::Tuning);
+  REQUIRE(undo.undo(p));
+  CHECK(p == before);
+
+  // Andamento pela metade: a nota e os pontos dobram no tempo.
+  edit([&](Transaction& tx) { edits::setTempoPoint(tx, 0, 60.0, 4, 4); });
+  CHECK(p.clip(clip)->notes[0].length == 4 * kSec);
+  CHECK(expr()[1].time == 2 * kSec);
+  REQUIRE(undo.undo(p));
+  CHECK(p == before);
+
+  // Desenhar: os pontos do tipo no trecho desenhado dão lugar aos novos; os
+  // outros tipos ficam. Sem pontos, apaga o tipo.
+  edit([&](Transaction& tx) {
+    edits::drawNoteExpression(
+        tx, clip, a, NoteExpression::Pressure,
+        {{kSec / 2, NoteExpression::Tuning, 0.2}, {kSec + kSec / 2, NoteExpression::Tuning, 0.9}});
+  });
+  REQUIRE(expr().size() == 3);
+  CHECK(expr()[0].kind == NoteExpression::Tuning);
+  CHECK(expr()[1] == NoteExpressionPoint{kSec / 2, NoteExpression::Pressure, 0.2});
+  CHECK(expr()[2] == NoteExpressionPoint{kSec + kSec / 2, NoteExpression::Pressure, 0.9});
+  edit([&](Transaction& tx) {
+    edits::drawNoteExpression(tx, clip, a, NoteExpression::Pressure, {});
+  });
+  REQUIRE(expr().size() == 1);
+  REQUIRE(undo.undo(p));
+  REQUIRE(undo.undo(p));
+  CHECK(p == before);
+}
+
 TEST_CASE("editor de notas: desenhar, mover, apagar, velocidade e quantizar; desfaz exato") {
   Project p = makeEmptyProject();
   UndoStack undo;
