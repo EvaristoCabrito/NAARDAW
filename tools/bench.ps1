@@ -56,7 +56,7 @@ $dataDir = Join-Path $work "dados"
 function Invoke-Naar([string[]] $arguments, [int] $timeoutSeconds) {
   $p = Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru
   if (-not $p.WaitForExit($timeoutSeconds * 1000)) {
-    $p.Kill()
+    try { $p.Kill() } catch { }  # pode já estar terminando
     throw "naar.exe não terminou em $timeoutSeconds s: $($arguments -join ' ')"
   }
   if ($p.ExitCode -ne 0) { throw "naar.exe terminou com $($p.ExitCode): $($arguments -join ' ')" }
@@ -77,7 +77,9 @@ $startupRam = @()
 $gpu = ""
 for ($i = 0; $i -le $StartupRuns; $i++) {
   $json = Join-Path $work "startup-$i.json"
-  Invoke-Naar @("--measure-startup", "--out", "`"$json`"", "--data-dir", "`"$dataDir`"") 30
+  # A primeira (aquecimento) faz a primeira varredura de plugins, e o NAAR
+  # espera ela acabar para fechar: um plugin que trava leva até 15 s.
+  Invoke-Naar @("--measure-startup", "--out", "`"$json`"", "--data-dir", "`"$dataDir`"") $(if ($i -eq 0) { 120 } else { 30 })
   $m = Get-Content $json -Raw | ConvertFrom-Json
   if ($i -gt 0) {
     $startup += [double]$m.startup_ms
