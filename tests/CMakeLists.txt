@@ -176,3 +176,16 @@ set_tests_properties(integration.export_speed integration.export_determinism PRO
 set_tests_properties(integration.export_speed integration.export_player_vlc
   integration.export_player_windows PROPERTIES
   SKIP_REGULAR_EXPRESSION "NAAR_SKIP")
+
+# Etapa 10, critério 3 (D-112): uso contínuo, em miniatura (as 8 horas rodam
+# por tools/soak.ps1).
+add_test(NAME integration.soak
+  COMMAND ${CMAKE_COMMAND}
+    -DNAAR_EXE=$<TARGET_FILE:naar>
+    -DGEN_EXE=$<TARGET_FILE:naar-gen-media>
+    -DLATENCY_VST3=${NAAR_TEST_VST3_DIR}/$<CONFIG>/naar-latency.vst3
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/soak-$<CONFIG>
+    -DCONFIG=$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/soak_test.cmake)
+set_tests_properties(integration.soak PROPERTIES RUN_SERIAL TRUE
+  SKIP_REGULAR_EXPRESSION "NAAR_SKIP")

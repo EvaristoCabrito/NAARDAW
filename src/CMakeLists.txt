@@ -276,6 +276,7 @@ add_library(naar_studio STATIC
   ui/video_preview.h ui/video_preview.cpp
   ui/video_inspector.h ui/video_inspector.cpp
   ui/bench.h ui/bench.cpp
+  ui/soak.h ui/soak.cpp
   ui/export_cli.h ui/export_cli.cpp
   ui/export_dialog.h ui/export_dialog.cpp
   ui/studio.h ui/studio.cpp)

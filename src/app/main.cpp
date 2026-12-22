@@ -17,6 +17,7 @@
 #include "platform/win/rt_check_win.h"
 #include "ui/bench.h"
 #include "ui/export_cli.h"
+#include "ui/soak.h"
 
 namespace {
 
@@ -28,6 +29,7 @@ struct Options {
   naar::ui::BenchOptions benchOptions;
   bool exportMode = false;
   naar::ui::ExportCliOptions exportOptions;
+  naar::ui::SoakOptions soakOptions;  // --soak-project (etapa 10)
   std::wstring unknown;
 };
 
@@ -50,6 +52,7 @@ Options parseArguments() {
       o.window.studio.measure.out = o.window.measureOut;
       o.benchOptions.out = o.window.measureOut;
       o.exportOptions.out = o.window.measureOut;
+      o.soakOptions.out = o.window.measureOut;
     } else if (arg == L"--measure-audio" && hasValue) {
       o.window.studio.measure.seconds = std::max(1, _wtoi(argv[++i]));
     } else if (arg == L"--audio-mode" && hasValue) {
@@ -75,6 +78,14 @@ Options parseArguments() {
     } else if (arg == L"--bench" && hasValue) {
       o.bench = true;
       o.benchOptions.project = argv[++i];
+    } else if (arg == L"--soak-project" && hasValue) {
+      o.soakOptions.projects.emplace_back(argv[++i]);
+    } else if (arg == L"--soak-hours" && hasValue) {
+      o.soakOptions.hours = std::max(0.001, _wtof(argv[++i]));
+    } else if (arg == L"--soak-minutes" && hasValue) {
+      o.soakOptions.minutesEach = std::max(0.1, _wtof(argv[++i]));
+    } else if (arg == L"--soak-sample-seconds" && hasValue) {
+      o.soakOptions.sampleSeconds = std::max(1.0, _wtof(argv[++i]));
     } else if (arg == L"--export" && hasValue) {
       o.exportMode = true;
       o.exportOptions.project = argv[++i];
@@ -165,6 +176,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (options.exportMode) {
     const int code = naar::ui::runExport(options.exportOptions, dataDir);
     naar::log::info("NAAR encerrando o --export (código {})", code);
+    naar::log::stop();
+    return code;
+  }
+
+  if (!options.soakOptions.projects.empty()) {
+    const int code = naar::ui::runSoak(options.soakOptions, dataDir);
+    naar::log::info("NAAR encerrando o --soak (código {})", code);
     naar::log::stop();
     return code;
   }
