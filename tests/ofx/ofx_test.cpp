@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "ofx/gl.h"
 #include "ofx/host.h"
 #include "ofx_support.h"
 
@@ -517,9 +518,125 @@ TEST_CASE(
   // GetClipPreferences, que a especificação manda nulo.
   for (const std::string& f : failures) {
     CAPTURE(f);
-    const bool known = f.starts_with("net.sf.openfx.PIK ") ||
-                       f.starts_with("com.genarts:OpenGLSamplePlugin ") ||
-                       f.starts_with("net.sf.openfx:PropertyTestPlugin ");
+    const bool known =
+        f.starts_with("net.sf.openfx.PIK ") ||
+        (!ofx::gl::info().available && f.starts_with("com.genarts:OpenGLSamplePlugin ")) ||
+        f.starts_with("net.sf.openfx:PropertyTestPlugin ");
     CHECK(known);
   }
+}
+
+namespace {
+
+// O primeiro plugin com o id nos binários de terceiros.
+bool findThirdParty(const std::string& id, ofx::PluginInfo* found) {
+  for (const std::filesystem::path& bin : ofx::findBinaries(thirdPartyFolders())) {
+    std::vector<ofx::PluginInfo> plugins;
+    std::string error;
+    if (!ofx::describeBinary(bin, &plugins, &error)) {
+      continue;
+    }
+    for (const ofx::PluginInfo& p : plugins) {
+      if (p.id == id) {
+        *found = p;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+std::unique_ptr<video::EffectChain> thirdPartyFilter(ofx::Host& host, const ofx::PluginInfo& p,
+                                                     int w, int h, std::string* error) {
+  EffectRef e;
+  e.slot = 1;
+  e.pluginId = p.id;
+  e.versionMajor = p.versionMajor;
+  e.path = p.path;
+  static std::vector<EffectRef> keep;
+  keep = {e};
+  EffectHost::Setup s;
+  s.context = EffectHost::Context::Filter;
+  s.effects = keep;
+  s.projectWidth = w;
+  s.projectHeight = h;
+  s.sourceWidth = w;
+  s.sourceHeight = h;
+  s.frameRate = {30, 1};
+  s.frames = 30;
+  return host.create(s, error);
+}
+
+}  // namespace
+
+TEST_CASE("GPU: o exemplo OpenGL do SDK e o Shadertoy renderizam por OpenGL (etapa 9)") {
+  if (thirdPartyFolders().empty()) {
+    MESSAGE("NAAR_THIRD_PARTY_OFX não definida; renderização OFX por OpenGL não testada");
+    return;
+  }
+  const ofx::gl::Info& gl = ofx::gl::info();
+  ofx::PluginInfo sample;
+  REQUIRE(findThirdParty("com.genarts:OpenGLSamplePlugin", &sample));
+  constexpr int kW = 640;
+  constexpr int kH = 360;
+  const CpuImage a = gradient(kW, kH);
+  ofx::Host host;
+  std::string error;
+  auto c = thirdPartyFilter(host, sample, kW, kH, &error);
+  REQUIRE_MESSAGE(c != nullptr, error);
+  CpuImage out;
+  out.resize(kW, kH);
+  video::EffectChain::Frame f;
+  f.time = 3.0;
+  f.curveTime = framesToFlicks(3, {30, 1});
+  const bool rendered = c->render(f, &a, nullptr, &out, &error);
+  if (!gl.available) {
+    // Sem OpenGL 3.0 (o runner do CI): o plugin, que só renderiza por OpenGL,
+    // é recusado com o motivo.
+    MESSAGE("sem OpenGL: " << gl.reason);
+    CHECK_FALSE(rendered);
+    CHECK(error.find("OpenGL") != std::string::npos);
+    return;
+  }
+  MESSAGE("OpenGL: " << gl.renderer << " (" << gl.version << ")");
+  REQUIRE_MESSAGE(rendered, error);
+  const auto pixel = [&](const CpuImage& img, int x, int y) {
+    const float* p = img.row(y) + static_cast<std::size_t>(x) * 4;
+    return std::vector<float>{p[0], p[1], p[2], p[3]};
+  };
+  // O retângulo vermelho opaco de (10, 10) a (200, 100), em pixels a partir
+  // do canto de baixo; fora dele, a entrada desenhada pela textura.
+  CHECK(pixel(out, 100, 50) == std::vector<float>{1.0f, 0.0f, 0.0f, 1.0f});
+  CHECK(pixel(out, 15, 95) == std::vector<float>{1.0f, 0.0f, 0.0f, 1.0f});
+  for (const auto& [x, y] : {std::pair{400, 300}, std::pair{5, 5}, std::pair{639, 359}}) {
+    CAPTURE(x);
+    CAPTURE(y);
+    const std::vector<float> got = pixel(out, x, y);
+    const std::vector<float> want = pixel(a, x, y);
+    for (std::size_t i = 0; i < 4; ++i) {
+      CHECK(got[i] == doctest::Approx(want[i]).epsilon(0.002));
+    }
+  }
+
+  // Shadertoy (openfx-misc): GLSL no contexto da instância. O sombreador
+  // padrão mistura a entrada com um seno; o resultado é opaco e muda com a
+  // entrada.
+  ofx::PluginInfo shadertoy;
+  REQUIRE(findThirdParty("net.sf.openfx.Shadertoy", &shadertoy));
+  auto s = thirdPartyFilter(host, shadertoy, kW, kH, &error);
+  REQUIRE_MESSAGE(s != nullptr, error);
+  CpuImage first;
+  first.resize(kW, kH);
+  REQUIRE_MESSAGE(s->render(f, &a, nullptr, &first, &error), error);
+  const CpuImage black = solid(kW, kH, 0.0f, 0.0f, 0.0f, 1.0f);
+  CpuImage second;
+  second.resize(kW, kH);
+  REQUIRE_MESSAGE(s->render(f, &black, nullptr, &second, &error), error);
+  double difference = 0.0;
+  for (std::size_t i = 0; i < first.pixels.size(); i += 4) {
+    CHECK(first.pixels[i + 3] == 1.0f);
+    difference += std::abs(first.pixels[i] - second.pixels[i]);
+  }
+  // Metade da entrada entra na mistura: o vermelho médio do gradiente é 0,5.
+  CHECK(difference / (kW * kH) == doctest::Approx(0.25).epsilon(0.05));
 }

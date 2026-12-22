@@ -94,6 +94,7 @@ void defaultEffectProperties(PropertySet& p, const std::string& file) {
   p.addInt(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
   p.addStrings(kOfxImageEffectPropClipPreferencesSlaveParam, {});
   p.addString(kOfxImageEffectPropOpenGLRenderSupported, "false");
+  p.addString(kCpuRenderSupported, "true");
   p.addString(kOfxPluginPropFilePath, file);
   p.addInt(kOfxImageEffectInstancePropSequentialRender, 0);
 }

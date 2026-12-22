@@ -29,6 +29,7 @@
 
 #include "core/log.h"
 #include "naar_version.h"
+#include "ofx/gl.h"
 #include "ofx/objects.h"
 #include "ofx/plugin.h"
 
@@ -329,7 +330,10 @@ const void* fetchSuite(OfxPropertySetHandle /*host*/, const char* name, int vers
   if (n == kOfxMessageSuite && version == 2) {
     return &kMessageSuiteV2;
   }
-  return nullptr;  // interação (etapa 9), paramétrico, OpenGL, linha do tempo
+  if (n == kOfxOpenGLRenderSuite && version == 1 && gl::info().available) {
+    return openGlRenderSuite();
+  }
+  return nullptr;  // interação (etapa 9), paramétrico, linha do tempo
 }
 
 PropertySet makeHostProperties() {
@@ -361,7 +365,7 @@ PropertySet makeHostProperties() {
   p.addInt(kOfxImageEffectPropSetableFielding, 0);
   p.addInt(kOfxImageEffectInstancePropSequentialRender, 0);
   p.addInt(kOfxImageEffectPropRenderQualityDraft, 0);
-  p.addString(kOfxImageEffectPropOpenGLRenderSupported, "false");
+  p.addString(kOfxImageEffectPropOpenGLRenderSupported, gl::info().available ? "true" : "false");
   p.addInt(kOfxParamHostPropSupportsCustomInteract, 0);
   p.addInt(kOfxParamHostPropSupportsCustomAnimation, 0);
   p.addInt(kOfxParamHostPropSupportsStringAnimation, 0);

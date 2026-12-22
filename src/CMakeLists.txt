@@ -158,9 +158,10 @@ add_library(naar_ofx STATIC
   ofx/instance.h ofx/effect.cpp
   ofx/plugin.h ofx/plugin.cpp
   ofx/suites.cpp
+  ofx/gl.h ofx/gl.cpp
   ofx/host.h ofx/host.cpp)
 # Só os tipos de video/effects.h (cabeçalho): o naar-scan.exe não leva o vídeo.
-target_link_libraries(naar_ofx PUBLIC naar_core PRIVATE unofficial::openfx::OpenFx)
+target_link_libraries(naar_ofx PUBLIC naar_core PRIVATE unofficial::openfx::OpenFx opengl32)
 naar_target_defaults(naar_ofx)
 
 # --- render: exportação offline de áudio e vídeo (etapa 7) ------------------

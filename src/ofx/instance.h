@@ -3,7 +3,8 @@
 // Instância de um efeito OFX (seção 8): criada a partir do descritor do
 // contexto, com os valores e as curvas do projeto; renderiza imagens float
 // RGBA não pré-multiplicadas e converte quando o plugin só aceita 8 ou 16
-// bits ou RGB.
+// bits ou RGB. Plugins com renderização OpenGL renderizam pela GPU, num
+// contexto da própria instância (etapa 9).
 
 #include <map>
 #include <memory>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "core/time.h"
+#include "ofx/gl.h"
 #include "ofx/objects.h"
 #include "video/effects.h"
 
@@ -46,6 +48,8 @@ class Instance : public Effect {
 
   OfxStatus clipImage(Clip* clip, double time, OfxPropertySetHandle* image) override;
   OfxStatus clipRegion(Clip* clip, double time, OfxRectD* bounds) override;
+  OfxStatus clipTexture(Clip* clip, double time, OfxPropertySetHandle* texture) override;
+  void releaseTexture(Image* texture) override;
 
  private:
   struct Plane {
@@ -64,6 +68,13 @@ class Instance : public Effect {
   Plane* plane(Clip* clip);
   static void* prepare(Plane& p, int* rowBytes);
   void finishOutput(Plane& p) const;
+  void unpremultiply(video::CpuImage* out) const;
+  // OpenGL: o plugin renderiza por OpenGL e há OpenGL; só por OpenGL e não há.
+  bool wantsOpenGl() const;
+  bool needsOpenGl() const;
+  OfxStatus renderOpenGl(double time, const int window[4], double sx, double sy,
+                         video::CpuImage* out, std::string* error);
+  void endSequence();
 
  public:
   // Uma faixa do quadro (a renderização dividida chama de várias threads).
@@ -82,6 +93,14 @@ class Instance : public Effect {
   bool rendering_ = false;
   double scale_[2] = {1.0, 1.0};
   unsigned imageCount_ = 0;
+
+  std::unique_ptr<gl::Context> gl_;
+  bool glAttached_ = false;   // OpenGLContextAttached mandado
+  bool glSequence_ = false;   // a sequência começou por OpenGL
+  bool glRendering_ = false;  // a renderização em curso é por OpenGL
+  unsigned glOutput_ = 0;
+  int glWindow_[4] = {0, 0, 0, 0};
+  std::vector<unsigned> glTextures_;  // entradas carregadas nesta renderização
 };
 
 }  // namespace naar::ofx

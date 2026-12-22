@@ -7,6 +7,7 @@
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
+#include <ofxOpenGLRender.h>
 #include <ofxParam.h>
 
 #include <cstddef>
@@ -32,6 +33,8 @@ class Effect;
 // definem sem conferir a versão do host (o exemplo ColourSpace do SDK).
 inline constexpr const char* kParamTypeStrChoice = "OfxParamTypeStrChoice";
 inline constexpr const char* kParamPropChoiceEnum = "OfxParamPropChoiceEnum";
+// OpenFX 1.5: "false" quando o plugin só renderiza pela GPU.
+inline constexpr const char* kCpuRenderSupported = "OfxImageEffectPropCPURenderSupported";
 
 // Faixa em que a automação (0..1) e o controle genérico variam o componente.
 struct ParamRange {
@@ -131,10 +134,12 @@ class Clip {
   static constexpr std::uint32_t kMagic = 0x4E434C50u;  // "NCLP"
 };
 
-// Imagem entregue pelo clipGetImage: o conjunto de propriedades é o handle.
+// Imagem entregue pelo clipGetImage (ou textura do clipLoadTexture): o
+// conjunto de propriedades é o handle.
 class Image : public PropertySet {
  public:
   Effect* owner = nullptr;
+  unsigned texture = 0;  // textura OpenGL de uma entrada (o host apaga)
 };
 
 class Effect {
@@ -158,6 +163,9 @@ class Effect {
   // Instâncias: imagens e região dos clips (o descritor recusa).
   virtual OfxStatus clipImage(Clip* clip, double time, OfxPropertySetHandle* image);
   virtual OfxStatus clipRegion(Clip* clip, double time, OfxRectD* bounds);
+  // Renderização por OpenGL: a imagem do clip como textura.
+  virtual OfxStatus clipTexture(Clip* clip, double time, OfxPropertySetHandle* texture);
+  virtual void releaseTexture(Image* texture);
   virtual bool aborted() const { return false; }
   void releaseImage(Image* image);
 
@@ -180,6 +188,7 @@ class Effect {
 
 const OfxParameterSuiteV1* parameterSuite();
 const OfxImageEffectSuiteV1* imageEffectSuite();
+const OfxImageEffectOpenGLRenderSuiteV1* openGlRenderSuite();
 
 // Tempo OFX (quadros, com fração) para flicks na taxa da camada.
 Flicks framesToTime(double frames, Rational rate);

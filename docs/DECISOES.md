@@ -846,3 +846,13 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - A leitura antecipada de uma camada com efeitos é de 16 quadros, o dobro da de um vídeo: o tempo de um quadro nela varia muito (p90 de 90 ms numa máquina carregada), e com 8 quadros a primeira reprodução ainda perdia quadros em metade das rodadas.
 - Parado, o player já pede a leitura antecipada de cada camada. O teste do critério 2 começa o relógio com ela pronta, como na janela ao apertar o play com o cursor parado: a primeira instância de um efeito leva de 150 a 290 ms para ser criada.
 - Fora da janela de renderização, o host limpa a saída. Quando a janela cobre a imagem inteira, não limpa: o plugin escreve tudo.
+
+### D-102 · Renderização OFX por OpenGL
+
+- A GPU do OFX é o OpenGL, a renderização que a API 1.4 define (suíte `OfxImageEffectOpenGLRenderSuiteV1`). O CUDA e o OpenCL ficam de fora: são da API 1.5, os cabeçalhos do port `openfx` do vcpkg são da 1.4, e nenhum plugin de teste da seção 15 renderiza por eles (o GPUGain do pacote do SDK sem CUDA só renderiza na CPU).
+- O host anuncia OpenGL quando a máquina tem OpenGL 3.0 (framebuffers, texturas float de qualquer tamanho), `WGL_ARB_pbuffer` e um formato de pixel para pbuffer. O contexto é o do `wglCreateContext`, com o perfil de compatibilidade: o exemplo do SDK usa `glBegin` e o Shadertoy usa `glOrtho` e GLSL 1.20.
+- Um plugin que renderiza por OpenGL (`"true"` ou `"needed"`) renderiza pela GPU sempre que há OpenGL. Um que só renderiza por OpenGL (`"needed"`, ou o `OfxImageEffectPropCPURenderSupported` do 1.5 em `"false"`) é recusado com o motivo quando não há.
+- Cada instância tem o próprio contexto, num pbuffer de 1x1: a instância renderiza em qualquer pista, uma vez por vez, e torna o contexto corrente só durante a renderização. O `OpenGLContextAttached` vai na primeira renderização por OpenGL e o `Detached` antes do `DestroyInstance`, com o mesmo contexto corrente.
+- O dispositivo dos pbuffers vem de uma janela oculta (nunca mostrada) numa thread própria, que atende as mensagens enquanto o programa roda.
+- A saída é uma textura float RGBA do tamanho da janela de renderização, presa a um framebuffer, com a viewport e a projeção em pixels (`glOrtho(0, w, 0, h)`), como o exemplo do SDK espera. As entradas viram texturas `GL_TEXTURE_2D` float RGBA da imagem inteira, apagadas no fim da renderização se o plugin não as devolveu. O resultado volta para a imagem da camada pelo `glReadPixels`: o resto da cadeia e a composição não mudam.
+- O runner do CI não tem OpenGL 3.0 (só o OpenGL 1.1 do Windows). Lá, o teste confere a recusa do exemplo OpenGL com o motivo; a renderização pela GPU é testada na máquina de desenvolvimento, como o 4K HEVC da D-098.

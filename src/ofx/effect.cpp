@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -26,6 +27,8 @@ namespace {
 bool ok(OfxStatus s) {
   return s == kOfxStatOK || s == kOfxStatReplyDefault;
 }
+
+constexpr int kTexture2D = 0x0DE1;  // GL_TEXTURE_2D
 
 int bytesPerComponent(const std::string& depth) {
   if (depth == kOfxBitDepthByte) {
@@ -181,6 +184,14 @@ OfxStatus Effect::clipImage(Clip* /*clip*/, double /*time*/, OfxPropertySetHandl
 
 OfxStatus Effect::clipRegion(Clip* /*clip*/, double /*time*/, OfxRectD* /*bounds*/) {
   return kOfxStatErrBadHandle;
+}
+
+OfxStatus Effect::clipTexture(Clip* /*clip*/, double /*time*/, OfxPropertySetHandle* /*texture*/) {
+  return kOfxStatErrBadHandle;
+}
+
+void Effect::releaseTexture(Image* texture) {
+  releaseImage(texture);
 }
 
 Image* Effect::newImage() {
@@ -346,10 +357,44 @@ const OfxImageEffectSuiteV1 kImageEffectSuite = {
     abortRender,        imageMemoryAlloc, imageMemoryFree,  imageMemoryLock,
     imageMemoryUnlock};
 
+// --- Suíte de renderização OpenGL -------------------------------------------
+
+// O formato e a região pedidos não mudam nada: a textura é sempre float RGBA
+// com a imagem inteira.
+OfxStatus clipLoadTexture(OfxImageClipHandle clip, OfxTime time, const char* /*format*/,
+                          const OfxRectD* /*region*/, OfxPropertySetHandle* texture) {
+  Clip* c = Clip::from(clip);
+  if (c == nullptr || texture == nullptr) {
+    return kOfxStatErrBadHandle;
+  }
+  return c->effect()->clipTexture(c, time, texture);
+}
+
+OfxStatus clipFreeTexture(OfxPropertySetHandle texture) {
+  PropertySet* p = PropertySet::from(texture);
+  if (p == nullptr || p->string(kOfxPropType) != kOfxTypeImage) {
+    return kOfxStatErrBadHandle;
+  }
+  auto* img = static_cast<Image*>(p);
+  img->owner->releaseTexture(img);
+  return kOfxStatOK;
+}
+
+OfxStatus flushResources() {
+  return kOfxStatReplyDefault;  // o host não guarda nada na GPU entre renderizações
+}
+
+const OfxImageEffectOpenGLRenderSuiteV1 kOpenGlRenderSuite = {clipLoadTexture, clipFreeTexture,
+                                                              flushResources};
+
 }  // namespace
 
 const OfxImageEffectSuiteV1* imageEffectSuite() {
   return &kImageEffectSuite;
+}
+
+const OfxImageEffectOpenGLRenderSuiteV1* openGlRenderSuite() {
+  return &kOpenGlRenderSuite;
 }
 
 // --- Instance ---------------------------------------------------------------
@@ -515,7 +560,26 @@ PropertySet Instance::sequenceArgs(const double scale[2]) const {
   seq.addDoubles(kOfxImageEffectPropRenderScale, {scale[0], scale[1]});
   seq.addInt(kOfxImageEffectPropSequentialRenderStatus, 0);
   seq.addInt(kOfxImageEffectPropInteractiveRenderStatus, 0);
+  seq.addInt(kOfxImageEffectPropOpenGLEnabled, glSequence_ ? 1 : 0);
   return seq;
+}
+
+void Instance::endSequence() {
+  if (inSequence_) {
+    PropertySet in = sequenceArgs(sequenceScale_);
+    plugin()->action(kOfxImageEffectActionEndSequenceRender, handle(), &in, nullptr);
+    inSequence_ = false;
+  }
+}
+
+bool Instance::wantsOpenGl() const {
+  const std::string s = props.string(kOfxImageEffectPropOpenGLRenderSupported, 0, "false");
+  return (s == "true" || s == "needed") && gl::info().available;
+}
+
+bool Instance::needsOpenGl() const {
+  return props.string(kOfxImageEffectPropOpenGLRenderSupported, 0, "false") == "needed" ||
+         props.string(kCpuRenderSupported, 0, "true") == "false";
 }
 
 Instance::~Instance() {
@@ -525,9 +589,17 @@ Instance::~Instance() {
   try {
     Plugin* p = plugin();
     const std::lock_guard<std::recursive_mutex> lock(p->mutex());
-    if (inSequence_) {
-      PropertySet in = sequenceArgs(sequenceScale_);
-      p->action(kOfxImageEffectActionEndSequenceRender, handle(), &in, nullptr);
+    {
+      // O fim da sequência e o desligamento do OpenGL, com o contexto da
+      // instância corrente, como no começo.
+      std::optional<gl::Context::Scope> scope;
+      if (gl_ != nullptr) {
+        scope.emplace(*gl_);
+      }
+      endSequence();
+      if (glAttached_) {
+        p->action(kOfxActionOpenGLContextDetached, handle(), nullptr, nullptr);
+      }
     }
     p->action(kOfxActionDestroyInstance, handle(), nullptr, nullptr);
     releaseAllImages();
@@ -595,14 +667,19 @@ void Instance::finishOutput(Plane& p) const {
   if ((bytes != 4 || comps != 4) && p.prepared) {
     decode(p.buffer.data(), bytes, comps, p.output);
   }
-  if (outputPremultiplied_) {
-    for (std::size_t i = 0; i < p.output->pixels.size(); i += 4) {
-      const float a = p.output->pixels[i + 3];
-      if (a > 0.0f) {
-        p.output->pixels[i] /= a;
-        p.output->pixels[i + 1] /= a;
-        p.output->pixels[i + 2] /= a;
-      }
+  unpremultiply(p.output);
+}
+
+void Instance::unpremultiply(video::CpuImage* out) const {
+  if (!outputPremultiplied_) {
+    return;
+  }
+  for (std::size_t i = 0; i < out->pixels.size(); i += 4) {
+    const float a = out->pixels[i + 3];
+    if (a > 0.0f) {
+      out->pixels[i] /= a;
+      out->pixels[i + 1] /= a;
+      out->pixels[i + 2] /= a;
     }
   }
 }
@@ -639,6 +716,63 @@ OfxStatus Instance::clipImage(Clip* clip, double time, OfxPropertySetHandle* ima
   return kOfxStatOK;
 }
 
+OfxStatus Instance::clipTexture(Clip* clip, double time, OfxPropertySetHandle* texture) {
+  const std::lock_guard<std::mutex> lock(planesMutex_);
+  if (!rendering_ || !glRendering_) {
+    return kOfxStatFailed;  // só na renderização por OpenGL
+  }
+  Plane* p = plane(clip);
+  if (p == nullptr) {
+    return kOfxStatFailed;  // clip não conectado
+  }
+  Image* out = newImage();
+  std::vector<int> bounds;
+  unsigned index = 0;
+  if (p->output != nullptr) {
+    // A saída já é o alvo do desenho (Context::beginOutput).
+    index = glOutput_;
+    bounds = {glWindow_[0], glWindow_[1], glWindow_[2], glWindow_[3]};
+  } else {
+    index = gl_->upload(*p->input);
+    if (index == 0) {
+      releaseImage(out);
+      return kOfxStatErrMemory;
+    }
+    out->texture = index;
+    glTextures_.push_back(index);
+    bounds = {0, 0, p->input->width, p->input->height};
+  }
+  out->addString(kOfxPropType, kOfxTypeImage);
+  out->addInt(kOfxImageEffectPropOpenGLTextureIndex, static_cast<int>(index));
+  out->addInt(kOfxImageEffectPropOpenGLTextureTarget, kTexture2D);
+  out->addString(kOfxImageEffectPropPixelDepth, kOfxBitDepthFloat);
+  out->addString(kOfxImageEffectPropComponents, kOfxImageComponentRGBA);
+  out->addString(
+      kOfxImageEffectPropPreMultiplication,
+      clip->props.string(kOfxImageEffectPropPreMultiplication, 0, kOfxImageUnPreMultiplied));
+  out->addDoubles(kOfxImageEffectPropRenderScale, {scale_[0], scale_[1]});
+  out->addDouble(kOfxImagePropPixelAspectRatio, 1.0);
+  out->addInts(kOfxImagePropBounds, bounds);
+  out->addInts(kOfxImagePropRegionOfDefinition, bounds);
+  out->addInt(kOfxImagePropRowBytes, (bounds[2] - bounds[0]) * 16);
+  out->addString(kOfxImagePropField, kOfxImageFieldNone);
+  out->addString(kOfxImagePropUniqueIdentifier,
+                 std::format("{}:{}:{}", clip->name(), time, ++imageCount_));
+  *texture = out->handle();
+  return kOfxStatOK;
+}
+
+void Instance::releaseTexture(Image* texture) {
+  {
+    const std::lock_guard<std::mutex> lock(planesMutex_);
+    if (texture->texture != 0) {
+      gl::Context::destroy(texture->texture);
+      std::erase(glTextures_, texture->texture);
+    }
+  }
+  releaseImage(texture);
+}
+
 OfxStatus Instance::clipRegion(Clip* /*clip*/, double /*time*/, OfxRectD* bounds) {
   *bounds = {0.0, 0.0, static_cast<double>(setup_.width), static_cast<double>(setup_.height)};
   return kOfxStatOK;
@@ -653,8 +787,42 @@ OfxStatus Instance::renderWindow(double time, const int window[4], double sx, do
   in.addInt(kOfxImageEffectPropSequentialRenderStatus, 0);
   in.addInt(kOfxImageEffectPropInteractiveRenderStatus, 0);
   in.addInt(kOfxImageEffectPropRenderQualityDraft, 0);
-  in.addInt(kOfxImageEffectPropOpenGLEnabled, 0);
+  in.addInt(kOfxImageEffectPropOpenGLEnabled, glRendering_ ? 1 : 0);
   return plugin()->action(kOfxImageEffectActionRender, handle(), &in, nullptr);
+}
+
+OfxStatus Instance::renderOpenGl(double time, const int window[4], double sx, double sy,
+                                 video::CpuImage* out, std::string* error) {
+  const unsigned target = gl_->beginOutput(window[2] - window[0], window[3] - window[1]);
+  if (target == 0) {
+    *error = std::format("{}: framebuffer OpenGL incompleto", plugin()->id());
+    return kOfxStatFailed;
+  }
+  {
+    const std::lock_guard<std::mutex> lock(planesMutex_);
+    glRendering_ = true;
+    glOutput_ = target;
+    std::copy(window, window + 4, glWindow_);
+  }
+  const OfxStatus s = renderWindow(time, window, sx, sy);
+  if (s == kOfxStatOK) {
+    gl_->readOutput(out, window[0], window[1]);
+  }
+  {
+    // Entradas que o plugin não devolveu.
+    const std::lock_guard<std::mutex> lock(planesMutex_);
+    for (const unsigned t : glTextures_) {
+      gl::Context::destroy(t);
+    }
+    glTextures_.clear();
+    glRendering_ = false;
+    glOutput_ = 0;
+  }
+  gl_->endOutput();
+  if (s == kOfxStatOK) {
+    unpremultiply(out);
+  }
+  return s;
 }
 
 namespace {
@@ -685,15 +853,45 @@ bool Instance::render(double time, double progress, const video::CpuImage* a,
     clear(out);
     return true;
   }
+  // Por OpenGL quando o plugin renderiza por ele e há OpenGL 3.0; o contexto
+  // da instância fica corrente nesta thread até o fim.
+  const bool useGl = wantsOpenGl();
+  if (!useGl && needsOpenGl()) {
+    *error = std::format("{}: só renderiza por OpenGL, e não há OpenGL 3.0 ({})", p->id(),
+                         gl::info().reason);
+    return false;
+  }
+  std::optional<gl::Context::Scope> glScope;
+  if (useGl) {
+    if (gl_ == nullptr) {
+      std::string why;
+      gl_ = gl::Context::create(&why);
+      if (gl_ == nullptr) {
+        *error = std::format("{}: OpenGL: {}", p->id(), why);
+        return false;
+      }
+    }
+    glScope.emplace(*gl_);
+    if (!glScope->ok()) {
+      *error = std::format("{}: o contexto OpenGL não ficou corrente", p->id());
+      return false;
+    }
+    if (!glAttached_) {
+      const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+      const OfxStatus s = p->action(kOfxActionOpenGLContextAttached, handle(), nullptr, nullptr);
+      if (!ok(s)) {
+        *error = std::format("{}: OpenGLContextAttached falhou ({})", p->id(), s);
+        return false;
+      }
+      glAttached_ = true;
+    }
+  }
   const double sx = static_cast<double>(out->width) / std::max(setup_.width, 1);
   const double sy = static_cast<double>(out->height) / std::max(setup_.height, 1);
-  if (!inSequence_ || sequenceScale_[0] != sx || sequenceScale_[1] != sy) {
+  if (!inSequence_ || sequenceScale_[0] != sx || sequenceScale_[1] != sy || glSequence_ != useGl) {
     const std::lock_guard<std::recursive_mutex> lock(p->mutex());
-    if (inSequence_) {
-      PropertySet end = sequenceArgs(sequenceScale_);
-      p->action(kOfxImageEffectActionEndSequenceRender, handle(), &end, nullptr);
-      inSequence_ = false;
-    }
+    endSequence();
+    glSequence_ = useGl;
     const double scale[2] = {sx, sy};
     PropertySet begin = sequenceArgs(scale);
     const OfxStatus s =
@@ -808,6 +1006,16 @@ bool Instance::render(double time, double progress, const video::CpuImage* a,
 
   OfxStatus status = kOfxStatOK;
   const int rows = window[3] - window[1];
+  if (useGl) {
+    status = renderOpenGl(time, window, sx, sy, out, error);
+    if (status != kOfxStatOK) {
+      if (error->empty()) {
+        *error = std::format("{}: Render por OpenGL falhou ({})", p->id(), status);
+      }
+      return finish(false);
+    }
+    return finish(true);
+  }
   if (p->hostFrameThreading() && p->renderFullySafe() && rows >= 64) {
     // O plugin pediu que o host divida o quadro: faixas em paralelo.
     Strips strips;
