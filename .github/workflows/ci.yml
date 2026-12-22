@@ -32,6 +32,15 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**', 'cmake/triplets/**') }}
 
+      # Critério 1 da etapa 10: o teste integration.installer gera o instalador
+      # com o Inno Setup 6 (D-109). O configurar procura o ISCC.
+      - name: Inno Setup (para o instalador)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe não encontrado" }
+
       # A imagem windows-latest traz o Visual Studio 2026 com o componente do
       # MSVC 14.44 (VS 2022, toolset v143): é ele que compila (seção 2).
       - name: Configurar

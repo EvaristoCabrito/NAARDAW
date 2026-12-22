@@ -189,3 +189,22 @@ add_test(NAME integration.soak
     -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/soak_test.cmake)
 set_tests_properties(integration.soak PROPERTIES RUN_SERIAL TRUE
   SKIP_REGULAR_EXPRESSION "NAAR_SKIP")
+
+# Etapa 10, critério 1 (D-109): o instalador (Release, com o Inno Setup).
+find_program(NAAR_POWERSHELL NAMES pwsh powershell REQUIRED)
+add_test(NAME integration.installer
+  COMMAND ${CMAKE_COMMAND}
+    -DCONFIG=$<CONFIG>
+    -DISCC=${NAAR_ISCC}
+    -DBIN_DIR=$<TARGET_FILE_DIR:naar>
+    -DCRT_DIR=${NAAR_CRT_DIR}
+    -DVCPKG_SHARE=${NAAR_VCPKG_SHARE}
+    -DVERSION=${PROJECT_VERSION}
+    -DINSTALLER_SCRIPT=${NAAR_INSTALLER_SCRIPT}
+    -DEMPTY_PROJECT=${PROJECT_SOURCE_DIR}/tests/bench/vazio.naar
+    -DPOWERSHELL=${NAAR_POWERSHELL}
+    -DCHECK_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/integration/installer_check.ps1
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/installer-$<CONFIG>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/installer_test.cmake)
+set_tests_properties(integration.installer PROPERTIES RUN_SERIAL TRUE
+  SKIP_REGULAR_EXPRESSION "NAAR_SKIP")
