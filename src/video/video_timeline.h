@@ -81,6 +81,7 @@ struct EffectRef {
   // Filtro no contexto geral do OFX: a imagem da cadeia vai para a entrada
   // principal e as outras vêm de trilhas.
   bool general = false;
+  bool isolated = false;  // processo à parte (naar-ofxhost.exe)
   std::vector<EffectInput> inputs;
 };
 

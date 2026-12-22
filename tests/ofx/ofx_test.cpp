@@ -1,11 +1,16 @@
 // Host OFX (etapa 8, seção 8) com o naar-ofx-test: descrição, parâmetros,
 // os três contextos, conversão de profundidade, cadeias, escala de
 // renderização, edição (InstanceChanged) e renderização em várias threads.
+// Etapa 9: OpenGL, contexto geral, overlays e efeitos isolados no
+// naar-ofxhost.exe.
 
 #include <doctest/doctest.h>
 #include <windows.h>
+// Depois do windows.h.
+#include <tlhelp32.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +21,7 @@
 
 #include "ofx/gl.h"
 #include "ofx/host.h"
+#include "ofx/isolated.h"
 #include "ofx_support.h"
 
 using namespace naar;
@@ -105,11 +111,11 @@ bool render(video::EffectChain& c, double frame, const CpuImage* a, const CpuIma
 
 }  // namespace
 
-TEST_CASE("OFX: o naar-ofx-test descreve os cinco plugins com os parâmetros") {
+TEST_CASE("OFX: o naar-ofx-test descreve os seis plugins com os parâmetros") {
   std::vector<ofx::PluginInfo> all;
   std::string error;
   REQUIRE_MESSAGE(ofx::describeBinary(test::ofxTestBinary(), &all, &error), error);
-  REQUIRE(all.size() == 5);
+  REQUIRE(all.size() == 6);
 
   const ofx::PluginInfo* f = findPlugin(all, test::kOfxFilter);
   REQUIRE(f != nullptr);
@@ -351,6 +357,11 @@ TEST_CASE("OFX: o editor manda InstanceChanged e devolve o que o plugin mudou") 
   REQUIRE(clipped != v.end());
   CHECK(clipped->numbers == std::vector<double>{1.0});
   CHECK(findParam(ed->params(), "valor") != nullptr);
+  // As opções da escolha, para o controle do inspetor.
+  const std::vector<ofx::ParamInfo> params = ed->params();
+  const ofx::ParamInfo* mode = findParam(params, "modo");
+  REQUIRE(mode != nullptr);
+  CHECK(mode->options == std::vector<std::string>{"Copiar", "Inverter"});
 }
 
 TEST_CASE("OFX: várias cadeias renderizam em paralelo (fully safe e unsafe)") {
@@ -894,4 +905,281 @@ TEST_CASE("terceiros: padrões em coordenadas normalizadas viram pixels do quadr
   for (const video::ParamSetting& v : ed->values()) {
     CHECK(v.name != "center");
   }
+}
+
+// --- Isolamento (etapa 9) -----------------------------------------------------
+
+namespace {
+
+ofx::IsolationOptions isolation(std::uint32_t renderTimeoutMs = 10000) {
+  ofx::IsolationOptions o;
+  o.exe = std::filesystem::path(NAAR_OFXHOST_EXE_PATH);
+  o.renderTimeoutMs = renderTimeoutMs;
+  return o;
+}
+
+// Os naar-ofxhost.exe vivos abertos por este processo.
+int ofxHostProcesses() {
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  REQUIRE(snap != INVALID_HANDLE_VALUE);
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof(e);
+  int n = 0;
+  for (BOOL ok = Process32FirstW(snap, &e); ok != FALSE; ok = Process32NextW(snap, &e)) {
+    if (e.th32ParentProcessID == GetCurrentProcessId() &&
+        _wcsicmp(e.szExeFile, L"naar-ofxhost.exe") == 0) {
+      HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, e.th32ProcessID);
+      if (p != nullptr) {
+        n += WaitForSingleObject(p, 0) == WAIT_TIMEOUT ? 1 : 0;
+        CloseHandle(p);
+      }
+    }
+  }
+  CloseHandle(snap);
+  return n;
+}
+
+// O processo isolado sai logo depois de largar a cadeia.
+bool waitOfxHosts(int count) {
+  for (int i = 0; i < 100; ++i) {
+    if (ofxHostProcesses() == count) {
+      return true;
+    }
+    Sleep(50);
+  }
+  return false;
+}
+
+EffectRef isolated(EffectRef e) {
+  e.isolated = true;
+  return e;
+}
+
+bool samePixels(const CpuImage& a, const CpuImage& b) {
+  return a.width == b.width && a.height == b.height && a.pixels == b.pixels;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "OFX isolado: os quatro contextos renderizam no naar-ofxhost.exe igual ao NAAR (etapa 9)") {
+  ofx::Host host;
+  host.setIsolation(isolation());
+  REQUIRE(waitOfxHosts(0));
+
+  // Cadeia com um filtro isolado e um no processo: a mesma imagem.
+  EffectRef inv = test::ofxEffect(test::kOfxFilter);
+  inv.params = {{"modo", {1.0}, ""}, {"valor", {0.125}, ""}};
+  EffectRef bytes = test::ofxEffect(test::kOfxBytes);
+  bytes.slot = 2;
+  bytes.params = {{"valor", {0.75}, ""}};
+  const CpuImage in = gradient(256, 128);
+  CpuImage local;
+  CpuImage remote;
+  local.resize(256, 128);
+  remote.resize(256, 128);
+  {
+    auto a = chain(host, EffectHost::Context::Filter, {inv, bytes}, 256, 128);
+    REQUIRE(render(*a, 42, &in, nullptr, &local));
+  }
+  {
+    auto b = chain(host, EffectHost::Context::Filter, {isolated(inv), bytes}, 256, 128);
+    CHECK(ofxHostProcesses() == 1);
+    REQUIRE(render(*b, 42, &in, nullptr, &remote));
+    CHECK(samePixels(local, remote));
+    // De novo, com outra imagem do mesmo tamanho: a memória fica.
+    const CpuImage in2 = solid(256, 128, 0.25f, 0.5f, 1.0f, 1.0f);
+    REQUIRE(render(*b, 43, &in2, nullptr, &remote));
+    CHECK(test::readOfxMarks(remote, 16).frame == 43);
+    b->purge();
+  }
+  CHECK(waitOfxHosts(0));
+
+  // Gerador.
+  EffectRef g = test::ofxEffect(test::kOfxGenerator);
+  g.params = {{"cor", {1.0, 0.0, 0.5, 1.0}, ""}};
+  local.resize(320, 180);
+  remote.resize(320, 180);
+  REQUIRE(render(*chain(host, EffectHost::Context::Generator, {g}, 320, 180), 3, nullptr, nullptr,
+                 &local));
+  REQUIRE(render(*chain(host, EffectHost::Context::Generator, {isolated(g)}, 320, 180), 3, nullptr,
+                 nullptr, &remote));
+  CHECK(samePixels(local, remote));
+
+  // Transição.
+  const CpuImage from = solid(320, 180, 1.0f, 0.0f, 0.0f, 1.0f);
+  const CpuImage to = solid(320, 180, 0.0f, 0.0f, 1.0f, 1.0f);
+  const EffectRef t = test::ofxEffect(test::kOfxTransition);
+  REQUIRE(render(*chain(host, EffectHost::Context::Transition, {t}, 320, 180), 12, &from, &to,
+                 &local, 0.3));
+  REQUIRE(render(*chain(host, EffectHost::Context::Transition, {isolated(t)}, 320, 180), 12, &from,
+                 &to, &remote, 0.3));
+  CHECK(samePixels(local, remote));
+
+  // Contexto geral com a Matte de outra trilha, de outro tamanho.
+  EffectRef m = test::ofxEffect(test::kOfxMix);
+  m.slot = 2;
+  m.general = true;
+  m.inputs = {{"Matte", 0}};
+  m.params = {{"valor", {0.25}, ""}};
+  const CpuImage matte = solid(160, 90, 0.0f, 0.0f, 1.0f, 1.0f);
+  const video::EffectInputImage inputs[] = {{2, "Matte", &matte}};
+  video::EffectChain::Frame frame;
+  frame.time = 7;
+  frame.curveTime = framesToFlicks(7, {30, 1});
+  frame.inputs = inputs;
+  std::string error;
+  REQUIRE_MESSAGE(chain(host, EffectHost::Context::Filter, {m}, 320, 180)
+                      ->render(frame, &from, nullptr, &local, &error),
+                  error);
+  REQUIRE_MESSAGE(chain(host, EffectHost::Context::Filter, {isolated(m)}, 320, 180)
+                      ->render(frame, &from, nullptr, &remote, &error),
+                  error);
+  CHECK(samePixels(local, remote));
+  CHECK(remote.row(90)[std::size_t{160} * 4 + 2] == doctest::Approx(0.25f));
+  CHECK(waitOfxHosts(0));
+
+  // Plugin que não está no binário: o processo isolado recusa e diz por quê.
+  EffectHost::Setup s;
+  EffectRef missing = isolated(test::ofxEffect("net.naar.ofxtest.nao-existe"));
+  s.effects = std::span<const EffectRef>(&missing, 1);
+  CHECK(host.create(s, &error) == nullptr);
+  CHECK(error.find("net.naar.ofxtest.nao-existe") != std::string::npos);
+  CHECK(waitOfxHosts(0));
+}
+
+TEST_CASE("OFX isolado: o editor e o overlay no naar-ofxhost.exe (etapa 9)") {
+  ofx::Host host;
+  host.setIsolation(isolation());
+  EffectRef e = isolated(test::ofxEffect(test::kOfxFilter));
+  e.params = {{"valor", {0.8}, ""}};
+  std::string error;
+  auto ed = host.edit(e, EffectHost::Context::Filter, 1920, 1080, {30, 1}, 100, &error);
+  REQUIRE_MESSAGE(ed != nullptr, error);
+  CHECK(ed->isolated());
+  CHECK(ofxHostProcesses() == 1);
+  CHECK(ed->width() == 1920);
+  CHECK(ed->height() == 1080);
+  std::vector<video::ParamSetting> v = ed->values();
+  REQUIRE(v.size() == 1);
+  CHECK(v[0].numbers == std::vector<double>{0.8});
+  CHECK(ed->set({"modo", {1.0}, ""}, 0.0).size() == 2);
+  v = ed->press("zerar", 0.0);
+  const auto valor = std::find_if(v.begin(), v.end(),
+                                  [](const video::ParamSetting& s) { return s.name == "valor"; });
+  REQUIRE(valor != v.end());
+  CHECK(valor->numbers == std::vector<double>{0.0});
+  // Os parâmetros chegam como no editor do processo do NAAR.
+  EffectRef same = e;
+  same.isolated = false;
+  auto local = host.edit(same, EffectHost::Context::Filter, 1920, 1080, {30, 1}, 100, &error);
+  REQUIRE_MESSAGE(local != nullptr, error);
+  local->set({"modo", {1.0}, ""}, 0.0);
+  local->press("zerar", 0.0);
+  const std::vector<ofx::ParamInfo> params = ed->params();
+  CHECK(params == local->params());
+  CHECK(params.size() >= 6);
+  const ofx::ParamInfo* mode = findParam(params, "modo");
+  REQUIRE(mode != nullptr);
+  CHECK(mode->kind == ofx::ParamKind::Choice);
+  CHECK(mode->options == std::vector<std::string>{"Copiar", "Inverter"});
+
+  // O overlay: o mouse arrasta o centro do quadrado.
+  constexpr int kW = 480;
+  constexpr int kH = 270;
+  REQUIRE_MESSAGE(ed->hasOverlay(), ed->overlayError());
+  CHECK(ed->pen(ofx::PenEvent::Down, 0, kW, kH, 124.0, 76.0));
+  CHECK(ed->pen(ofx::PenEvent::Motion, 0, kW, kH, 300.0, 200.0));
+  CHECK(ed->overlayChanged());
+  CHECK(ed->pen(ofx::PenEvent::Up, 0, kW, kH, 300.0, 200.0));
+  bool moved = false;
+  for (const video::ParamSetting& s : ed->values()) {
+    if (s.name == "centro") {
+      CHECK(s.numbers == std::vector<double>{300.0, 200.0});
+      moved = true;
+    }
+  }
+  CHECK(moved);
+  std::vector<std::uint8_t> rgba;
+  if (ofx::gl::info().available) {
+    REQUIRE_MESSAGE(ed->drawOverlay(0, kW, kH, &rgba, &error), error);
+    REQUIRE(rgba.size() == std::size_t{kW} * kH * 4);
+    const std::uint8_t* c = overlayPixel(rgba, kW, 75, kH - 50);
+    CHECK(c[1] == 255);
+    CHECK(c[3] == 255);
+  } else {
+    CHECK_FALSE(ed->drawOverlay(0, kW, kH, &rgba, &error));
+    CHECK(error.find("OpenGL") != std::string::npos);
+  }
+  CHECK(ed->lost().empty());
+  ed.reset();
+  CHECK(waitOfxHosts(0));
+}
+
+TEST_CASE("OFX isolado: o plugin que cai ou trava leva só o efeito; o NAAR segue (etapa 9)") {
+  constexpr std::uint32_t kTimeoutMs = 1500;
+  ofx::Host host;
+  host.setIsolation(isolation(kTimeoutMs));
+  const CpuImage in = gradient(320, 180);
+  CpuImage out;
+  out.resize(320, 180);
+  video::EffectChain::Frame frame;
+  std::string error;
+
+  for (const int failure : {0, 1}) {
+    CAPTURE(failure);
+    EffectRef crash = isolated(test::ofxEffect(test::kOfxCrash));
+    crash.params = {{"quadro", {3.0}, ""}, {"falha", {static_cast<double>(failure)}, ""}};
+    auto c = chain(host, EffectHost::Context::Filter, {crash}, 320, 180);
+    REQUIRE(ofxHostProcesses() == 1);
+    // Antes do quadro 3 o plugin copia a entrada.
+    for (int f = 0; f < 3; ++f) {
+      REQUIRE(render(*c, f, &in, nullptr, &out));
+      CHECK(test::readOfxMarks(out, 16).frame == f);
+      CHECK(out.row(20)[std::size_t{100} * 4] == in.row(20)[std::size_t{100} * 4]);
+    }
+    frame.time = 3;
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(c->render(frame, &in, nullptr, &out, &error));
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(error.find(test::kOfxCrash) != std::string::npos);
+    CAPTURE(error);
+    if (failure == 0) {
+      CHECK(error.find("caiu") != std::string::npos);
+      CHECK(error.find("0xC0000005") != std::string::npos);
+      CHECK(ms < kTimeoutMs);
+    } else {
+      CHECK(error.find("parou de responder") != std::string::npos);
+      CHECK(ms >= kTimeoutMs - 50);
+      CHECK(ms < kTimeoutMs + 5000);
+    }
+    // O processo acabou (o travado foi encerrado) e o efeito não volta.
+    CHECK(waitOfxHosts(0));
+    const std::string lost = error;
+    frame.time = 1;
+    CHECK_FALSE(c->render(frame, &in, nullptr, &out, &error));
+    CHECK(error == lost);
+  }
+
+  // O NAAR continua: o mesmo plugin no processo, antes do quadro da falha, e
+  // uma cadeia isolada nova.
+  EffectRef ok = test::ofxEffect(test::kOfxCrash);
+  ok.params = {{"quadro", {1000.0}, ""}};
+  REQUIRE(render(*chain(host, EffectHost::Context::Filter, {ok}, 320, 180), 5, &in, nullptr, &out));
+  REQUIRE(render(*chain(host, EffectHost::Context::Filter, {isolated(ok)}, 320, 180), 5, &in,
+                 nullptr, &out));
+  CHECK(test::readOfxMarks(out, 16).frame == 5);
+  CHECK(waitOfxHosts(0));
+
+  // Sem o naar-ofxhost.exe: a cadeia não abre e diz por quê.
+  ofx::IsolationOptions none = isolation();
+  none.exe = std::filesystem::path(NAAR_OFXHOST_EXE_PATH).parent_path() / "nao-existe.exe";
+  ofx::Host missing;
+  missing.setIsolation(none);
+  EffectHost::Setup s;
+  const EffectRef e = isolated(test::ofxEffect(test::kOfxFilter));
+  s.effects = std::span<const EffectRef>(&e, 1);
+  CHECK(missing.create(s, &error) == nullptr);
+  CHECK(error.find("nao-existe.exe") != std::string::npos);
 }

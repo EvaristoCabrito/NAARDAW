@@ -45,6 +45,7 @@ video::EffectRef effectRef(const model::OfxSlot& slot, const model::Clip& clip) 
   e.versionMajor = slot.versionMajor;
   e.path = slot.path;
   e.general = slot.general;
+  e.isolated = slot.isolated;
   for (const model::OfxParamValue& p : slot.params) {
     e.params.push_back({p.name, p.numbers, p.text});
   }

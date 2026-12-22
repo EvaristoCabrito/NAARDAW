@@ -265,7 +265,7 @@ TEST_CASE("varredura: OFX com Describe no naar-scan; o que cai vai para o bloque
     CHECK(good->format == plugins::PluginFormat::Ofx);
     CHECK(good->status == scanner::ModuleStatus::Ok);
     CHECK(good->plugins.empty());  // nada para o áudio
-    REQUIRE(good->effects.size() == 5);
+    REQUIRE(good->effects.size() == 6);
     const ofx::PluginInfo* filter = nullptr;
     for (const ofx::PluginInfo& e : good->effects) {
       if (e.id == test::kOfxFilter) {

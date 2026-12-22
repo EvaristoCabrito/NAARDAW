@@ -92,15 +92,7 @@ class PlugHost {
 };
 
 bool PlugHost::open(const std::wstring& base) {
-  const std::wstring pipe = pipeName(base);
-  for (int attempt = 0; attempt < 50; ++attempt) {
-    pipe_ = CreateFileW(pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                        FILE_FLAG_OVERLAPPED, nullptr);
-    if (pipe_ != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY) {
-      break;
-    }
-    WaitNamedPipeW(pipe.c_str(), 100);
-  }
+  pipe_ = connectToParent(base);
   if (pipe_ == INVALID_HANDLE_VALUE) {
     return false;
   }

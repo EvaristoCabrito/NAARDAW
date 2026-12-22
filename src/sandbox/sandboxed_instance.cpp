@@ -11,6 +11,7 @@
 
 #include "core/log.h"
 #include "platform/win/paths.h"
+#include "sandbox/child_process.h"
 #include "sandbox/pipe_io.h"
 #include "sandbox/protocol.h"
 
@@ -30,25 +31,6 @@ constexpr DWORD kLoadTimeoutMs = 15000;  // o mesmo limite da varredura
 constexpr DWORD kCallTimeoutMs = 5000;
 constexpr DWORD kEditorTimeoutMs = 10000;
 constexpr DWORD kQuitTimeoutMs = 2000;
-
-// Job que mata os plughosts se o NAAR fechar ou cair.
-HANDLE plughostJob() {
-  static HANDLE job = [] {
-    HANDLE j = CreateJobObjectW(nullptr, nullptr);
-    if (j != nullptr) {
-      JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-      info.BasicLimitInformation.LimitFlags =
-          JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-      SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, sizeof(info));
-    }
-    return j;
-  }();
-  return job;
-}
-
-std::wstring quote(const std::wstring& s) {
-  return L"\"" + s + L"\"";
-}
 
 std::int64_t qpcFrequency() {
   static const std::int64_t f = [] {
@@ -199,61 +181,19 @@ bool SandboxedInstance::start(const std::filesystem::path& exe, std::string* err
   if (timer_ == nullptr) {
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
   }
-  pipe_ =
-      CreateNamedPipeW(pipeName(base).c_str(),
-                       PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                       1, 1 << 16, 1 << 16, 0, nullptr);
-  if (shared_ == nullptr || go_ == nullptr || done_ == nullptr || timer_ == nullptr ||
-      pipe_ == INVALID_HANDLE_VALUE) {
+  if (shared_ == nullptr || go_ == nullptr || done_ == nullptr || timer_ == nullptr) {
     *error = std::format("não foi possível criar a comunicação com o processo isolado ({})",
                          GetLastError());
     return false;
   }
   std::memset(static_cast<void*>(shared_), 0, sizeof(AudioShared));
 
-  OVERLAPPED ov{};
-  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  const BOOL connected = ConnectNamedPipe(pipe_, &ov);
-  const DWORD connectError = connected != FALSE ? ERROR_SUCCESS : GetLastError();
-
-  std::wstring cmd = quote(exe.wstring()) + L" --name " + quote(base);
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
-  PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
-    *error = std::format("não foi possível abrir {} ({})",
-                         platform::toUtf8(exe.filename().wstring()), GetLastError());
-    CancelIoEx(pipe_, &ov);
-    CloseHandle(ov.hEvent);
-    return false;
-  }
-  if (HANDLE job = plughostJob()) {
-    AssignProcessToJobObject(job, pi.hProcess);
-  }
-  ResumeThread(pi.hThread);
-  CloseHandle(pi.hThread);
-  process_ = pi.hProcess;
-  pid_ = pi.dwProcessId;
-
-  // Espera o plughost se conectar (ou cair antes disso).
-  bool ok = connectError == ERROR_PIPE_CONNECTED || connectError == ERROR_SUCCESS;
-  if (!ok && connectError == ERROR_IO_PENDING) {
-    HANDLE waits[2] = {ov.hEvent, process_};
-    const DWORD r = WaitForMultipleObjects(2, waits, FALSE, kConnectTimeoutMs);
-    if (r == WAIT_OBJECT_0) {
-      DWORD ignored = 0;
-      ok = GetOverlappedResult(pipe_, &ov, &ignored, FALSE) != FALSE;
-    } else {
-      CancelIoEx(pipe_, &ov);
-      DWORD ignored = 0;
-      GetOverlappedResult(pipe_, &ov, &ignored, TRUE);
-    }
-  }
-  CloseHandle(ov.hEvent);
-  if (!ok) {
-    *error = "o processo isolado não se conectou";
+  Child child;
+  const bool launched = launchChild(exe, base, kConnectTimeoutMs, &child, error);
+  pipe_ = child.pipe;
+  process_ = child.process;
+  pid_ = child.pid;
+  if (!launched) {
     return false;
   }
 
@@ -320,12 +260,8 @@ SandboxedInstance::~SandboxedInstance() {
 }
 
 std::uint32_t SandboxedInstance::lostCode() const noexcept {
-  DWORD code = 0;
-  if (process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0 &&
-      GetExitCodeProcess(process_, &code) && code >= 0xC0000000u) {
-    return code;  // exceção não tratada no plughost
-  }
-  return plugins::kCrashProcessLost;
+  const std::uint32_t code = crashExitCode(process_);  // exceção não tratada no plughost
+  return code != 0 ? code : plugins::kCrashProcessLost;
 }
 
 bool SandboxedInstance::call(Op op, const Writer& request, std::vector<std::uint8_t>* reply,

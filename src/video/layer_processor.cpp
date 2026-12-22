@@ -52,7 +52,7 @@ std::uint64_t mixEffect(std::uint64_t h, const EffectRef& e) {
   for (const ParamCurve& c : e.curves) {
     h = mixCurve(mix(mixS(h, c.name), static_cast<std::uint64_t>(c.component)), c.points);
   }
-  h = mix(h, e.general ? 1 : 0);
+  h = mix(mix(h, e.general ? 1 : 0), e.isolated ? 1 : 0);
   for (const EffectInput& i : e.inputs) {
     h = mix(mixS(h, i.clip), static_cast<std::uint64_t>(i.track));
   }

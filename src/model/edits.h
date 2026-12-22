@@ -180,6 +180,8 @@ void moveOfxEffect(Transaction& tx, Id clip, Id slot, std::size_t newIndex);
 void setOfxBypass(Transaction& tx, Id clip, Id slot, bool bypass);
 // Contexto geral do efeito e as trilhas das entradas extras (etapa 9).
 void setOfxInputs(Transaction& tx, Id clip, Id slot, bool general, std::vector<OfxInput> inputs);
+// O efeito roda num processo à parte (etapa 9).
+void setOfxIsolated(Transaction& tx, Id clip, Id slot, bool isolated);
 void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value);
 // Volta o parâmetro ao padrão do plugin.
 void resetOfxParam(Transaction& tx, Id clip, Id slot, const std::string& name);

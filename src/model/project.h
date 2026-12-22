@@ -187,6 +187,9 @@ struct OfxSlot {
   // principal; as outras entradas, para as trilhas ligadas.
   bool general = false;
   std::vector<OfxInput> inputs;
+  // Roda num processo à parte (naar-ofxhost.exe, etapa 9): se o plugin cair
+  // ou travar, só a camada fica sem o efeito.
+  bool isolated = false;
 
   const OfxParamValue* param(const std::string& paramName) const noexcept;
   friend bool operator==(const OfxSlot&, const OfxSlot&) = default;

@@ -44,10 +44,13 @@ TEST_CASE("versão: os créditos dizem NAAR DAW by Unlimited Data Games") {
                                          std::to_string(NAAR_VERSION_PATCH));
 }
 
-TEST_CASE("versão: naar.exe, naar-scan.exe e naar-plughost.exe trazem nome, empresa e versão") {
-  const char* exes[] = {NAAR_EXE_PATH, NAAR_SCAN_EXE_PATH, NAAR_PLUGHOST_EXE_PATH};
-  const char* names[] = {"naar.exe", "naar-scan.exe", "naar-plughost.exe"};
-  for (int i = 0; i < 3; ++i) {
+TEST_CASE(
+    "versão: naar.exe, naar-scan.exe, naar-plughost.exe e naar-ofxhost.exe trazem nome, "
+    "empresa e versão") {
+  const char* exes[] = {NAAR_EXE_PATH, NAAR_SCAN_EXE_PATH, NAAR_PLUGHOST_EXE_PATH,
+                        NAAR_OFXHOST_EXE_PATH};
+  const char* names[] = {"naar.exe", "naar-scan.exe", "naar-plughost.exe", "naar-ofxhost.exe"};
+  for (int i = 0; i < 4; ++i) {
     CAPTURE(names[i]);
     CHECK(versionString(exes[i], L"ProductName") == NAAR_PRODUCT_NAME);
     CHECK(versionString(exes[i], L"CompanyName") == NAAR_COMPANY_NAME);

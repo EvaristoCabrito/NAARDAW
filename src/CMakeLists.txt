@@ -19,7 +19,7 @@ endif()
 configure_file(core/naar_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/naar_version.h @ONLY)
 
 # Informações de versão de um executável: 1 naar.exe, 2 naar-scan.exe,
-# 3 naar-plughost.exe (app/version_info.rc).
+# 3 naar-plughost.exe, 4 naar-ofxhost.exe (app/version_info.rc).
 function(naar_version_info target kind)
   target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app/version_info.rc)
   target_compile_definitions(${target} PRIVATE NAAR_RC_FILE=${kind})
@@ -62,6 +62,14 @@ add_library(naar_platform STATIC
 target_link_libraries(naar_platform PUBLIC naar_core d3d11 dxgi shell32 ole32 avrt dbghelp winmm
   ksuser cfgmgr32 delayimp)
 naar_target_defaults(naar_platform)
+
+# --- ipc: processos isolados (pipe de controle, abertura, mensagens) ---------
+add_library(naar_ipc STATIC
+  sandbox/wire.h
+  sandbox/pipe_io.h sandbox/pipe_io.cpp
+  sandbox/child_process.h sandbox/child_process.cpp)
+target_link_libraries(naar_ipc PUBLIC naar_core naar_platform)
+naar_target_defaults(naar_ipc)
 
 # --- plugins: IPluginInstance e host VST3 -----------------------------------
 # Com RTTI: os cabeçalhos do VST3 SDK podem usar dynamic_cast.
@@ -106,9 +114,8 @@ naar_target_defaults(naar_plugin_window)
 
 add_library(naar_sandbox STATIC
   sandbox/protocol.h
-  sandbox/pipe_io.h sandbox/pipe_io.cpp
   sandbox/sandboxed_instance.h sandbox/sandboxed_instance.cpp)
-target_link_libraries(naar_sandbox PUBLIC naar_plugins naar_platform)
+target_link_libraries(naar_sandbox PUBLIC naar_plugins naar_platform naar_ipc)
 naar_target_defaults(naar_sandbox)
 
 add_executable(naar-plughost sandbox/plughost_main.cpp app/naar.manifest)
@@ -159,10 +166,19 @@ add_library(naar_ofx STATIC
   ofx/plugin.h ofx/plugin.cpp
   ofx/suites.cpp
   ofx/gl.h ofx/gl.cpp ofx/overlay.h ofx/overlay.cpp
+  ofx/isolated_protocol.h ofx/isolated_protocol.cpp
+  ofx/isolated.h ofx/isolated.cpp
   ofx/host.h ofx/host.cpp)
 # Só os tipos de video/effects.h (cabeçalho): o naar-scan.exe não leva o vídeo.
-target_link_libraries(naar_ofx PUBLIC naar_core PRIVATE unofficial::openfx::OpenFx opengl32)
+target_link_libraries(naar_ofx PUBLIC naar_core naar_ipc
+  PRIVATE unofficial::openfx::OpenFx opengl32)
 naar_target_defaults(naar_ofx)
+
+# naar-ofxhost.exe: um efeito OFX isolado por processo (etapa 9).
+add_executable(naar-ofxhost ofx/ofxhost_main.cpp app/naar.manifest)
+target_link_libraries(naar-ofxhost PRIVATE naar_ofx naar_ipc naar_platform ole32)
+naar_target_defaults(naar-ofxhost)
+naar_version_info(naar-ofxhost 4)
 
 # --- render: exportação offline de áudio e vídeo (etapa 7) ------------------
 add_library(naar_render STATIC
@@ -220,8 +236,9 @@ add_executable(naar WIN32
   platform/win/main_window.h platform/win/main_window.cpp)
 target_link_libraries(naar PRIVATE naar_rtcheck naar_core naar_platform naar_ui naar_studio
   imgui::imgui dwmapi)
-# naar-scan.exe e naar-plughost.exe ficam ao lado de naar.exe (mesma pasta de saída).
-add_dependencies(naar naar-scan naar-plughost)
+# naar-scan.exe, naar-plughost.exe e naar-ofxhost.exe ficam ao lado de naar.exe
+# (mesma pasta de saída).
+add_dependencies(naar naar-scan naar-plughost naar-ofxhost)
 naar_version_info(naar 1)
 # dbghelp.dll só é carregada quando um minidump precisa ser gravado; avrt.dll
 # (MMCSS), winmm.dll (entradas MIDI) e ksuser.dll (Kernel Streaming) só quando

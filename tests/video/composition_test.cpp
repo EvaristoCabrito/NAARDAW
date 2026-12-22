@@ -717,3 +717,102 @@ TEST_CASE(
   }
   CHECK(checked == 1);
 }
+
+TEST_CASE(
+    "OFX isolado (etapa 9): o efeito que cai no naar-ofxhost.exe falha só a camada; o preview "
+    "segue e a exportação diz por quê") {
+  VideoSpec spec;
+  spec.fpsNum = 30;
+  spec.seconds = 3.0;
+  spec.flash = false;  // fundo preto
+  spec.audio = false;
+  const auto file = naartest::testVideo("ofx_1080p30.mp4", spec);
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / L"naar-ofx-isolado";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  naar::ui::Session s(dir, nullptr, {}, [] { return true; }, {});
+  s.setAutoProxies(false);
+  s.setGraphics(&naartest::gpu(), naartest::hardwareDecode());
+  naar::ofx::IsolationOptions isolation;
+  isolation.exe = std::filesystem::path(NAAR_OFXHOST_EXE_PATH);
+  isolation.renderTimeoutMs = 3000;
+  s.ofxHost().setIsolation(isolation);
+  naar::ui::EditorState e;
+  std::string error;
+  const auto imported = naar::ui::actions::importFiles(s, e, {file}, naar::model::kNoId, 0, &error);
+  REQUIRE_MESSAGE(!imported.empty(), error);
+  naar::model::Id clip = naar::model::kNoId;
+  for (const naar::model::Track& t : s.project().tracks) {
+    for (const naar::model::Clip& c : t.clips) {
+      if (c.kind == naar::model::ClipKind::Video) {
+        clip = c.id;
+      }
+    }
+  }
+  REQUIRE(clip != naar::model::kNoId);
+  // O plugin cai do quadro 10 em diante, isolado.
+  naar::model::Id fx = naar::model::kNoId;
+  REQUIRE(s.edit("queda", [&](naar::model::Transaction& tx) {
+    naar::model::OfxSlot crash = testSlot(naar::test::kOfxCrash);
+    crash.isolated = true;
+    crash.params = {{"quadro", {10.0}, ""}};
+    fx = naar::model::edits::addOfxEffect(tx, clip, 0, crash);
+  }));
+  s.tick();
+  REQUIRE(s.hasVideo());
+
+  Waker waker;
+  VideoPlayer& player = s.video();
+  const naar::Rational rate{30, 1};
+  {
+    const VideoPlayer::Picture pic = waitExact(player, waker, naar::framesToFlicks(5, rate));
+    REQUIRE(pic.exact);
+    CHECK(marksOf(readPixels(pic.frame->texture.Get()), 1080).frame == 5);
+  }
+  // Do quadro 10 em diante a camada não sai; o preview continua respondendo.
+  const auto t0 = Clock::now();
+  bool exact = false;
+  while (Clock::now() - t0 < std::chrono::seconds(2)) {
+    exact = exact || player.present(naar::framesToFlicks(12, rate), false).exact;
+    waker.wait(std::chrono::milliseconds(20));
+    s.tick();
+  }
+  CHECK_FALSE(exact);
+  CHECK(waitExact(player, waker, naar::framesToFlicks(6, rate)).exact);
+
+  // A exportação para no quadro da queda, com o erro do efeito.
+  naar::render::ExportJob job;
+  job.project = s.project();
+  job.settings.preset = naar::render::Preset::MasterProRes;
+  job.settings.output = dir / L"isolado.mov";
+  job.settings.start = 0;
+  job.settings.end = naar::kFlicksPerSecond / 2;
+  job.settings.tail = 0;
+  job.mediaOnline = [](naar::model::Id) { return true; };
+  job.device = naartest::gpu().device();
+  job.lock = naartest::gpu().multithread();
+  job.hardwareDecode = naartest::hardwareDecode();
+  job.effects = &s.ofxHost();
+  {
+    naar::render::Exporter ex;
+    REQUIRE_MESSAGE(ex.start(std::move(job), &error), error);
+    while (!ex.finished()) {
+      Sleep(20);
+    }
+    const naar::render::Exporter::Result r = ex.take();
+    CHECK_FALSE(r.ok);
+    CHECK(r.error.find("caiu") != std::string::npos);
+    CHECK(r.error.find(naar::test::kOfxCrash) != std::string::npos);
+  }
+
+  // Mudar o efeito abre um processo novo: com a queda adiada, o quadro 12 sai.
+  REQUIRE(s.edit("adia", [&](naar::model::Transaction& tx) {
+    naar::model::edits::setOfxParam(tx, clip, fx, {"quadro", {1000.0}, ""});
+  }));
+  s.tick();
+  {
+    const VideoPlayer::Picture pic = waitExact(player, waker, naar::framesToFlicks(12, rate));
+    REQUIRE(pic.exact);
+    CHECK(marksOf(readPixels(pic.frame->texture.Get()), 1080).frame == 12);
+  }
+}

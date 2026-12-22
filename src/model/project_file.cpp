@@ -228,6 +228,7 @@ class Writer {
       yyjson_mut_obj_add_strncpy(d, po, "text", v.text.data(), v.text.size());
     }
     yyjson_mut_obj_add_bool(d, so, "general", s.general);
+    yyjson_mut_obj_add_bool(d, so, "isolated", s.isolated);
     yyjson_mut_val* inputs = yyjson_mut_obj_add_arr(d, so, "inputs");
     for (const OfxInput& in : s.inputs) {
       yyjson_mut_val* io = yyjson_mut_arr_add_obj(d, inputs);
@@ -686,6 +687,7 @@ bool parseOfxSlot(Reader& r, yyjson_val* so, OfxSlot* out) {
   }
   if (r.format >= 6) {
     s.general = r.boolean(so, "general", sw);
+    s.isolated = r.boolean(so, "isolated", sw);
     if (yyjson_val* inputs = r.array(so, "inputs", sw)) {
       std::size_t i = 0;
       std::size_t n = 0;
@@ -1198,7 +1200,8 @@ bool parseProject(std::string_view json, const ParseOptions& options, Project* o
   //         trilhas ganham "input", "armed" e "monitor"; a automação, os
   //         modos de gravação.
   // 3 -> 4: clips de vídeo; fluxos ganham "width", "height" e "frameRate".
-  // 5 -> 6: slots OFX ganham "general" e "inputs" (contexto geral).
+  // 5 -> 6: slots OFX ganham "general" e "inputs" (contexto geral) e
+  //         "isolated" (processo à parte).
   r.format = format;
 
   Project p;

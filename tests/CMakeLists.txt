@@ -30,9 +30,10 @@ naar_target_defaults(naar_unit_tests)
 target_compile_definitions(naar_unit_tests PRIVATE
   NAAR_EXE_PATH="$<TARGET_FILE:naar>"
   NAAR_SCAN_EXE_PATH="$<TARGET_FILE:naar-scan>"
-  NAAR_PLUGHOST_EXE_PATH="$<TARGET_FILE:naar-plughost>")
+  NAAR_PLUGHOST_EXE_PATH="$<TARGET_FILE:naar-plughost>"
+  NAAR_OFXHOST_EXE_PATH="$<TARGET_FILE:naar-ofxhost>")
 target_link_libraries(naar_unit_tests PRIVATE version)
-add_dependencies(naar_unit_tests naar naar-scan naar-plughost)
+add_dependencies(naar_unit_tests naar naar-scan naar-plughost naar-ofxhost)
 add_test(NAME unit COMMAND naar_unit_tests --no-intro --duration=true)
 
 # --- Vídeo (etapa 6): decodificação, cache, preview e sincronia --------------
@@ -47,9 +48,10 @@ add_executable(naar_video_tests
 target_link_libraries(naar_video_tests PRIVATE naar_rtcheck naar_core naar_platform naar_audio
   naar_video naar_ofx naar_studio naar_testmedia naar_test_support doctest::doctest)
 target_compile_definitions(naar_video_tests PRIVATE
-  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>")
+  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>"
+  NAAR_OFXHOST_EXE_PATH="$<TARGET_FILE:naar-ofxhost>")
 naar_target_defaults(naar_video_tests)
-add_dependencies(naar_video_tests naar-ofx-test)
+add_dependencies(naar_video_tests naar-ofx-test naar-ofxhost)
 add_test(NAME video COMMAND naar_video_tests --no-intro --duration=true)
 set_tests_properties(video PROPERTIES RUN_SERIAL TRUE)
 
@@ -58,9 +60,10 @@ add_executable(naar_ofx_tests unit/main.cpp ofx/ofx_test.cpp)
 target_link_libraries(naar_ofx_tests PRIVATE naar_rtcheck naar_core naar_ofx naar_test_support
   doctest::doctest)
 target_compile_definitions(naar_ofx_tests PRIVATE
-  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>")
+  NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>"
+  NAAR_OFXHOST_EXE_PATH="$<TARGET_FILE:naar-ofxhost>")
 naar_target_defaults(naar_ofx_tests)
-add_dependencies(naar_ofx_tests naar-ofx-test)
+add_dependencies(naar_ofx_tests naar-ofx-test naar-ofxhost)
 add_test(NAME ofx COMMAND naar_ofx_tests --no-intro --duration=true)
 
 # --- Testes de integração: o naar.exe de verdade ----------------------------

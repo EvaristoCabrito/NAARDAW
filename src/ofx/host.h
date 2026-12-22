@@ -5,7 +5,9 @@
 // usuário (o plugin recebe InstanceChanged e pode mudar outros); o naar-scan
 // descreve os binários com describeBinary e guarda o resultado no cache.
 //
-// Um plugin OFX que trava derruba o app nesta versão (seção 8).
+// Um plugin OFX que cai ou trava derruba o app, a não ser que o efeito esteja
+// isolado (EffectRef::isolated, etapa 9): aí ele roda no naar-ofxhost.exe
+// (ofx/isolated.h).
 
 #include <cstdint>
 #include <filesystem>
@@ -23,6 +25,7 @@ namespace naar::ofx {
 
 class Binary;
 class Instance;
+class IsolatedEditor;
 class Overlay;
 
 // Evento do mouse num overlay.
@@ -119,7 +122,14 @@ std::vector<std::filesystem::path> findBinaries(std::span<const std::filesystem:
 bool describeBinary(const std::filesystem::path& file, std::vector<PluginInfo>* plugins,
                     std::string* error);
 
-// Instância para editar parâmetros fora da renderização.
+// Efeitos isolados: o executável e o limite de uma renderização.
+struct IsolationOptions {
+  std::filesystem::path exe;              // naar-ofxhost.exe
+  std::uint32_t renderTimeoutMs = 10000;  // mais que isso: o efeito travou
+};
+
+// Instância para editar parâmetros fora da renderização (no processo
+// isolado, se o efeito for isolado).
 class Editor {
  public:
   ~Editor();
@@ -153,12 +163,17 @@ class Editor {
   // O desenho do overlay mudou (o plugin pediu ou mudou um parâmetro).
   bool overlayChanged();
 
+  // Isolado: vazio enquanto o processo vive; senão, por que se perdeu.
+  bool isolated() const { return remote_ != nullptr; }
+  const std::string& lost() const;
+
  private:
   friend class Host;
   Editor() = default;
 
   std::shared_ptr<Binary> binary_;
   std::unique_ptr<Instance> instance_;
+  std::unique_ptr<IsolatedEditor> remote_;
   std::unique_ptr<Overlay> overlay_;
   bool overlayTried_ = false;
   std::string overlayError_;
@@ -167,10 +182,13 @@ class Editor {
 
 class Host final : public video::EffectHost {
  public:
-  Host();
+  Host();  // naar-ofxhost.exe ao lado do executável
   ~Host() override;
   Host(const Host&) = delete;
   Host& operator=(const Host&) = delete;
+
+  // Para as cadeias e os editores abertos depois.
+  void setIsolation(IsolationOptions isolation);
 
   std::unique_ptr<video::EffectChain> create(const Setup& setup, std::string* error) override;
   // Editor do efeito no contexto, com o quadro e a taxa da camada.
@@ -180,7 +198,10 @@ class Host final : public video::EffectHost {
  private:
   std::shared_ptr<Binary> binary(const std::string& path, std::string* error);
 
-  Mutex mutex_;
+  IsolationOptions isolation() const;
+
+  mutable Mutex mutex_;
+  IsolationOptions isolation_;
   // Os binários usados ficam abertos até o host acabar (Unload no fim).
   std::map<std::string, std::shared_ptr<Binary>> binaries_;
 };

@@ -13,6 +13,10 @@
 //                                converte e serializa
 //   net.naar.ofxtest.mix         contexto geral: Source * (1 - valor) +
 //                                Matte * valor (Matte vazia: transparente)
+//   net.naar.ofxtest.crash       filtro que copia a entrada até o quadro
+//                                "quadro"; dali em diante cai (acesso
+//                                inválido) ou trava, pela "falha": para o
+//                                isolamento (etapa 9)
 //
 // Compilado com NAAR_OFX_CRASH (naar-ofx-crash), cai no Describe.
 
@@ -32,7 +36,7 @@ namespace {
 constexpr int kBits = 16;
 constexpr int kBlock = 16;
 
-enum class Kind : std::uint8_t { Filter, Generator, Transition, Bytes, Mix };
+enum class Kind : std::uint8_t { Filter, Generator, Transition, Bytes, Mix, Crash };
 
 // Um pixel RGBA em float, convertido para o formato da imagem.
 template <typename T>
@@ -103,8 +107,13 @@ class TestEffect : public OFX::ImageEffect {
  public:
   TestEffect(OfxImageEffectHandle handle, Kind kind) : ImageEffect(handle), kind_(kind) {
     dst_ = fetchClip(kOfxImageEffectOutputClipName);
-    if (kind_ == Kind::Filter || kind_ == Kind::Bytes || kind_ == Kind::Mix) {
+    if (kind_ == Kind::Filter || kind_ == Kind::Bytes || kind_ == Kind::Mix ||
+        kind_ == Kind::Crash) {
       src_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
+    }
+    if (kind_ == Kind::Crash) {
+      crashFrame_ = fetchIntParam("quadro");
+      failure_ = fetchChoiceParam("falha");
     }
     if (kind_ == Kind::Mix) {
       matte_ = fetchClip("Matte");
@@ -125,6 +134,16 @@ class TestEffect : public OFX::ImageEffect {
   }
 
   void render(const OFX::RenderArguments& args) override {
+    if (crashFrame_ != nullptr && args.time >= crashFrame_->getValueAtTime(args.time)) {
+      int failure = 0;
+      failure_->getValueAtTime(args.time, failure);
+      if (failure == 0) {
+        *static_cast<volatile int*>(nullptr) = 1;  // cai
+      }
+      for (;;) {
+        Sleep(50);  // trava
+      }
+    }
     const std::unique_ptr<OFX::Image> dst(dst_->fetchImage(args.time));
     if (!dst) {
       OFX::throwSuiteStatusException(kOfxStatFailed);
@@ -188,6 +207,7 @@ class TestEffect : public OFX::ImageEffect {
         switch (kind_) {
           case Kind::Filter:
           case Kind::Bytes:
+          case Kind::Crash:
             p = read<T>(a, x, y, comps);
             if (invert) {
               for (int i = 0; i < 3; ++i) {
@@ -263,6 +283,8 @@ class TestEffect : public OFX::ImageEffect {
   OFX::DoubleParam* value_ = nullptr;
   OFX::DoubleParam* transition_ = nullptr;
   OFX::ChoiceParam* mode_ = nullptr;
+  OFX::IntParam* crashFrame_ = nullptr;
+  OFX::ChoiceParam* failure_ = nullptr;
   OFX::RGBAParam* colour_ = nullptr;
 };
 
@@ -362,6 +384,10 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
         desc.setLabels("NAAR Teste: Mistura", "NAAR Mistura", "NAAR Teste: Mistura");
         desc.addSupportedContext(OFX::eContextGeneral);
         break;
+      case Kind::Crash:
+        desc.setLabels("NAAR Teste: Queda", "NAAR Queda", "NAAR Teste: Queda");
+        desc.addSupportedContext(OFX::eContextFilter);
+        break;
     }
     desc.setPluginGrouping("NAAR");
     desc.setPluginDescription("Plugin de teste do NAAR: desenha o quadro e um valor em blocos.");
@@ -395,7 +421,7 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
       }
       c->setSupportsTiles(true);
     };
-    if (K == Kind::Filter || K == Kind::Bytes || K == Kind::Mix) {
+    if (K == Kind::Filter || K == Kind::Bytes || K == Kind::Mix || K == Kind::Crash) {
       components(desc.defineClip(kOfxImageEffectSimpleSourceClipName));
     }
     if (K == Kind::Mix) {
@@ -442,6 +468,22 @@ class Factory : public OFX::PluginFactoryHelper<Factory<K>> {
       centre->setAnimates(false);
       page->addChild(*centre);
     }
+    if (K == Kind::Crash) {
+      OFX::IntParamDescriptor* frame = desc.defineIntParam("quadro");
+      frame->setLabels("Quadro", "Quadro", "Quadro");
+      frame->setHint("O primeiro quadro em que o plugin falha.");
+      frame->setDefault(5);
+      frame->setRange(0, 1000000);
+      frame->setAnimates(false);
+      page->addChild(*frame);
+      OFX::ChoiceParamDescriptor* failure = desc.defineChoiceParam("falha");
+      failure->setLabels("Falha", "Falha", "Falha");
+      failure->appendOption("Cair");
+      failure->appendOption("Travar");
+      failure->setDefault(0);
+      failure->setAnimates(false);
+      page->addChild(*failure);
+    }
     if (K == Kind::Generator) {
       OFX::RGBAParamDescriptor* colour = desc.defineRGBAParam("cor");
       colour->setLabels("Cor", "Cor", "Cor");
@@ -466,11 +508,13 @@ void getPluginIDs(OFX::PluginFactoryArray& ids) {
   static Factory<Kind::Transition> transition("net.naar.ofxtest.transition", 1, 0);
   static Factory<Kind::Bytes> bytes("net.naar.ofxtest.bytes", 1, 0);
   static Factory<Kind::Mix> mix("net.naar.ofxtest.mix", 1, 0);
+  static Factory<Kind::Crash> crash("net.naar.ofxtest.crash", 1, 0);
   ids.push_back(&filter);
   ids.push_back(&generator);
   ids.push_back(&transition);
   ids.push_back(&bytes);
   ids.push_back(&mix);
+  ids.push_back(&crash);
 }
 
 }  // namespace OFX::Plugin

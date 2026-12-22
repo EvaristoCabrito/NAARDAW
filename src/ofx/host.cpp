@@ -15,6 +15,7 @@
 
 #include "core/log.h"
 #include "ofx/instance.h"
+#include "ofx/isolated.h"
 #include "ofx/overlay.h"
 #include "ofx/plugin.h"
 
@@ -187,33 +188,44 @@ Instance::Setup instanceSetup(video::EffectHost::Context context, int width, int
   return s;
 }
 
+using Frame = video::EffectChain::Frame;
+
+// Um efeito da cadeia: a instância aqui ou o processo isolado.
+struct Stage {
+  std::shared_ptr<Binary> binary;
+  std::unique_ptr<Instance> instance;  // antes do binário (ordem inversa na destruição)
+  std::unique_ptr<IsolatedStage> isolated;
+  std::uint64_t slot = 0;
+
+  bool render(const Frame& frame, const video::CpuImage* a, const video::CpuImage* b,
+              video::CpuImage* out, std::string* error,
+              std::span<const video::EffectInputImage> extras) const {
+    if (isolated != nullptr) {
+      Frame f = frame;
+      f.inputs = extras;
+      return isolated->render(f, a, b, out, error);
+    }
+    return instance->render(frame.time, frame.progress, a, b, out, error, extras);
+  }
+};
+
 // A cadeia de uma camada: os filtros em ordem, o gerador ou a transição.
 class Chain final : public video::EffectChain {
  public:
-  Chain(video::EffectHost::Context context, std::vector<std::shared_ptr<Binary>> binaries,
-        std::vector<std::unique_ptr<Instance>> instances, std::vector<std::uint64_t> slots)
-      : context_(context),
-        binaries_(std::move(binaries)),
-        instances_(std::move(instances)),
-        slots_(std::move(slots)) {}
-
-  ~Chain() override {
-    instances_.clear();  // antes dos binários
-  }
-  Chain(const Chain&) = delete;
-  Chain& operator=(const Chain&) = delete;
+  Chain(video::EffectHost::Context context, std::vector<Stage> stages)
+      : context_(context), stages_(std::move(stages)) {}
 
   bool render(const Frame& frame, const video::CpuImage* from, const video::CpuImage* to,
               video::CpuImage* out, std::string* error) override {
     switch (context_) {
       case video::EffectHost::Context::Generator:
-        return instances_.front()->render(frame.time, 0.0, nullptr, nullptr, out, error);
+        return stages_.front().render(frame, nullptr, nullptr, out, error, {});
       case video::EffectHost::Context::Transition:
         if (from == nullptr || to == nullptr) {
           *error = "transição sem as duas imagens";
           return false;
         }
-        return instances_.front()->render(frame.time, frame.progress, from, to, out, error);
+        return stages_.front().render(frame, from, to, out, error, {});
       case video::EffectHost::Context::Filter:
       case video::EffectHost::Context::General:
         break;
@@ -223,19 +235,19 @@ class Chain final : public video::EffectChain {
       return false;
     }
     const video::CpuImage* in = from;
-    for (std::size_t i = 0; i < instances_.size(); ++i) {
-      video::CpuImage* dst = i + 1 == instances_.size() ? out : &scratch_[i % 2];
+    for (std::size_t i = 0; i < stages_.size(); ++i) {
+      video::CpuImage* dst = i + 1 == stages_.size() ? out : &scratch_[i % 2];
       if (dst != out) {
         dst->resize(from->width, from->height);
       }
       // As entradas extras deste efeito (contexto geral).
       extras_.clear();
       for (const video::EffectInputImage& x : frame.inputs) {
-        if (x.slot == slots_[i]) {
+        if (x.slot == stages_[i].slot) {
           extras_.push_back(x);
         }
       }
-      if (!instances_[i]->render(frame.time, 0.0, in, nullptr, dst, error, extras_)) {
+      if (!stages_[i].render(frame, in, nullptr, dst, error, extras_)) {
         return false;
       }
       in = dst;
@@ -244,16 +256,18 @@ class Chain final : public video::EffectChain {
   }
 
   void purge() override {
-    for (const auto& i : instances_) {
-      i->purge();
+    for (const Stage& s : stages_) {
+      if (s.isolated != nullptr) {
+        s.isolated->purge();
+      } else {
+        s.instance->purge();
+      }
     }
   }
 
  private:
   video::EffectHost::Context context_;
-  std::vector<std::shared_ptr<Binary>> binaries_;
-  std::vector<std::unique_ptr<Instance>> instances_;
-  std::vector<std::uint64_t> slots_;  // o slot de cada instância
+  std::vector<Stage> stages_;
   video::CpuImage scratch_[2];
   std::vector<video::EffectInputImage> extras_;
 };
@@ -419,15 +433,23 @@ Editor::~Editor() {
   instance_.reset();  // antes do binário
 }
 
+const std::string& Editor::lost() const {
+  static const std::string kNone;
+  return remote_ != nullptr ? remote_->lost() : kNone;
+}
+
 int Editor::width() const {
-  return instance_->width();
+  return remote_ != nullptr ? remote_->width() : instance_->width();
 }
 
 int Editor::height() const {
-  return instance_->height();
+  return remote_ != nullptr ? remote_->height() : instance_->height();
 }
 
 bool Editor::hasOverlay() {
+  if (remote_ != nullptr) {
+    return remote_->hasOverlay(&overlayError_);
+  }
   if (!overlayTried_) {
     overlayTried_ = true;
     overlay_ = Overlay::create(instance_.get(), &overlayError_);
@@ -441,10 +463,16 @@ bool Editor::drawOverlay(double time, int w, int h, std::vector<std::uint8_t>* r
     *error = overlayError_.empty() ? "o plugin não tem overlay" : overlayError_;
     return false;
   }
+  if (remote_ != nullptr) {
+    return remote_->drawOverlay(time, w, h, rgba, error);
+  }
   return overlay_->draw({w, h, time}, rgba, error);
 }
 
 bool Editor::pen(PenEvent kind, double time, int w, int h, double x, double y) {
+  if (remote_ != nullptr) {
+    return remote_->pen(kind, time, w, h, x, y);
+  }
   if (!hasOverlay()) {
     return false;
   }
@@ -452,20 +480,31 @@ bool Editor::pen(PenEvent kind, double time, int w, int h, double x, double y) {
 }
 
 void Editor::focus(bool gain, double time, int w, int h) {
-  if (hasOverlay()) {
+  if (remote_ != nullptr) {
+    remote_->focus(gain, time, w, h);
+  } else if (hasOverlay()) {
     overlay_->focus(gain, {w, h, time});
   }
 }
 
 bool Editor::overlayChanged() {
+  if (remote_ != nullptr) {
+    return remote_->overlayChanged();
+  }
   return hasOverlay() && overlay_->takeRedraw();
 }
 
 std::vector<ParamInfo> Editor::params() const {
+  if (remote_ != nullptr) {
+    return remote_->params();
+  }
   return infosOf(instance_->params, context_);
 }
 
 std::vector<video::ParamSetting> Editor::set(const video::ParamSetting& value, double time) {
+  if (remote_ != nullptr) {
+    return remote_->set(value, time);
+  }
   if (Param* p = instance_->params.find(value.name)) {
     if (p->isText()) {
       p->setText(value.text);
@@ -481,6 +520,9 @@ std::vector<video::ParamSetting> Editor::set(const video::ParamSetting& value, d
 }
 
 std::vector<video::ParamSetting> Editor::press(const std::string& button, double time) {
+  if (remote_ != nullptr) {
+    return remote_->press(button, time);
+  }
   if (instance_->params.find(button) != nullptr) {
     instance_->changed(button, time);
     if (overlay_ != nullptr) {
@@ -491,13 +533,28 @@ std::vector<video::ParamSetting> Editor::press(const std::string& button, double
 }
 
 std::vector<video::ParamSetting> Editor::values() {
+  if (remote_ != nullptr) {
+    return remote_->values();
+  }
   instance_->sync();
   return changedValues(instance_->params);
 }
 
 // --- Host -------------------------------------------------------------------
 
-Host::Host() = default;
+Host::Host() {
+  isolation_.exe = defaultOfxHostExe();
+}
+
+void Host::setIsolation(IsolationOptions isolation) {
+  const std::lock_guard<Mutex> lock(mutex_);
+  isolation_ = std::move(isolation);
+}
+
+IsolationOptions Host::isolation() const {
+  const std::lock_guard<Mutex> lock(mutex_);
+  return isolation_;
+}
 
 Host::~Host() = default;
 
@@ -529,10 +586,20 @@ std::unique_ptr<video::EffectChain> Host::create(const Setup& setup, std::string
     width = setup.sourceWidth;
     height = setup.sourceHeight;
   }
-  std::vector<std::shared_ptr<Binary>> binaries;
-  std::vector<std::unique_ptr<Instance>> instances;
-  std::vector<std::uint64_t> slots;
+  std::vector<Stage> stages;
   for (const video::EffectRef& e : setup.effects) {
+    Stage st;
+    st.slot = e.slot;
+    if (e.isolated) {
+      Setup one = setup;
+      one.effects = std::span<const video::EffectRef>(&e, 1);
+      st.isolated = IsolatedStage::create(isolation(), one, error);
+      if (st.isolated == nullptr) {
+        return nullptr;
+      }
+      stages.push_back(std::move(st));
+      continue;
+    }
     // Um filtro da cadeia pode estar no contexto geral (EffectRef::general).
     const Context context =
         setup.context == Context::Filter && e.general ? Context::General : setup.context;
@@ -547,21 +614,30 @@ std::unique_ptr<video::EffectChain> Host::create(const Setup& setup, std::string
       *error = std::format("{} v{} não está em {}", e.pluginId, e.versionMajor, e.path);
       return nullptr;
     }
-    std::unique_ptr<Instance> i = Instance::create(p, is, e, error);
-    if (i == nullptr) {
+    st.instance = Instance::create(p, is, e, error);
+    if (st.instance == nullptr) {
       return nullptr;
     }
-    binaries.push_back(std::move(b));
-    instances.push_back(std::move(i));
-    slots.push_back(e.slot);
+    st.binary = std::move(b);
+    stages.push_back(std::move(st));
   }
-  return std::make_unique<Chain>(setup.context, std::move(binaries), std::move(instances),
-                                 std::move(slots));
+  return std::make_unique<Chain>(setup.context, std::move(stages));
 }
 
 std::unique_ptr<Editor> Host::edit(const video::EffectRef& effect, Context context, int width,
                                    int height, Rational rate, std::int64_t frames,
                                    std::string* error) {
+  if (effect.isolated) {
+    std::unique_ptr<IsolatedEditor> remote =
+        IsolatedEditor::create(isolation(), effect, context, width, height, rate, frames, error);
+    if (remote == nullptr) {
+      return nullptr;
+    }
+    std::unique_ptr<Editor> ed(new Editor);  // NOLINT: construtor privado
+    ed->context_ = context;
+    ed->remote_ = std::move(remote);
+    return ed;
+  }
   std::shared_ptr<Binary> b = binary(effect.path, error);
   if (b == nullptr) {
     return nullptr;

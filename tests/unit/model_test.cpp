@@ -1535,6 +1535,56 @@ TEST_CASE(
   CHECK(clipNamed(p, r.v.vclip)->video.effects[2].inputs.empty());
 }
 
+TEST_CASE("vídeo (etapa 9): efeito, gerador e transição isolados salvam, abrem e desfazem") {
+  RichVideo r = makeRichVideo();
+  Project& p = r.v.p;
+  UndoStack undo;
+  const Clip* before = clipNamed(p, r.v.vclip);
+  REQUIRE(!before->video.effects.empty());
+  const Id fx = before->video.effects[0].id;
+  CHECK_FALSE(before->video.effects[0].isolated);
+  {
+    Transaction tx(p, "isola");
+    edits::setOfxIsolated(tx, r.v.vclip, fx, true);
+    undo.push(tx.finish());
+  }
+  CHECK(clipNamed(p, r.v.vclip)->video.effects[0].isolated);
+
+  const SerializedProject s = serializeProject(p, "C:/proj");
+  REQUIRE(s.json.find("\"isolated\": true") != std::string::npos);
+  Project loaded;
+  std::string error;
+  REQUIRE_MESSAGE(parseWithStates(s, &loaded, &error), error);
+  CHECK(loaded == p);
+  CHECK(clipNamed(loaded, r.v.vclip)->video.effects[0].isolated);
+
+  // O formato 5 não tinha o isolamento: o efeito volta para o processo.
+  SerializedProject five = s;
+  five.json.replace(five.json.find("\"format\": 6"), 11, "\"format\": 5");
+  Project from5;
+  REQUIRE_MESSAGE(parseWithStates(five, &from5, &error), error);
+  CHECK_FALSE(clipNamed(from5, r.v.vclip)->video.effects[0].isolated);
+
+  REQUIRE(undo.undo(p));
+  CHECK_FALSE(clipNamed(p, r.v.vclip)->video.effects[0].isolated);
+  REQUIRE(undo.redo(p));
+  CHECK(clipNamed(p, r.v.vclip)->video.effects[0].isolated);
+
+  // O mesmo para o gerador e a transição OFX (os slots do clip).
+  const Id genSlot = clipNamed(p, r.generator)->video.generator.id;
+  {
+    Transaction tx(p, "isola o gerador e a transição");
+    edits::setOfxIsolated(tx, r.generator, genSlot, true);
+    edits::setOfxIsolated(tx, r.v.vclip, r.transition, true);
+    tx.finish();
+  }
+  CHECK(clipNamed(p, r.generator)->video.generator.isolated);
+  CHECK(clipNamed(p, r.v.vclip)->video.transition.plugin.isolated);
+  Project again;
+  REQUIRE_MESSAGE(parseWithStates(serializeProject(p, "C:/proj"), &again, &error), error);
+  CHECK(again == p);
+}
+
 TEST_CASE("vídeo (etapa 8): copiar, duplicar e cortar dão ids novos aos efeitos e às faixas") {
   RichVideo r = makeRichVideo();
   Project& p = r.v.p;

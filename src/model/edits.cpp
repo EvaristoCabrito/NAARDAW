@@ -1290,6 +1290,14 @@ void setOfxInputs(Transaction& tx, Id clip, Id slot, bool general, std::vector<O
   }
 }
 
+void setOfxIsolated(Transaction& tx, Id clip, Id slot, bool isolated) {
+  if (Clip* c = videoClip(tx, clip)) {
+    if (OfxSlot* s = slotIn(*c, slot)) {
+      s->isolated = isolated;
+    }
+  }
+}
+
 void setOfxParam(Transaction& tx, Id clip, Id slot, OfxParamValue value) {
   Clip* c = videoClip(tx, clip);
   OfxSlot* s = c != nullptr ? slotIn(*c, slot) : nullptr;

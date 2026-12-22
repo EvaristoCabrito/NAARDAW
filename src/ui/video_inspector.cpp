@@ -902,10 +902,30 @@ void VideoInspector::overlay(Session& s, const model::Clip& c, float x, float y,
 
 void VideoInspector::slotParams(Session& s, const model::Clip& c, const model::OfxSlot& slot,
                                 Context context, const std::vector<ofx::PluginInfo>& effects) {
+  bool isolated = slot.isolated;
+  if (ImGui::Checkbox("Isolado", &isolated)) {
+    const Id clip = c.id;
+    const Id id = slot.id;
+    s.edit(isolated ? "Isolar o efeito" : "Efeito no processo do NAAR",
+           [&](model::Transaction& tx) { edits::setOfxIsolated(tx, clip, id, isolated); });
+    return;  // o slot mudou
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(
+        "O efeito roda num processo à parte (naar-ofxhost.exe): se o plugin cair "
+        "ou travar, só a camada fica sem ele.");
+  }
   Open& open = editorFor(s, c, slot, context);
   if (!open.error.empty()) {
     ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Plugin não carregou: %s",
                        open.error.c_str());
+  }
+  if (open.editor != nullptr && !open.editor->lost().empty()) {
+    ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", open.editor->lost().c_str());
+    if (ImGui::Button("Reabrir o editor")) {
+      open_.erase(slot.id);  // o próximo quadro abre outro processo
+      return;
+    }
   }
   if (open.editor != nullptr && context != Context::Transition && open.editor->hasOverlay()) {
     ImGui::Checkbox("Overlay no vídeo", &open.showOverlay);
