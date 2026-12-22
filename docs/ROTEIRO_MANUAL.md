@@ -215,7 +215,7 @@ Também sem teste à mão.
 - Plugins OFX com interface própria (overlay), OpenGL, CUDA ou contexto General: ficam para a etapa 9 ou não são suportados (D-094, D-097).
 
 
-## Etapa 9 — OFX por GPU, overlays e isolado; expressão por nota; ponte de 32 bits
+## Etapa 9 — OFX por GPU, overlays e isolado; LV2; expressão por nota; ponte de 32 bits
 
 Também sem teste à mão. Cada item entregue tem o seu teste de integração.
 
@@ -226,10 +226,12 @@ Também sem teste à mão. Cada item entregue tem o seu teste de integração.
 - Overlays OFX (D-104): teste `ofx`, casos "OFX: overlay do naar-ofx-test" e "terceiros: os overlays do openfx-misc"; teste `video`, caso "overlay OFX: o quadrado do filtro aparece no preview e o mouse o arrasta".
 - OFX isolado (D-105): teste `ofx`, casos "OFX isolado: os quatro contextos renderizam no naar-ofxhost.exe igual ao NAAR", "OFX isolado: o editor e o overlay" e "OFX isolado: o plugin que cai ou trava leva só o efeito"; teste `video`, caso "OFX isolado (etapa 9): o efeito que cai no naar-ofxhost.exe falha só a camada"; teste `unit`, caso "vídeo (etapa 9): efeito, gerador e transição isolados".
 - Note Expression do VST3 e modulação polifônica do CLAP (D-106): teste `plugins`, casos "Note Expression (etapa 9)", "modulação polifônica (etapa 9)" e "gravação MPE (etapa 9)"; teste `unit`, casos "expressão por nota e modulação polifônica (etapa 9)" e "editor de notas com o mouse (etapa 9)".
+- LV2 (D-108): teste `plugins`, casos "LV2 (etapa 9)", com o pacote de teste `naar-lv2-test.lv2` (`tests/plugins/lv2`): varredura pelo `naar-scan.exe` (inclusive numa pasta com acento, e o plugin que exige um recurso desconhecido fica de fora); parâmetros, latência e mudança de parâmetro no meio do bloco na amostra certa; MIDI e `time:Position` por átomos; estado das portas e do `state:interface`; troca de taxa com o mesmo estado; a interface `ui:WindowsUI` numa janela escondida (valores nos dois sentidos, idle e tamanho); o editor genérico com o mouse (ImGui sem janela); erro claro para recurso que falta; a queda que só marca o plugin; o mesmo som no `naar-plughost.exe`; e o instrumento tocando um clip MIDI pelo motor. Teste `unit`, caso "settings: ida e volta pelo JSON" (as pastas LV2).
 - Ponte de 32 bits (D-107): teste `plugins`, caso "ponte de 32 bits (etapa 9)": varredura pelo `naar-scan32.exe`, som igual ao do plugin de 64 bits no `naar-plughost32.exe`, isolamento travado e queda na sessão; teste `unit`, casos "time (etapa 9)" (as contas de 128 bits do x86) e "versão (etapa 9)".
 
 ### Não verificado
 
 - Plugins de 32 bits comerciais: o teste usa os plugins de teste do repositório, compilados para x86.
 - Os overlays e o OpenGL não rodam no CI (sem OpenGL); rodam na máquina de desenvolvimento.
-- LV2 (opcional) não entrou nesta etapa (D-108).
+- Plugins LV2 de terceiros: o teste usa o pacote de teste do repositório. Interfaces LV2 de outros toolkits (Gtk, Qt) não abrem; esses plugins usam o editor genérico (D-108).
+- A janela do editor genérico no inspetor (abrir com dois cliques, fechar, slot removido) não tem teste de clique; o desenho dos controles e a edição com o mouse têm.

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "model/project.h"
@@ -45,6 +46,10 @@ class InspectorView {
   void midiPanel(Session& s, const model::Track& t);
   void learnPopup(Session& s, const model::Track& t);
   void polyModPanel(Session& s, const model::Track& t);
+  // Janelas do editor genérico abertas (plugins sem interface própria).
+  void genericWindows(Session& s);
+  bool genericOpen(model::Id slot) const;
+  void toggleGeneric(model::Id slot, const std::string& name);
 
   std::array<char, 128> name_{};
   model::Id nameTrack_ = model::kNoId;
@@ -71,6 +76,7 @@ class InspectorView {
   std::size_t depthIndex_ = 0;
   float depth_ = 0.0f;
   VideoInspector video_;
+  std::vector<std::pair<model::Id, std::string>> generic_;  // slot e nome
 };
 
 }  // namespace naar::ui

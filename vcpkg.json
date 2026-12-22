@@ -20,6 +20,7 @@
           "features": [ "docking-experimental", "dx11-binding", "win32-binding" ]
         },
         "doctest",
+        "lilv",
         {
           "name": "ffmpeg",
           "default-features": false,

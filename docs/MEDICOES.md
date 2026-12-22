@@ -614,10 +614,12 @@ Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas
 
 | Critério | Como foi medido | Resultado | Situação |
 |---|---|---|---|
-| 1. Cada item entregue tem teste de integração próprio | Um ou mais casos por item, listados no [roteiro](ROTEIRO_MANUAL.md#etapa-9--ofx-por-gpu-overlays-e-isolado-expressão-por-nota-ponte-de-32-bits) | OFX por GPU (D-102), contexto geral (D-103), overlays (D-104), OFX isolado (D-105), Note Expression e modulação polifônica (D-106) e a ponte de 32 bits (D-107): todos com casos em `ofx`, `video`, `plugins` e `unit`. LV2 (opcional) não entrou (D-108) | ok |
+| 1. Cada item entregue tem teste de integração próprio | Um ou mais casos por item, listados no [roteiro](ROTEIRO_MANUAL.md#etapa-9--ofx-por-gpu-overlays-e-isolado-lv2-expressão-por-nota-ponte-de-32-bits) | OFX por GPU (D-102), contexto geral (D-103), overlays (D-104), OFX isolado (D-105), Note Expression e modulação polifônica (D-106), a ponte de 32 bits (D-107) e o LV2 pelo lilv (D-108): todos com casos em `ofx`, `video`, `plugins` e `unit` | ok |
 | 2. Nenhuma métrica da seção 12 piora mais que 10% | `tools/bench.ps1` contra a etapa 8 | Uma passou de 10% (a RAM do `audio32.naar`); é variação entre rodadas, explicada abaixo | ok |
 
 A ponte de 32 bits toca os plugins de teste compilados para x86 com o mesmo som dos de 64 bits: diferença 0 em todas as amostras, no VST3 e no CLAP.
+
+O LV2 (D-108) toca o pacote de teste no processo e no `naar-plughost.exe` com o mesmo som, aplica a mudança de parâmetro na amostra certa dentro do bloco e informa a latência da porta `lv2:latency`. O lilv e as bibliotecas dele ficam na `naar-lilv.dll` (179 712 bytes, Release), carregada só quando um plugin LV2 é usado. Ligadas direto, elas levariam o `naar.exe` a 3 296 256 bytes, +12,8% sobre a etapa 8. Com a DLL, o `naar.exe` fica em 3 142 144 bytes (+7,6% sobre a etapa 8, +2,6% sobre a medição da manhã, que não tinha o LV2).
 
 ### Benchmark (seção 12)
 
@@ -645,6 +647,31 @@ A ponte de 32 bits toca os plugins de teste compilados para x86 com o mesmo som 
 Piora acima de 10%:
 - **`audio32.naar`, RAM privada**: é variação entre rodadas do mesmo build. Na etapa 7, o mesmo projeto com o mesmo `naar.exe` mediu de 40,3 a 49,6 MB em rodadas seguidas, e as etapas 6 a 9 deram 40,6, 45,7, 40,3 e 46,3 MB. Três rodadas a mais do `audio32.naar` com o build desta etapa deram 45,7, 45,6 e 45,1 MB, dentro da mesma faixa. No caminho do áudio, só o `PluginEvent` cresceu (16 para 24 bytes, com a expressão por nota da D-106): 8 KB a mais por nó do grafo, nada perto de 6 MB.
 
+### LV2: o mesmo bench antes e depois (A/B)
+
+O LV2 entrou depois da medição acima. Nesse meio-tempo, os processos Python do usuário subiram para 13 a 18 núcleos ocupados, e um bench do build com LV2 contra a etapa 8 deu pioras em métricas que o LV2 não toca: o export do `export.naar` foi de 29 s para 49 a 84 s, e o `video1080.naar` perdeu quadros. Para separar a carga da máquina do efeito do LV2, o build sem LV2 (commit 8b8a839, mesmo `naar.exe` de 3 061 248 bytes medido acima, num worktree à parte) e o build com LV2 rodaram o `tools/bench.ps1` em seguida, sob a mesma carga. Bruto em `docs/medicoes/etapa9-lv2-antes.json` e `docs/medicoes/etapa9-lv2.json`; a próxima etapa compara com o `etapa9-lv2.json`.
+
+| Métrica | Sem LV2 | Com LV2 | Variação | Situação |
+|---|---|---|---|---|
+| Janela visível, mediana | 45,6 ms | 43,6 ms | −4,4% | ok |
+| Janela utilizável, mediana | 557,4 ms | 535,5 ms | −3,9% | ok |
+| RAM ao abrir | 47,1 MB | 47,1 MB | 0% | ok |
+| CPU parado (máquina) | 0,0024% | 0,0049% | +0,0025 ponto | ok; meta < 0,1% |
+| RAM privada parado | 61,2 MB | 61,2 MB | 0% | ok |
+| `naar.exe` | 3 061 248 bytes | 3 142 144 bytes | +2,6% | ok |
+| `naar-lilv.dll` | — | 179 712 bytes | nova | ok |
+| DLLs do FFmpeg | 9,4 MB | 9,4 MB | 0% | ok |
+| `audio32.naar`: carga p99 | 10,5% | 11,0% | +4,8% | os dois acima da meta de 10% com a máquina ocupada |
+| `audio32.naar`: CPU do processo | 17,2% de um núcleo | 17,7% de um núcleo | +3,3% | ok |
+| `audio32.naar`: RAM privada | 40,8 MB | 45,7 MB | +12,0% | variação entre rodadas (a mesma da etapa 7 e da medição acima) |
+| `plugins.naar`: carga p99 | 37,5% | 40,0% | +6,7% | ok |
+| `video1080.naar`: CPU, de 6 núcleos | 3,30% | 3,21% | −2,7% | ok |
+| `video4k.naar` a 1/2: CPU, de 6 núcleos | 1,01% | 0,98% | −3,0% | ok |
+| `audio32.naar` exportado em WAV | 7,99 s | 6,09 s | −23,8% | ok |
+| `export.naar` exportado em Web H.264 | 28,3 s | 28,7 s | +1,3% | ok |
+
+O LV2 só muda o tamanho: o `naar.exe` leva o código do host (portas, átomos, estado, interface), e o lilv fica na DLL, que nenhum dos projetos de bench carrega. A carga p99 do `audio32.naar` acima de 10% aparece nos dois builds e some com a máquina livre (4,5% na medição acima); o teste `integration.bench_audio32`, que confere a mesma meta em 10 s, falhou pelo mesmo motivo nas rodadas com a máquina ocupada (p99 de 12 a 13%, nenhum bloco atrasado) e passou na de manhã.
+
 ### Testes (Release)
 
 | Teste | Tempo |
@@ -665,7 +692,9 @@ Piora acima de 10%:
 | integration.export_speed | 31,2 s |
 | integration.export_player_windows | 11,1 s |
 | integration.export_player_vlc | pulado (sem VLC; roda no CI) |
-| plugins (com a Note Expression, a modulação polifônica e a ponte de 32 bits) | 96,0 s |
+| plugins (com a Note Expression, a modulação polifônica, a ponte de 32 bits e o LV2) | 91,1 s |
 | total | 332,7 s |
 
 Os testes rodam também em Debug (16 de 17, o do VLC pulado, 492 s). Os builds Release e Debug incluem o build x86 da ponte. O clang-tidy com avisos como erro passa limpo nos arquivos novos e alterados, e o clang-format em todos.
+
+Com o LV2, os builds Release e Debug passam limpos. Em Debug, o `plugins` passa inteiro (66 de 66 casos). Numa rodada com a máquina ocupada, dois casos do `naar-plughost.exe` com VST3 e CLAP falharam e passaram ao rodar de novo, sozinhos e com a suíte inteira. Em Release, com o build final, os 16 testes passam (o do VLC pulado), inclusive o `integration.bench_audio32`, que só falhou nas rodadas com a máquina mais ocupada (ver acima).

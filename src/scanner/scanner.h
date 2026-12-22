@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "platform/win/files.h"
 #include "scanner/plugin_cache.h"
 
 namespace naar::scanner {
@@ -30,6 +31,7 @@ struct ScanConfig {
   std::filesystem::path scanExe32;
   std::vector<std::filesystem::path> vst3Folders;
   std::vector<std::filesystem::path> clapFolders;
+  std::vector<std::filesystem::path> lv2Folders;
   std::vector<std::filesystem::path> ofxFolders;
   std::chrono::milliseconds timeout{15000};
 };
@@ -53,6 +55,18 @@ std::vector<std::filesystem::path> defaultClapFolders();
 // Arquivos .clap (no Windows, a própria DLL).
 std::vector<std::filesystem::path> findClapModules(
     const std::vector<std::filesystem::path>& folders);
+
+// %CommonProgramFiles%\LV2 e %APPDATA%\LV2, o LV2_PATH padrão do Windows. Só
+// 64 bits: a ponte de 32 bits não leva LV2 (D-108).
+std::vector<std::filesystem::path> defaultLv2Folders();
+
+// Pacotes .lv2 (pastas com manifest.ttl) direto dentro de cada pasta.
+std::vector<std::filesystem::path> findLv2Bundles(
+    const std::vector<std::filesystem::path>& folders);
+
+// Chave de um pacote LV2 no cache: a soma dos tamanhos e a data mais nova
+// dos arquivos do pacote (Turtle e DLLs), sem descer em subpastas.
+platform::FileStamp lv2BundleStamp(const std::filesystem::path& bundle);
 
 // %CommonProgramFiles%\OFX\Plugins e as pastas do OFX_PLUGIN_PATH.
 std::vector<std::filesystem::path> defaultOfxFolders();

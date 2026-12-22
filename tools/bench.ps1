@@ -154,6 +154,9 @@ $ffmpegDlls = Get-ChildItem (Join-Path $exeDir "*.dll") -File |
   Where-Object { $_.Name -match '^(avcodec|avformat|avutil|swresample|swscale)-\d+\.dll$' }
 if (-not $ffmpegDlls) { throw "DLLs do FFmpeg não encontradas ao lado de $Exe" }
 $ffmpegBytes = ($ffmpegDlls | Measure-Object Length -Sum).Sum
+# O lilv do host LV2 (etapa 9, D-108), carregado só quando um plugin LV2 é usado.
+$lilvDll = Join-Path $exeDir "naar-lilv.dll"
+$lilvBytes = if (Test-Path $lilvDll) { (Get-Item $lilvDll).Length } else { 0 }
 
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $os = Get-CimInstance Win32_OperatingSystem
@@ -177,6 +180,7 @@ $result = [ordered]@{
   idle_ram_private_mb       = [math]::Round([double]$idle.private_mb, 1)
   naar_exe_bytes            = (Get-Item $Exe).Length
   ffmpeg_dll_bytes          = [long]$ffmpegBytes
+  lilv_dll_bytes            = [long]$lilvBytes
 }
 foreach ($name in $projects.Keys) {
   $b = $projects[$name]
@@ -279,6 +283,7 @@ $metrics = @(
   @{ name = "idle_ram_private_mb"; floor = 2 },
   @{ name = "naar_exe_bytes"; floor = 16384 },
   @{ name = "ffmpeg_dll_bytes"; floor = 16384 },
+  @{ name = "lilv_dll_bytes"; floor = 16384 },
   @{ name = "audio32_load_p99_percent"; floor = 1 },
   @{ name = "audio32_cpu_percent_one_core"; floor = 2 },
   @{ name = "audio32_ram_private_mb"; floor = 2 },

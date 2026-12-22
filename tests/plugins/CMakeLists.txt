@@ -107,7 +107,35 @@ endfunction()
 naar_test_ofx(naar-ofx-test)
 naar_test_ofx(naar-ofx-crash NAAR_OFX_CRASH)
 
+# Pacote LV2 de teste (etapa 9):
+#   ${NAAR_TEST_LV2_DIR}/<config>/naar-lv2-test.lv2/{manifest.ttl, naar-lv2-test.ttl,
+#   naar-lv2-test.dll, naar-lv2-test-ui.dll}
+set(NAAR_TEST_LV2_DIR "${CMAKE_CURRENT_BINARY_DIR}/lv2" CACHE INTERNAL "")
+set(_lv2_bundle "${NAAR_TEST_LV2_DIR}/$<CONFIG>/naar-lv2-test.lv2")
+set(_lv2_ttl ${CMAKE_CURRENT_SOURCE_DIR}/lv2/manifest.ttl
+  ${CMAKE_CURRENT_SOURCE_DIR}/lv2/naar-lv2-test.ttl)
+add_library(naar-lv2-test MODULE naar_lv2_test.cpp)
+add_library(naar-lv2-test-ui MODULE naar_lv2_test_ui.cpp)
+foreach(_t naar-lv2-test naar-lv2-test-ui)
+  target_compile_definitions(${_t} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(${_t} PRIVATE /W3 /utf-8 /permissive-)
+  target_include_directories(${_t} SYSTEM PRIVATE
+    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+  set_target_properties(${_t} PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${_lv2_bundle}"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lv2-lib/$<CONFIG>"
+    FOLDER "tests/plugins")
+endforeach()
+target_link_libraries(naar-lv2-test-ui PRIVATE user32)
+# Os .ttl vão junto da DLL; mudar um deles recompila e copia de novo.
+set_property(SOURCE naar_lv2_test.cpp APPEND PROPERTY OBJECT_DEPENDS ${_lv2_ttl})
+add_custom_command(TARGET naar-lv2-test POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_lv2_ttl} "${_lv2_bundle}"
+  VERBATIM)
+
 add_custom_target(naar_test_plugins DEPENDS naar-ofx-test naar-ofx-crash
+  naar-lv2-test naar-lv2-test-ui
   naar-params naar-crash naar-hang naar-latency naar-nan naar-crash-scan naar-hang-scan
   naar-params-clap naar-crash-clap naar-hang-clap naar-latency-clap naar-nan-clap
   naar-crash-scan-clap naar-hang-scan-clap)
@@ -115,7 +143,8 @@ add_custom_target(naar_test_plugins DEPENDS naar-ofx-test naar-ofx-crash
 # --- Testes com os plugins: host, editor, motor, varredura e terceiros -------
 add_executable(naar_plugin_tests main.cpp test_support.h host_test.cpp clap_test.cpp scanner_test.cpp
   engine_test.cpp third_party_test.cpp sandbox_test.cpp record_test.cpp
-  automation_record_test.cpp export_test.cpp note_expression_test.cpp bridge32_test.cpp)
+  automation_record_test.cpp export_test.cpp note_expression_test.cpp bridge32_test.cpp
+  lv2_test.cpp)
 target_link_libraries(naar_plugin_tests PRIVATE
   naar_rtcheck naar_core naar_platform naar_plugins naar_scanner naar_audio naar_studio
   naar_test_support doctest::doctest)
@@ -123,6 +152,7 @@ target_compile_definitions(naar_plugin_tests PRIVATE
   NAAR_TEST_VST3_DIR="${NAAR_TEST_VST3_DIR}/$<CONFIG>"
   NAAR_TEST_CLAP_DIR="${NAAR_TEST_CLAP_DIR}/$<CONFIG>"
   NAAR_TEST_OFX_DIR="${NAAR_TEST_OFX_DIR}/$<CONFIG>"
+  NAAR_TEST_LV2_DIR="${NAAR_TEST_LV2_DIR}/$<CONFIG>"
   NAAR_SCAN_EXE="$<TARGET_FILE:naar-scan>"
   NAAR_PLUGHOST_EXE="$<TARGET_FILE:naar-plughost>")
 naar_target_defaults(naar_plugin_tests)
@@ -137,4 +167,9 @@ if(TARGET naar_bridge32)
 else()
   target_compile_definitions(naar_plugin_tests PRIVATE NAAR_HAS_BRIDGE32=0)
 endif()
+# A naar-lilv.dll (carga adiada) ao lado do executável dos testes.
+add_custom_command(TARGET naar_plugin_tests POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:naar_lilv_dll>
+          $<TARGET_FILE_DIR:naar_plugin_tests>
+  VERBATIM)
 add_test(NAME plugins COMMAND naar_plugin_tests --no-intro --duration=true)

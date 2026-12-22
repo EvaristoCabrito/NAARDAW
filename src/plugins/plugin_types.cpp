@@ -3,6 +3,9 @@
 #include "plugins/plugin_instance.h"
 #include "plugins/clap/clap_instance.h"
 #include "plugins/vst3/vst3_instance.h"
+#if NAAR_WITH_LV2
+#include "plugins/lv2/lv2_instance.h"
+#endif
 
 namespace naar::plugins {
 
@@ -62,6 +65,10 @@ std::unique_ptr<IPluginInstance> createPluginInstance(const PluginDescription& d
       return vst3::createInstance(description, error);
     case PluginFormat::Clap:
       return clap::createInstance(description, error);
+#if NAAR_WITH_LV2
+    case PluginFormat::Lv2:
+      return lv2::createInstance(description, error);
+#endif
     default:
       if (error != nullptr) {
         *error = std::string("Formato ainda não suportado: ") + formatName(description.format);

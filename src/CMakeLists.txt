@@ -90,6 +90,43 @@ target_include_directories(naar_plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(naar_plugins PUBLIC naar_core PRIVATE naar_vst3_hosting clap)
 naar_target_defaults(naar_plugins)
 
+# Host LV2 (etapa 9, via lilv): só no build de 64 bits. A ponte de 32 bits
+# não leva o lilv (D-108).
+if(NAAR_BRIDGE_ONLY)
+  target_compile_definitions(naar_plugins PUBLIC NAAR_WITH_LV2=0)
+else()
+  # lilv, sratom, sord, serd e zix: bibliotecas C estáticas do vcpkg, que só
+  # trazem pkg-config. Elas vão numa DLL própria, naar-lilv.dll, com as funções
+  # de naar_lilv.def, carregada só quando um plugin LV2 é usado (/DELAYLOAD):
+  # o naar.exe não leva os ~230 KB do lilv (seção 12).
+  set(_naar_vcpkg "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+  add_library(naar_lilv_dll SHARED plugins/lv2/naar_lilv_dll.cpp plugins/lv2/naar_lilv.def)
+  set_target_properties(naar_lilv_dll PROPERTIES OUTPUT_NAME naar-lilv)
+  foreach(_lib lilv-0 sratom-0 sord-0 serd-0 zix-0)
+    string(REPLACE "-" "_" _var "NAAR_LIB_${_lib}")
+    find_library(${_var}_RELEASE NAMES ${_lib} PATHS "${_naar_vcpkg}/lib"
+      NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_library(${_var}_DEBUG NAMES ${_lib} PATHS "${_naar_vcpkg}/debug/lib"
+      NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    target_link_libraries(naar_lilv_dll PRIVATE
+      "$<IF:$<CONFIG:Debug>,${${_var}_DEBUG},${${_var}_RELEASE}>")
+  endforeach()
+  target_link_options(naar_lilv_dll PRIVATE $<$<NOT:$<CONFIG:Debug>>:/OPT:REF /OPT:ICF>)
+  # Para o host: os cabeçalhos (lilv.h vira dllimport sem LILV_STATIC) e a DLL
+  # com carga adiada.
+  add_library(naar_lilv INTERFACE)
+  target_include_directories(naar_lilv SYSTEM INTERFACE "${_naar_vcpkg}/include/lilv-0"
+    "${_naar_vcpkg}/include")
+  target_link_libraries(naar_lilv INTERFACE naar_lilv_dll delayimp)
+  # LNK4199: um executável que liga naar_plugins sem chegar ao host LV2
+  # (naar-gen-media, testes de OFX) não importa nada da DLL; a carga adiada
+  # dele fica sem efeito, e o aviso não diz nada.
+  target_link_options(naar_lilv INTERFACE /DELAYLOAD:naar-lilv.dll /IGNORE:4199)
+  target_sources(naar_plugins PRIVATE plugins/lv2/lv2_instance.h plugins/lv2/lv2_instance.cpp)
+  target_link_libraries(naar_plugins PRIVATE naar_lilv)
+  target_compile_definitions(naar_plugins PUBLIC NAAR_WITH_LV2=1)
+endif()
+
 # Fontes do VST3 SDK que o SDK manda o host compilar (Module no Windows,
 # PlugProvider, MemoryStream). Código de terceiros: sem as regras do NAAR.
 add_library(naar_vst3_hosting STATIC ${NAAR_VST3_HOSTING_SOURCES})
@@ -107,7 +144,9 @@ target_link_libraries(naar_scanner PUBLIC naar_plugins naar_platform naar_ofx
   PRIVATE yyjson::yyjson)
 naar_target_defaults(naar_scanner)
 
-add_executable(naar-scan scanner/scan_main.cpp)
+# Com o manifesto do NAAR: página de código UTF-8, para o lilv abrir pacotes
+# LV2 em caminhos com acento.
+add_executable(naar-scan scanner/scan_main.cpp app/naar.manifest)
 target_link_libraries(naar-scan PRIVATE naar_scanner naar_plugins naar_platform)
 naar_target_defaults(naar-scan)
 naar_version_info(naar-scan 2)
@@ -231,6 +270,7 @@ add_library(naar_studio STATIC
   ui/mixer.h ui/mixer.cpp
   ui/note_editor.h ui/note_editor.cpp
   ui/inspector.h ui/inspector.cpp
+  ui/generic_editor.h ui/generic_editor.cpp
   ui/browser.h ui/browser.cpp
   ui/transport_bar.h ui/transport_bar.cpp
   ui/video_preview.h ui/video_preview.cpp

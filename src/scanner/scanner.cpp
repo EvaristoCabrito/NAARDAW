@@ -138,6 +138,55 @@ std::vector<fs::path> findClapModules(const std::vector<fs::path>& folders) {
   return modules;
 }
 
+std::vector<fs::path> defaultLv2Folders() {
+  std::vector<fs::path> folders;
+  for (const KNOWNFOLDERID& id : {FOLDERID_ProgramFilesCommon, FOLDERID_RoamingAppData}) {
+    PWSTR known = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &known))) {
+      folders.push_back(fs::path(known) / L"LV2");
+    }
+    CoTaskMemFree(known);
+  }
+  return folders;
+}
+
+std::vector<fs::path> findLv2Bundles(const std::vector<fs::path>& folders) {
+  std::vector<fs::path> bundles;
+  for (const fs::path& folder : folders) {
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) {
+      continue;
+    }
+    for (auto it =
+             fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      if (hasExtension(it->path(), L".lv2") && it->is_directory(ec) &&
+          fs::is_regular_file(it->path() / L"manifest.ttl", ec)) {
+        bundles.push_back(it->path());
+      }
+    }
+  }
+  std::sort(bundles.begin(), bundles.end());
+  bundles.erase(std::unique(bundles.begin(), bundles.end()), bundles.end());
+  return bundles;
+}
+
+platform::FileStamp lv2BundleStamp(const fs::path& bundle) {
+  platform::FileStamp stamp;
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(bundle, ec); !ec && it != fs::directory_iterator();
+       it.increment(ec)) {
+    if (!it->is_regular_file(ec)) {
+      continue;
+    }
+    const platform::FileStamp f = platform::fileStamp(it->path());
+    stamp.size += f.size;
+    stamp.writeTime = std::max(stamp.writeTime, f.writeTime);
+    stamp.exists = stamp.exists || f.exists;
+  }
+  return stamp;
+}
+
 fs::path vst3Binary(const fs::path& module) {
   return plugins::moduleBinary(plugins::PluginFormat::Vst3, module);
 }
@@ -155,6 +204,7 @@ ScanResult scanOutOfProcess(const fs::path& scanExe, const fs::path& module,
   const fs::path outFile =
       fs::path(tempDir) / std::format(L"naar-scan-{}-{}.json", GetCurrentProcessId(), ++counter);
   const wchar_t* flag = format == plugins::PluginFormat::Clap  ? L" --clap "
+                        : format == plugins::PluginFormat::Lv2 ? L" --lv2 "
                         : format == plugins::PluginFormat::Ofx ? L" --ofx "
                                                                : L" --vst3 ";
   std::wstring cmd = quote(scanExe.wstring()) + flag + quote(module.wstring()) + L" --out " +
@@ -292,7 +342,7 @@ void Scanner::scanNow(bool rescanAll) {
 
 void Scanner::run(bool rescanAll) {
   const auto t0 = std::chrono::steady_clock::now();
-  // VST3 e CLAP na mesma lista; o formato vai junto de cada módulo.
+  // VST3, CLAP, LV2 e OFX na mesma lista; o formato vai junto de cada módulo.
   struct Found {
     fs::path module;
     plugins::PluginFormat format;
@@ -303,6 +353,9 @@ void Scanner::run(bool rescanAll) {
   }
   for (fs::path& m : findClapModules(config_.clapFolders)) {
     modules.push_back({std::move(m), plugins::PluginFormat::Clap});
+  }
+  for (fs::path& m : findLv2Bundles(config_.lv2Folders)) {
+    modules.push_back({std::move(m), plugins::PluginFormat::Lv2});
   }
   for (fs::path& m : ofx::findBinaries(config_.ofxFolders)) {
     modules.push_back({std::move(m), plugins::PluginFormat::Ofx});
@@ -321,10 +374,13 @@ void Scanner::run(bool rescanAll) {
   {
     std::lock_guard lock(mutex_);
     for (const Found& f : modules) {
+      const bool lv2 = f.format == plugins::PluginFormat::Lv2;
       const fs::path binary =
           f.format == plugins::PluginFormat::Vst3 ? vst3Binary(f.module) : f.module;
-      Work w{f.module, f.format, platform::toUtf8(f.module.wstring()), platform::fileStamp(binary),
-             f.format != plugins::PluginFormat::Ofx && plugins::isModule32(f.format, f.module)};
+      Work w{f.module, f.format, platform::toUtf8(f.module.wstring()),
+             lv2 ? lv2BundleStamp(f.module) : platform::fileStamp(binary),
+             f.format != plugins::PluginFormat::Ofx && !lv2 &&
+                 plugins::isModule32(f.format, f.module)};
       present.insert(w.path);
       const ModuleEntry* cached = cache_.find(w.path);
       if (!rescanAll && cached != nullptr && cached->size == w.stamp.size &&
@@ -337,7 +393,7 @@ void Scanner::run(bool rescanAll) {
     const std::size_t before = cache_.modules.size();
     std::erase_if(cache_.modules, [&](const ModuleEntry& e) {
       return (e.format == plugins::PluginFormat::Vst3 || e.format == plugins::PluginFormat::Clap ||
-              e.format == plugins::PluginFormat::Ofx) &&
+              e.format == plugins::PluginFormat::Lv2 || e.format == plugins::PluginFormat::Ofx) &&
              present.count(e.path) == 0;
     });
     if (cache_.modules.size() != before) {
@@ -347,7 +403,7 @@ void Scanner::run(bool rescanAll) {
   total_ = static_cast<std::uint32_t>(work.size());
   done_ = 0;
   if (!work.empty()) {
-    log::info("Varredura: {} de {} módulos VST3, CLAP e OFX novos ou alterados", work.size(),
+    log::info("Varredura: {} de {} módulos VST3, CLAP, LV2 e OFX novos ou alterados", work.size(),
               modules.size());
   }
 

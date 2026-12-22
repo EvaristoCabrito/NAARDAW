@@ -2,6 +2,7 @@
 //
 //   naar-scan.exe --vst3 <módulo> --out <arquivo.json>
 //   naar-scan.exe --clap <módulo> --out <arquivo.json>
+//   naar-scan.exe --lv2 <pacote .lv2> --out <arquivo.json>
 //   naar-scan.exe --ofx <binário .ofx> --out <arquivo.json>
 //
 // Saída: 0 = ok; 2 = o módulo não pôde ser lido; 3 = o plugin caiu (exceção
@@ -19,6 +20,9 @@
 #include "platform/win/files.h"
 #include "platform/win/paths.h"
 #include "plugins/clap/clap_instance.h"
+#if NAAR_WITH_LV2
+#include "plugins/lv2/lv2_instance.h"
+#endif
 #include "plugins/vst3/vst3_instance.h"
 #include "scanner/plugin_cache.h"
 
@@ -40,18 +44,21 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring out;
   bool clap = false;
   bool ofx = false;
+  bool lv2 = false;
   for (int i = 1; i + 1 < argc; ++i) {
     const std::wstring arg = argv[i];
-    if (arg == L"--vst3" || arg == L"--clap" || arg == L"--ofx") {
+    if (arg == L"--vst3" || arg == L"--clap" || arg == L"--ofx" || arg == L"--lv2") {
       clap = arg == L"--clap";
       ofx = arg == L"--ofx";
+      lv2 = arg == L"--lv2";
       module = argv[++i];
     } else if (arg == L"--out") {
       out = argv[++i];
     }
   }
   if (module.empty() || out.empty()) {
-    std::fputs("uso: naar-scan.exe --vst3|--clap|--ofx <modulo> --out <arquivo.json>\n", stderr);
+    std::fputs("uso: naar-scan.exe --vst3|--clap|--lv2|--ofx <modulo> --out <arquivo.json>\n",
+               stderr);
     return kExitUsage;
   }
 
@@ -72,8 +79,18 @@ int wmain(int argc, wchar_t** argv) {
   std::string error;
   std::uint32_t crash = 0;
   const std::string path = naar::platform::toUtf8(module);
-  const bool ok = clap ? naar::plugins::clap::describeModule(path, true, list, &error, &crash)
-                       : naar::plugins::vst3::describeModule(path, true, list, &error, &crash);
+  bool ok = false;
+  if (lv2) {
+#if NAAR_WITH_LV2
+    ok = naar::plugins::lv2::describeBundle(path, true, list, &error, &crash);
+#else
+    error = "LV2 não existe na ponte de 32 bits";
+#endif
+  } else if (clap) {
+    ok = naar::plugins::clap::describeModule(path, true, list, &error, &crash);
+  } else {
+    ok = naar::plugins::vst3::describeModule(path, true, list, &error, &crash);
+  }
   naar::platform::writeFileAtomic(out, naar::scanner::serializeDescriptions(list, error));
   const int code = ok ? kExitOk : (crash != 0 ? kExitCrashed : kExitFailed);
   if (crash != 0) {

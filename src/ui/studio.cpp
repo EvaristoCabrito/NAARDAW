@@ -130,6 +130,10 @@ void Studio::start(const StudioOptions& options) {
   for (const std::string& extra : settings_.extraClapFolders) {
     config.clapFolders.emplace_back(platform::fromUtf8Path(extra));
   }
+  config.lv2Folders = scanner::defaultLv2Folders();
+  for (const std::string& extra : settings_.extraLv2Folders) {
+    config.lv2Folders.emplace_back(platform::fromUtf8Path(extra));
+  }
   config.ofxFolders = scanner::defaultOfxFolders();
   scanner_ = std::make_unique<scanner::Scanner>(std::move(config));
   const bool cached = scanner_->loadCache();

@@ -108,6 +108,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   s.audio.blockSize = 128;
   s.extraVst3Folders = {"D:\\VST3 ç", "E:\\Plugins"};
   s.extraClapFolders = {"D:\\CLAP ã"};
+  s.extraLv2Folders = {"D:\\LV2 é", "E:\\Mais LV2"};
   s.audio.api = platform::AudioApi::KernelStreaming;
   s.disabledMidiInputs = {"Teclado ç", "Teclado ç (2)"};
   s.audio.input = platform::InputSource::Device;
@@ -128,6 +129,7 @@ TEST_CASE("settings: ida e volta pelo JSON") {
   CHECK(back.audio.blockSize == 128);
   CHECK(back.extraVst3Folders == s.extraVst3Folders);
   CHECK(back.extraClapFolders == s.extraClapFolders);
+  CHECK(back.extraLv2Folders == s.extraLv2Folders);
   CHECK(back.audio.api == platform::AudioApi::KernelStreaming);
   CHECK(back.disabledMidiInputs == s.disabledMidiInputs);
   CHECK(back.audio.input == platform::InputSource::Device);

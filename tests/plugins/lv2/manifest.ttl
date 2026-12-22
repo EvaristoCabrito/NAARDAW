@@ -1,0 +1,30 @@
+# Pacote LV2 de teste (etapa 9): quatro plugins numa DLL e a interface
+# ui:WindowsUI do instrumento noutra.
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+
+<urn:naar:test:lv2-gain>
+	a lv2:Plugin ;
+	lv2:binary <naar-lv2-test.dll> ;
+	rdfs:seeAlso <naar-lv2-test.ttl> .
+
+<urn:naar:test:lv2-synth>
+	a lv2:Plugin ;
+	lv2:binary <naar-lv2-test.dll> ;
+	rdfs:seeAlso <naar-lv2-test.ttl> .
+
+<urn:naar:test:lv2-needy>
+	a lv2:Plugin ;
+	lv2:binary <naar-lv2-test.dll> ;
+	rdfs:seeAlso <naar-lv2-test.ttl> .
+
+<urn:naar:test:lv2-crash>
+	a lv2:Plugin ;
+	lv2:binary <naar-lv2-test.dll> ;
+	rdfs:seeAlso <naar-lv2-test.ttl> .
+
+<urn:naar:test:lv2-synth#ui>
+	a ui:WindowsUI ;
+	ui:binary <naar-lv2-test-ui.dll> ;
+	rdfs:seeAlso <naar-lv2-test.ttl> .

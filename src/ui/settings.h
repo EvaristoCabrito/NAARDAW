@@ -20,6 +20,7 @@ struct Settings {
   // Pastas extras de CLAP, além de %CommonProgramFiles%\CLAP e
   // %LOCALAPPDATA%\Programs\Common\CLAP.
   std::vector<std::string> extraClapFolders;
+  std::vector<std::string> extraLv2Folders;
   // Entradas MIDI desligadas (ids de platform::listMidiInputs()). As outras
   // abrem com o áudio, inclusive as que forem ligadas depois.
   std::vector<std::string> disabledMidiInputs;

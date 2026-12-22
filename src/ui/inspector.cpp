@@ -11,6 +11,7 @@
 
 #include "platform/win/paths.h"
 #include "ui/edit_actions.h"
+#include "ui/generic_editor.h"
 #include "ui/live_control.h"
 
 namespace naar::ui {
@@ -87,6 +88,7 @@ bool curveCombo(const char* label, model::CurveShape* shape) {
 void InspectorView::draw(Session& s, EditorState& e,
                          const std::vector<plugins::PluginDescription>& plugins,
                          const std::vector<ofx::PluginInfo>& effects, bool* open) {
+  genericWindows(s);
   if (!ImGui::Begin("Inspetor", open)) {
     ImGui::End();
     return;
@@ -353,12 +355,19 @@ void InspectorView::insertsPanel(Session& s, const model::Track& t,
              [&](model::Transaction& tx) { edits::setPluginBypass(tx, id, sid, !on); });
     }
     ImGui::SameLine();
-    const bool open = s.editorOpen(sid);
+    // Sem interface própria, dois cliques abrem o editor genérico.
+    plugins::IPluginInstance* live = s.instance(sid);
+    const bool generic = live != nullptr && !live->hasEditor();
+    const bool open = generic ? genericOpen(sid) : s.editorOpen(sid);
     if (ImGui::Selectable(
             slot.name.c_str(), open, ImGuiSelectableFlags_AllowDoubleClick,
             ImVec2(ImGui::GetContentRegionAvail().x - 90.0f * ImGui::GetFontSize() / 16.0f, 0)) &&
         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      open ? s.closeEditor(sid) : s.openEditor(sid);
+      if (generic) {
+        toggleGeneric(sid, slot.name);
+      } else {
+        open ? s.closeEditor(sid) : s.openEditor(sid);
+      }
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("%s · %s%s\nDois cliques: editor · Botão direito: opções",
@@ -694,6 +703,42 @@ void InspectorView::midiPanel(Session& s, const model::Track& t) {
 
 // Modulação polifônica (etapa 9): a expressão de cada nota modula, só nela,
 // um parâmetro do instrumento que aceite isso (CLAP).
+bool InspectorView::genericOpen(model::Id slot) const {
+  return std::any_of(generic_.begin(), generic_.end(),
+                     [&](const auto& g) { return g.first == slot; });
+}
+
+void InspectorView::toggleGeneric(model::Id slot, const std::string& name) {
+  if (genericOpen(slot)) {
+    std::erase_if(generic_, [&](const auto& g) { return g.first == slot; });
+  } else {
+    generic_.emplace_back(slot, name);
+  }
+}
+
+void InspectorView::genericWindows(Session& s) {
+  // Fecha a janela de um slot que sumiu ou caiu.
+  std::erase_if(generic_, [&](const auto& g) { return s.instance(g.first) == nullptr; });
+  model::Id closed = model::kNoId;
+  for (const auto& [slot, name] : generic_) {
+    plugins::IPluginInstance* p = s.instance(slot);
+    bool open = true;
+    const std::string title = std::format("{} — parâmetros###generico{}", name, slot);
+    ImGui::SetNextWindowSize(ImVec2(360.0f * ImGui::GetFontSize() / 16.0f, 0.0f),
+                             ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoSavedSettings)) {
+      ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+      genericEditor(*p);
+      ImGui::PopItemWidth();
+    }
+    ImGui::End();
+    if (!open) {
+      closed = slot;
+    }
+  }
+  std::erase_if(generic_, [&](const auto& g) { return g.first == closed; });
+}
+
 void InspectorView::polyModPanel(Session& s, const model::Track& t) {
   bool header = false;
   for (const model::PluginSlot& slot : t.inserts) {
