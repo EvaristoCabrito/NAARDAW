@@ -427,7 +427,8 @@ TEST_CASE("LV2 (etapa 9): isolado no naar-plughost.exe, o mesmo som") {
   std::vector<float> got[2];
   plugins::IPluginInstance* both[2] = {local.get(), isolated.get()};
   for (int i = 0; i < 2; ++i) {
-    REQUIRE(both[i]->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+    // Offline: o bloco isolado espera a resposta (ver sandbox_test.cpp).
+    REQUIRE(both[i]->prepare(kRate, kBlock, plugins::ProcessMode::Offline));
     both[i]->setParam(paramId(*both[i], "Nível"), 0.6);
     Block b;
     for (int n = 0; n < 8; ++n) {

@@ -77,8 +77,10 @@ std::vector<std::pair<DWORD, bool>> plughost32Children() {
 }
 
 // Ganho 0,75 e 60 blocos com uma nota no bloco 10; devolve o canal esquerdo.
+// Offline: o bloco espera a resposta do plughost32, para uma máquina lenta não
+// calar um bloco pelo prazo do tempo real (ver sandbox_test.cpp).
 std::vector<float> playNote(plugins::IPluginInstance& p) {
-  REQUIRE(p.prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+  REQUIRE(p.prepare(kRate, kBlock, plugins::ProcessMode::Offline));
   p.setParam(p.paramInfo(0).id, 0.75);
   std::vector<plugins::PluginEvent> store(8);
   plugins::EventBuffer events{store.data(), 0, static_cast<std::uint32_t>(store.size())};

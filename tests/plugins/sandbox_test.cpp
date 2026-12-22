@@ -160,8 +160,14 @@ void checkEquivalent(const plugins::PluginDescription& d) {
     CHECK(iso->paramValue(iso->paramInfo(i).id) == local->paramValue(local->paramInfo(i).id));
   }
   CHECK(iso->hasEditor() == local->hasEditor());
-  REQUIRE(local->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
-  REQUIRE(iso->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+  // Offline: o mesmo caminho do tempo real, mas o bloco espera a resposta. Em
+  // tempo real, um bloco que passa de 2 períodos sai mudo e o seguinte nem vai
+  // ao plugin (de propósito, seção 6); numa máquina lenta (Debug no CI) isso
+  // atrasaria o som isolado em um bloco e a comparação amostra a amostra
+  // falharia sem defeito nenhum. O prazo do tempo real tem testes próprios
+  // ("critério 2, tocando").
+  REQUIRE(local->prepare(kRate, kBlock, plugins::ProcessMode::Offline));
+  REQUIRE(iso->prepare(kRate, kBlock, plugins::ProcessMode::Offline));
   CHECK(iso->latencySamples() == local->latencySamples());
   CHECK(iso->busLayout().outputs.size() == local->busLayout().outputs.size());
 
@@ -309,7 +315,9 @@ TEST_CASE("isolado: plugin que cai no plughost derruba só o próprio slot") {
   HANDLE process = nullptr;
   auto iso = isolatedWithProcess(vst3Description("naar-crash"), &process);
   iso->setParam(1, 0.005);  // cai no 5º bloco
-  REQUIRE(iso->prepare(kRate, kBlock, plugins::ProcessMode::Realtime));
+  // Offline: todo bloco chega ao plugin, que cai no 5º mesmo numa máquina lenta
+  // (em tempo real, blocos atrasados nem vão ao plugin).
+  REQUIRE(iso->prepare(kRate, kBlock, plugins::ProcessMode::Offline));
   Block b;
   for (int n = 0; n < 20; ++n) {
     b.run(*iso);
