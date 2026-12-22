@@ -346,7 +346,16 @@ class MainWindow {
     wc.lpfnWndProc = &MainWindow::wndProcThunk;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    // Ícone 1 do naar.exe (app/version_info.rc), nos tamanhos do sistema.
+    wc.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                             GetSystemMetrics(SM_CXICON),
+                                             GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON),
+                                               GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+    if (wc.hIcon == nullptr) {
+      wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    }
     wc.lpszClassName = kWindowClass;
     // Mesma cor do fundo do ImGui; o sistema apaga o pincel com a classe.
     wc.hbrBackground = CreateSolidBrush(RGB(20, 20, 23));

@@ -9,6 +9,11 @@
 #if NAAR_RC_FILE == 1
 #define NAAR_FILE_DESCRIPTION NAAR_PRODUCT_NAME
 #define NAAR_FILE_NAME "naar.exe"
+// Ícones (etapa 10, D-110; gerados por tools/make_icons.py). O de número 1 é o
+// do programa (Explorer, barra de tarefas, janela); o 2 é o dos projetos .naar
+// (DefaultIcon "naar.exe,1" na associação do instalador).
+1 ICON "naar.ico"
+2 ICON "naar_doc.ico"
 #elif NAAR_RC_FILE == 2
 #define NAAR_FILE_DESCRIPTION "NAAR DAW - varredura de plugins"
 #define NAAR_FILE_NAME "naar-scan.exe"
