@@ -6,7 +6,7 @@ Versão 1.0.0: as etapas 0 a 10 da especificação. Áudio multipista com plugin
 
 ## Instalar
 
-`naar-1.0.0-instalador.exe` instala só para o usuário, sem administrador, em `%LOCALAPPDATA%\Programs\NAAR`, com o atalho no menu Iniciar e a associação dos arquivos `.naar` (D-109). Para gerar o instalador a partir do build Release, com o [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado:
+`naar-1.0.0-instalador.exe` instala só para o usuário, sem administrador, em `%LOCALAPPDATA%\Programs\NAAR`, com o atalho no menu Iniciar e a associação dos arquivos `.naar` (D-109). O instalador publicado está em [Releases](https://github.com/EvaristoCabrito/NAARDAW/releases); o CI o gera e publica a partir da tag `v<versão>`, com o texto de `docs/versoes/<versão>.md`. Para gerar um a partir do build Release, com o [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado:
 
 ```powershell
 cmake --build --preset release --target naar_installer

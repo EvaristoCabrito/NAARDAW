@@ -932,6 +932,7 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Vão junto as licenças das bibliotecas do vcpkg (`share/<porta>/copyright`, menos as ferramentas de build `vcpkg-*`), na pasta `licencas`, e o manual curto (`docs/MANUAL.md`).
 - O teste instala em modo silencioso, confere arquivos, atalho, associação (pelo `AssocQueryString` do Windows), ícones e as DLLs que cada executável importa: tudo vem da pasta do programa ou do Windows, e a CRT nunca do Windows. Abre um projeto pelo comando registrado, desinstala e confere que nada ficou. Se o NAAR (ou outro programa com o `.naar`) já estiver instalado no usuário, o teste é pulado para não mexer nele.
 - A versão passa a 1.0.0 (D-064).
+- O instalador publicado sai do CI, na tag `v<versão>`: o job `publicar` pega o instalador que o `integration.installer` acabou de testar e cria a versão no GitHub com o SHA-256. Um instalador gerado numa máquina de desenvolvimento não é publicado: as DLLs do FFmpeg guardam o caminho da pasta em que foram compiladas, com o nome do usuário do Windows.
 
 ### D-110 · Ícones gerados por script
 

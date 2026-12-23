@@ -707,7 +707,7 @@ Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas
 
 | Critério | Como foi medido | Resultado | Situação |
 |---|---|---|---|
-| 1. Instalador abaixo de 40 MB; instala e desinstala sem deixar arquivos fora de `%LOCALAPPDATA%\NAAR` | Teste `integration.installer` (D-109) | 6 456 044 bytes (6,2 MB), com o FFmpeg, a CRT x64 e x86 e 18 licenças. Instala em `%LOCALAPPDATA%\Programs\NAAR` sem administrador; arquivos, atalho, associação do `.naar`, ícones e DLLs conferidos; o projeto abre pelo comando da associação; a desinstalação apaga a pasta, o atalho e as chaves | ok |
+| 1. Instalador abaixo de 40 MB; instala e desinstala sem deixar arquivos fora de `%LOCALAPPDATA%\NAAR` | Teste `integration.installer` (D-109) | 6 488 272 bytes (6,2 MB), com o FFmpeg, a CRT x64 e x86 e 18 licenças. Instala em `%LOCALAPPDATA%\Programs\NAAR` sem administrador; arquivos, atalho, associação do `.naar`, ícones e DLLs conferidos; o projeto abre pelo comando da associação; a desinstalação apaga a pasta, o atalho e as chaves | ok |
 | 2. Metas da seção 1 cumpridas e registradas | `tools/bench.ps1` (bruto em `docs/medicoes/etapa10.json`) | Tabela abaixo | ok com a máquina livre; ver o callback e o preview |
 | 3. 8 horas em loop (`plugins.naar` + `video1080.naar`) sem queda e com a RAM crescendo menos de 5% | `tools/soak.ps1` (D-112), registrado com 1 hora a pedido do usuário (bruto em `docs/medicoes/etapa10-soak.json`) | 1 hora, 5 minutos por projeto, 6 ciclos de cada (12 aberturas). Nenhuma queda de plugin, falta de disco nem NaN. RAM privada: +0,56% no pior projeto (`video1080.naar`: 2 523,6 → 2 537,7 MB entre o 2º e o 6º ciclo; `plugins.naar`: 2 940,4 → 2 927,3 MB). Vídeo: 102 669 quadros mostrados, 121 perdidos (0,12%) | ok, com 1 hora |
 
@@ -719,7 +719,7 @@ A memória privada do soak inclui as alocações do Direct3D do vídeo (o cache 
 
 | Métrica | Meta | Medido | Situação |
 |---|---|---|---|
-| Instalador | menor que 40 MB, com FFmpeg | 6,2 MB (6 456 044 bytes), com as 5 DLLs do FFmpeg | ok |
+| Instalador | menor que 40 MB, com FFmpeg | 6,2 MB (6 488 272 bytes), com as 5 DLLs do FFmpeg | ok |
 | Abertura até a janela utilizável, projeto vazio | menor que 1 s | 531 ms, mediana de 10 aberturas | ok |
 | CPU parado, projeto aberto | menor que 0,5% | 0,0024% da máquina (0,078% de um núcleo), 60 s | ok |
 | RAM, projeto vazio | menor que 150 MB | 47,2 MB ao abrir; 61,1 MB de memória privada parado | ok |
@@ -775,7 +775,7 @@ Com os ícones em PNG, a janela aparecia uns 10 ms depois da etapa 9 nas duas ro
 | Audacity | 3.7.8 | 1,11 s | não assenta (fica entre 3 e 8% de um núcleo parado) | 35,3 MB | 6,2% de um núcleo | 91,5 MB |
 | DaVinci Resolve | 21.0.3.7 | 10,4 s (de 3,5 a 46 s) | 85 s em 1 de 3 aberturas; nas outras, não assenta em 90 s | 2 763,5 MB | 12,3% de um núcleo | 5 079 MB |
 
-- O conjunto de trabalho não entra na tabela: o Windows apara o de uma janela minimizada, e as janelas do Audacity e do Resolve foram minimizadas em algumas aberturas (3,7 a 80 MB no mesmo Audacity). A memória privada não muda com isso.
+- O conjunto de trabalho não entra na tabela: ele variou de 3,7 a 80 MB entre aberturas do mesmo Audacity, e de 4,4 a 1 875 MB no Resolve. O Windows costuma aparar o de janelas minimizadas, o que explicaria a variação, mas isso não foi conferido. A memória privada do Audacity ficou estável (35,1 a 36,3 MB); a do Resolve deu 586 MB na abertura mais lenta e 2 764 e 2 772 MB nas outras duas.
 - O Audacity é só de áudio e o Resolve é de vídeo com áudio (Fairlight); o NAAR fica entre os dois em escopo, abre 3 vezes mais rápido que o Audacity e quase 30 vezes mais rápido que o Resolve, e parado gasta 60 vezes menos CPU que o Audacity e 120 vezes menos que o Resolve. O Audacity usa menos memória privada (35 MB contra 62 MB): o NAAR já abre o dispositivo de vídeo (D3D11) e o ImGui.
 - O Ableton Live não está instalado nesta máquina, e nenhum outro programa foi baixado para a comparação.
 - Na primeira tentativa, as janelas do Audacity e do Resolve foram fechadas à mão no meio da medição. O script passou a descartar e contar as aberturas em que o programa fecha antes do fim (nenhuma na rodada registrada).

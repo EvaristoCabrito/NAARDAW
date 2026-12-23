@@ -72,6 +72,14 @@ jobs:
       - name: Testes Release (unitários, plugins e integração)
         run: ctest --preset release
 
+      # O instalador que o integration.installer acabou de testar (D-109).
+      - name: Guardar o instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: build/msvc/tests/integration/installer-Release/naar-*-instalador.exe
+          if-no-files-found: error
+
       - name: Relatórios de falha dos testes
         if: failure()
         uses: actions/upload-artifact@v4
@@ -117,3 +125,31 @@ jobs:
           name: bench
           path: bench.json
           if-no-files-found: ignore
+
+  # Tag v<versão>: publica o instalador testado acima, com o texto de
+  # docs/versoes/<versão>.md (D-109).
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador
+          path: instalador
+
+      - name: Criar a versão no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          setup="naar-$version-instalador.exe"
+          cd instalador
+          test -f "$setup"
+          sha256sum "$setup" > "$setup.sha256"
+          gh release create "$GITHUB_REF_NAME" "$setup" "$setup.sha256" --verify-tag \
+            --title "NAAR DAW $version" --notes-file "../docs/versoes/$version.md"
