@@ -31,4 +31,14 @@ struct CpuUsage {
 };
 CpuUsage cpuUsageBetween(const ProcessSample& a, const ProcessSample& b);
 
+// Tempos do sistema inteiro (todos os programas), somados nos núcleos.
+struct SystemCpuSample {
+  std::uint64_t busy100ns = 0;
+  std::uint64_t total100ns = 0;
+};
+SystemCpuSample sampleSystemCpu();
+
+// Uso de CPU da máquina entre duas amostras, em % de todos os núcleos.
+double systemCpuPercentBetween(const SystemCpuSample& a, const SystemCpuSample& b);
+
 }  // namespace naar::platform

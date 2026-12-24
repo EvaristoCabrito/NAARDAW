@@ -101,6 +101,8 @@ jobs:
           cmake --preset tidy
           ./tools/lint.ps1
 
+      # O GitHub sorteia o processador da máquina: vale o benchmark mais novo da
+      # main feito no mesmo. Sem nenhum, o mais novo, só pelos tamanhos (D-114).
       - name: Último benchmark da main
         if: github.ref != 'refs/heads/main'
         continue-on-error: true
@@ -108,8 +110,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $run = gh run list --repo "${{ github.repository }}" --branch main --workflow ci.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId'
-          if ($run) { gh run download $run --repo "${{ github.repository }}" --name bench --dir bench-main }
+          $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
+          $runs = gh run list --repo "${{ github.repository }}" --branch main --workflow ci.yml --status success --limit 10 --json databaseId --jq '.[].databaseId'
+          $chosen = $null
+          foreach ($run in $runs) {
+            gh run download $run --repo "${{ github.repository }}" --name bench --dir "bench-runs/$run"
+            $json = "bench-runs/$run/bench.json"
+            if (-not (Test-Path $json)) { continue }
+            if (-not $chosen) { $chosen = $json }
+            if ((Get-Content $json -Raw | ConvertFrom-Json).machine_cpu -eq $cpu) { $chosen = $json; break }
+          }
+          if ($chosen) {
+            New-Item -ItemType Directory -Force bench-main | Out-Null
+            Copy-Item $chosen bench-main/bench.json
+            Write-Host "Referência: $chosen"
+          }
+          exit 0
 
       - name: Benchmark
         shell: pwsh

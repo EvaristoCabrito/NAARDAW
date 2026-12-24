@@ -43,6 +43,21 @@ foreach(key completed cycles project_opens video_presented_frames video_dropped_
   string(JSON ${key} GET "${json}" ${key})
 endforeach()
 string(JSON samples LENGTH "${json}" samples)
+# As amostras dizem quando os quadros se perderam: a soma delas não passa do
+# total (o que vem depois da última amostra só entra nele).
+set(sampled_presented 0)
+set(sampled_dropped 0)
+math(EXPR last_sample "${samples} - 1")
+foreach(i RANGE ${last_sample})
+  string(JSON n GET "${json}" samples ${i} video_presented_frames)
+  math(EXPR sampled_presented "${sampled_presented} + ${n}")
+  string(JSON n GET "${json}" samples ${i} video_dropped_frames)
+  math(EXPR sampled_dropped "${sampled_dropped} + ${n}")
+  string(JSON cpu GET "${json}" samples ${i} machine_cpu_percent)
+  if(cpu LESS 0 OR cpu GREATER 100)
+    message(FATAL_ERROR "amostra ${i} com a CPU da máquina em ${cpu}%")
+  endif()
+endforeach()
 message(STATUS "${cycles} ciclos, ${project_opens} aberturas, ${samples} amostras: "
                "${video_presented_frames} quadros (${video_dropped_frames} perdidos), "
                "RAM privada máx. ${max_private_mb} MB, crescimento ${ram_growth_percent}%")
@@ -54,6 +69,11 @@ if(project_opens LESS 5 OR samples LESS 20)
 endif()
 if(video_presented_frames LESS 100)
   message(FATAL_ERROR "o projeto de vídeo mostrou só ${video_presented_frames} quadros")
+endif()
+if(sampled_presented LESS 100 OR sampled_presented GREATER video_presented_frames OR
+   sampled_dropped GREATER video_dropped_frames)
+  message(FATAL_ERROR "as amostras somam ${sampled_presented} quadros e ${sampled_dropped} "
+                      "perdidos; o total diz ${video_presented_frames} e ${video_dropped_frames}")
 endif()
 if(NOT plugin_crashes EQUAL 0 OR NOT disk_underruns EQUAL 0 OR NOT nonfinite_blocks EQUAL 0)
   message(FATAL_ERROR "plugin caiu (${plugin_crashes}), faltou disco (${disk_underruns}) "

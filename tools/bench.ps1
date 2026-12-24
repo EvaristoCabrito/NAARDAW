@@ -277,6 +277,8 @@ if ($result.ffmpeg_dll_bytes -ge $FfmpegBudgetMb * 1MB) {
 
 # --- Comparação: piora acima de 10% bloqueia (seção 12) ---
 # Pisos de ruído: diferenças menores que estas não contam como piora.
+# Só os tamanhos se comparam entre processadores diferentes: o resto mede a
+# máquina tanto quanto o código (D-114).
 $metrics = @(
   @{ name = "window_shown_ms_median"; floor = 10 },
   @{ name = "startup_ms_median"; floor = 10 },
@@ -299,7 +301,12 @@ $metrics = @(
 if ($Baseline -ne "" -and (Test-Path $Baseline)) {
   $base = Get-Content $Baseline -Raw | ConvertFrom-Json
   Write-Host "Comparação com $Baseline"
+  $sameCpu = $base.machine_cpu -eq $result.machine_cpu
+  if (-not $sameCpu) {
+    Write-Host "Processador diferente ($($base.machine_cpu) -> $($result.machine_cpu)): só os tamanhos contam."
+  }
   foreach ($m in $metrics) {
+    if (-not $sameCpu -and $m.name -notlike "*_bytes") { continue }
     if ($null -eq $base.($m.name)) {
       Write-Host ("  --  {0,-28} sem valor anterior" -f $m.name)
       continue

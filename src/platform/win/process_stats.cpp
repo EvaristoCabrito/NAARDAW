@@ -71,4 +71,24 @@ CpuUsage cpuUsageBetween(const ProcessSample& a, const ProcessSample& b) {
   return usage;
 }
 
+SystemCpuSample sampleSystemCpu() {
+  SystemCpuSample s;
+  FILETIME idle{};
+  FILETIME kernel{};
+  FILETIME user{};
+  if (GetSystemTimes(&idle, &kernel, &user)) {
+    s.total100ns = toU64(kernel) + toU64(user);  // o tempo de núcleo inclui o ocioso
+    s.busy100ns = s.total100ns - toU64(idle);
+  }
+  return s;
+}
+
+double systemCpuPercentBetween(const SystemCpuSample& a, const SystemCpuSample& b) {
+  if (b.total100ns <= a.total100ns || b.busy100ns < a.busy100ns) {
+    return 0.0;
+  }
+  return 100.0 * static_cast<double>(b.busy100ns - a.busy100ns) /
+         static_cast<double>(b.total100ns - a.total100ns);
+}
+
 }  // namespace naar::platform

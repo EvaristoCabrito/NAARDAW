@@ -713,7 +713,19 @@ Build Release, mesma máquina de referência (Ryzen 9 5950X, 32 threads lógicas
 
 A rodada de 8 horas anterior, interrompida aos 56 minutos quando o aplicativo que a rodava fechou, ia sem queda e com +0,24%.
 
-Depois, em 23 e 24/12/2026, uma rodada de 8 horas com 10 minutos por projeto chegou a 6,84 horas e parou porque o computador foi desligado pelo menu Iniciar (bruto em `docs/medicoes/etapa10-soak-8h.json`, com `completed=false`). Até ali: 41 aberturas, nenhuma queda de plugin, falta de disco nem NaN. RAM privada: +1,11% no pior projeto (`video1080.naar`: 2 524,7 → 2 552,6 MB entre o 2º e o 20º ciclo; `plugins.naar`: 2 935,0 → 2 961,0 MB entre o 2º e o 21º, +0,89%). Ela subiu até o 7º ciclo de cada projeto, recuou e ficou estável dali em diante, sem crescimento contínuo. Vídeo: 685 329 quadros mostrados e 13 283 perdidos (1,9%), contra 0,12% na rodada de 1 hora. A causa não foi apurada: o computador estava em uso, e o registro só guarda o total, não o momento de cada perda.
+Depois, em 23 e 24/12/2026, uma rodada de 8 horas com 10 minutos por projeto chegou a 6,84 horas e parou porque o computador foi desligado pelo menu Iniciar (bruto em `docs/medicoes/etapa10-soak-8h.json`, com `completed=false`). Até ali: 41 aberturas, nenhuma queda de plugin, falta de disco nem NaN. RAM privada: +1,11% no pior projeto (`video1080.naar`: 2 524,7 → 2 552,6 MB entre o 2º e o 20º ciclo; `plugins.naar`: 2 935,0 → 2 961,0 MB entre o 2º e o 21º, +0,89%). Ela subiu até o 7º ciclo de cada projeto, recuou e ficou estável dali em diante, sem crescimento contínuo. Vídeo: 685 329 quadros mostrados e 13 283 perdidos (1,9%), contra 0,12% na rodada de 1 hora. O registro dessa rodada só guarda o total, não o momento de cada perda. As leituras feitas durante ela dão 0,7% até 1,6 h, 2,9% entre 1,6 e 4,8 h e 1,3% dali em diante: a perda vai e volta, não cresce com o tempo.
+
+Em 24/12/2026, o `video1080.naar` foi medido em trechos curtos, com o registro por amostra (D-114), na mesma máquina:
+
+| Condição | Quadros | Perdidos |
+|---|---|---|
+| Sem carga nossa, 1 min (CPU da máquina em 50%, por outros programas) | 3 486 | 42 (1,20%), 41 deles em duas rajadas de 13 e 28 |
+| 24 processos ocupando a CPU (99%), 40 s | 2 162 | 6 (0,28%) |
+| Outras três instâncias decodificando (decodificador da GPU em 99%), 40 s | 2 185 | 9 (0,41%) |
+| Duas instâncias lado a lado, 3 min (CPU em 32%): leitura antecipada de 8 quadros | 10 725 | 11 (0,10%) |
+| A outra, com 24 quadros | 10 338 | 10 (0,10%) |
+
+Com a máquina calma, sobram uns 6 quadros ao abrir o projeto (a primeira chamada ao decodificador da GPU leva de 65 a 99 ms) e 1 a cada volta do loop de 40 s, o que dá o 0,12% da rodada de 1 hora. CPU cheia, decodificador cheio e leitura antecipada maior não explicam o 1,9%: nenhum chegou perto dele. A diferença vem de rajadas curtas como as da primeira linha. A origem delas não foi identificada, porque não se repetiram com a cronometragem ligada.
 
 A memória privada do soak inclui as alocações do Direct3D do vídeo (o cache de quadros de 2 GB, como no `video1080_ram_private_mb` do bench). Ela fica no processo depois do primeiro projeto com vídeo, por isso o `plugins.naar` aparece com 2,9 GB no soak e 437 MB no bench, que abre um projeto por processo. O conjunto de trabalho ficou entre 110 e 210 MB.
 

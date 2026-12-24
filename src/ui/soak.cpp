@@ -36,6 +36,11 @@ struct Sample {
   std::string project;
   double privateMb = 0.0;
   double workingSetMb = 0.0;
+  // Desde a amostra anterior: os quadros da troca de projeto entram na
+  // primeira amostra do seguinte.
+  std::uint64_t videoPresented = 0;
+  std::uint64_t videoDropped = 0;
+  double machineCpuPercent = 0.0;  // todos os programas
 };
 
 struct Totals {
@@ -143,6 +148,9 @@ bool writeReport(const fs::path& out, const SoakOptions& options,
     yyjson_mut_obj_add_strcpy(doc, item, "project", s.project.c_str());
     yyjson_mut_obj_add_real(doc, item, "private_mb", s.privateMb);
     yyjson_mut_obj_add_real(doc, item, "working_set_mb", s.workingSetMb);
+    yyjson_mut_obj_add_uint(doc, item, "video_presented_frames", s.videoPresented);
+    yyjson_mut_obj_add_uint(doc, item, "video_dropped_frames", s.videoDropped);
+    yyjson_mut_obj_add_real(doc, item, "machine_cpu_percent", s.machineCpuPercent);
   }
   yyjson_mut_obj_add_real(doc, root, "max_private_mb", maxPrivate);
   std::size_t len = 0;
@@ -211,6 +219,9 @@ int runSoak(const SoakOptions& options, const fs::path& dataDir) {
     const auto each = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<double>(std::max(0.1, options.minutesEach) * 60.0));
     auto nextSample = start;
+    platform::SystemCpuSample lastCpu = platform::sampleSystemCpu();
+    std::uint64_t sampledPresented = 0;
+    std::uint64_t sampledDropped = 0;
     int cycle = 0;
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                           TIMER_ALL_ACCESS);
@@ -275,8 +286,19 @@ int runSoak(const SoakOptions& options, const fs::path& dataDir) {
             s.project = names[i];
             s.privateMb = static_cast<double>(ps.privateBytes) / kMb;
             s.workingSetMb = static_cast<double>(ps.workingSetBytes) / kMb;
+            const video::VideoPlayer::Stats now = session.video().stats();
+            Totals soFar = totals;  // com a sessão atual, que só entra no total ao fechar
+            soFar.videoPresented += now.presented;
+            soFar.videoDropped += now.dropped;
+            s.videoPresented = soFar.videoPresented - sampledPresented;
+            s.videoDropped = soFar.videoDropped - sampledDropped;
+            sampledPresented = soFar.videoPresented;
+            sampledDropped = soFar.videoDropped;
+            const platform::SystemCpuSample cpu = platform::sampleSystemCpu();
+            s.machineCpuPercent = platform::systemCpuPercentBetween(lastCpu, cpu);
+            lastCpu = cpu;
             samples.push_back(s);
-            if (!writeReport(out, options, names, samples, totals, cycle + 1, elapsedHours(),
+            if (!writeReport(out, options, names, samples, soFar, cycle + 1, elapsedHours(),
                              false)) {
               log::error("--soak: não foi possível gravar {}", platform::toUtf8(out.wstring()));
               exitCode = 4;

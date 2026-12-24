@@ -956,3 +956,11 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 
 - A seção 12 pede a comparação com dois concorrentes na mesma máquina. Os instalados nela são o DaVinci Resolve 21 (editor de vídeo com áudio, o Fairlight) e o Audacity 3.7 (editor de áudio). O Ableton Live não está instalado (só o driver USB dele), e nenhum outro foi baixado.
 - Os projetos do bench não abrem nos outros programas, e cada um tem formato próprio. O equivalente medido em todos é o que não depende de projeto: tempo até a primeira janela, tempo até assentar, RAM e CPU parado com o programa aberto sem projeto (o Resolve abre no Gerenciador de Projetos), e o tamanho da instalação. O `tools/comparar.ps1` mede todos do mesmo jeito, pelo processo e os filhos dele, e fecha cada um pela janela.
+
+### D-114 · Benchmark do CI por processador e perdas por amostra no soak
+
+- O GitHub sorteia o processador do runner. O mesmo código deu 308 s de exportação num EPYC 9V74 e 371 s num EPYC 7763, e a regra dos 10% (seção 12) reprovou três execuções que só caíram na máquina mais lenta. O `tools/bench.ps1` agora só compara tempos, CPU e RAM quando o processador é o mesmo da referência; os tamanhos dos binários valem sempre.
+- O CI procura, nas 10 últimas execuções da `main` que passaram, o benchmark mais novo feito no mesmo processador. Sem nenhum, usa o mais novo, só pelos tamanhos: nesse caso uma piora de velocidade passa sem aviso, até a `main` ter uma referência naquele processador.
+- Cada amostra do soak (D-112) guarda também os quadros mostrados e perdidos desde a anterior e a CPU da máquina inteira, para dizer quando os quadros se perderam. Os totais do JSON passam a incluir o projeto que está tocando.
+- A leitura antecipada do vídeo continua em 8 quadros (D-077): com 24, a perda foi a mesma (`docs/MEDICOES.md`).
+- Limite conhecido: o loop perde 1 quadro na volta, porque a leitura antecipada não conhece o começo do loop.
