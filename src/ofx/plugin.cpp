@@ -40,8 +40,8 @@ F procAddress(HMODULE module, const char* name) {
 }
 
 Mutex gRegistryMutex;
-std::map<std::wstring, std::weak_ptr<Binary>>& registry() {
-  static std::map<std::wstring, std::weak_ptr<Binary>> r;
+std::map<std::wstring, std::shared_ptr<Module>>& registry() {
+  static std::map<std::wstring, std::shared_ptr<Module>> r;
   return r;
 }
 
@@ -103,6 +103,9 @@ void defaultEffectProperties(PropertySet& p, const std::string& file) {
 
 // --- Plugin -----------------------------------------------------------------
 
+Plugin::ActionLock::ActionLock(Plugin& plugin)
+    : plugin_(plugin.mutex_), module_(plugin.binary_->module().mutex) {}
+
 Plugin::Plugin(Binary* binary, OfxPlugin* api)
     : binary_(binary),
       api_(api),
@@ -126,7 +129,7 @@ OfxStatus Plugin::action(const char* name, const void* handle, PropertySet* in, 
 }
 
 bool Plugin::describe(std::string* error) {
-  const std::lock_guard<std::recursive_mutex> lock(mutex_);
+  const ActionLock lock(*this);
   if (failed_) {
     *error = failure_;
     return false;
@@ -179,7 +182,7 @@ bool Plugin::supports(const std::string& context) const {
 }
 
 Effect* Plugin::contextDescriptor(const std::string& context, std::string* error) {
-  const std::lock_guard<std::recursive_mutex> lock(mutex_);
+  const ActionLock lock(*this);
   if (!describe(error)) {
     return nullptr;
   }
@@ -225,7 +228,7 @@ bool Plugin::hostFrameThreading() const {
 }
 
 void Plugin::unload() {
-  const std::lock_guard<std::recursive_mutex> lock(mutex_);
+  const ActionLock lock(*this);
   contexts_.clear();
   descriptor_.reset();
   if (loaded_) {
@@ -242,12 +245,26 @@ std::shared_ptr<Binary> Binary::open(const std::filesystem::path& path, std::str
   if (ec) {
     full = path;
   }
-  const std::lock_guard<Mutex> lock(gRegistryMutex);
-  auto& reg = registry();
-  if (const auto it = reg.find(full.wstring()); it != reg.end()) {
-    if (std::shared_ptr<Binary> b = it->second.lock()) {
+  std::shared_ptr<Module> shared;
+  {
+    const std::lock_guard<Mutex> lock(gRegistryMutex);
+    std::shared_ptr<Module>& entry = registry()[full.wstring()];
+    if (entry == nullptr) {
+      entry = std::make_shared<Module>();
+    }
+    shared = entry;
+  }
+  std::unique_lock<std::recursive_mutex> lock(shared->mutex);
+  for (;;) {
+    if (std::shared_ptr<Binary> b = shared->binary.lock()) {
       return b;
     }
+    if (!shared->loaded) {
+      break;
+    }
+    // O último dono já soltou o binário e ele ainda vai descarregar: o Unload
+    // dele zeraria as globais que esta abertura usaria.
+    shared->unloaded.wait(lock);
   }
   // As DLLs que o plugin traz na própria pasta também carregam.
   HMODULE module = LoadLibraryExW(
@@ -266,22 +283,30 @@ std::shared_ptr<Binary> Binary::open(const std::filesystem::path& path, std::str
   }
   std::shared_ptr<Binary> b(new Binary);  // NOLINT: construtor privado
   b->path_ = full;
-  b->module_ = module;
+  b->module_ = shared;
+  b->library_ = module;
+  shared->loaded = true;
   const int n = count();
   for (int i = 0; i < n; ++i) {
     if (OfxPlugin* api = get(i)) {
       b->plugins_.push_back(std::make_unique<Plugin>(b.get(), api));
     }
   }
-  reg[full.wstring()] = b;
+  shared->binary = b;
   return b;
 }
 
 Binary::~Binary() {
-  plugins_.clear();  // Unload de cada plugin carregado
-  if (module_ != nullptr) {
-    FreeLibrary(static_cast<HMODULE>(module_));
+  if (module_ == nullptr) {
+    return;  // a abertura parou antes de carregar
   }
+  {
+    const std::lock_guard<std::recursive_mutex> lock(module_->mutex);
+    plugins_.clear();  // Unload de cada plugin carregado
+    FreeLibrary(static_cast<HMODULE>(library_));
+    module_->loaded = false;
+  }
+  module_->unloaded.notify_all();
 }
 
 std::filesystem::path Binary::bundle() const {

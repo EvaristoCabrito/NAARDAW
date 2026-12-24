@@ -964,3 +964,10 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Cada amostra do soak (D-112) guarda também os quadros mostrados e perdidos desde a anterior e a CPU da máquina inteira, para dizer quando os quadros se perderam. Os totais do JSON passam a incluir o projeto que está tocando.
 - A leitura antecipada do vídeo continua em 8 quadros (D-077): com 24, a perda foi a mesma (`docs/MEDICOES.md`).
 - Limite conhecido: o loop perde 1 quadro na volta, porque a leitura antecipada não conhece o começo do loop.
+
+### D-115 · Trava das ações OFX por binário
+
+- **Defeito corrigido** (estava na versão 1.0.0): a trava das ações fora da renderização era de cada plugin (D-094), mas os plugins de um mesmo `.ofx` dividem as globais dele. Na biblioteca de apoio do OpenFX, que muitos plugins usam, o primeiro Load busca as suítes do host e os outros só contam: com dois efeitos do mesmo binário criados ao mesmo tempo, o segundo usava uma suíte ainda nula e derrubava o processo. O caminho existe no preview, em que cada camada com efeitos cria as cadeias nas próprias threads. A exportação sozinha cria todas numa thread só, mas divide o host com o preview.
+- Apareceu como uma queda do teste "várias cadeias renderizam em paralelo", que repetido caiu em 3 de 60 vezes em Debug e em 5 de 60 em Release. Depois da correção, 0 de 120, e 0 de 36 no teste novo, que carrega e descarrega o binário 100 vezes em quatro threads.
+- As ações passam a segurar também uma trava do módulo, comum a todas as aberturas do binário no processo. A ordem é sempre a do plugin e depois a do módulo. A renderização não muda: os plugins "unsafe" continuam com a trava do plugin, e os outros sem trava.
+- Uma abertura nova espera a anterior terminar de descarregar: o Unload dela zeraria as globais e apagaria os `OfxPlugin` que a nova já usaria.

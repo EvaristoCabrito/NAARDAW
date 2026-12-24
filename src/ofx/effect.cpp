@@ -432,7 +432,7 @@ std::unique_ptr<Instance> Instance::create(Plugin* plugin, const Setup& setup,
 
 bool Instance::start(const video::EffectRef& effect, std::string* error) {
   Plugin* p = plugin();
-  const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+  const Plugin::ActionLock lock(*p);
   Effect* d = p->contextDescriptor(setup_.context, error);
   if (d == nullptr) {
     return false;
@@ -632,7 +632,7 @@ Instance::~Instance() {
   }
   try {
     Plugin* p = plugin();
-    const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+    const Plugin::ActionLock lock(*p);
     {
       // O fim da sequência e o desligamento do OpenGL, com o contexto da
       // instância corrente, como no começo.
@@ -656,13 +656,13 @@ Instance::~Instance() {
 
 void Instance::purge() {
   Plugin* p = plugin();
-  const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+  const Plugin::ActionLock lock(*p);
   p->action(kOfxActionPurgeCaches, handle(), nullptr, nullptr);
 }
 
 void Instance::changed(const std::string& param, double time, const char* why) {
   Plugin* p = plugin();
-  const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+  const Plugin::ActionLock lock(*p);
   PropertySet reason;
   reason.addString(kOfxPropChangeReason, why);
   PropertySet in;
@@ -678,7 +678,7 @@ void Instance::changed(const std::string& param, double time, const char* why) {
 
 void Instance::sync() {
   Plugin* p = plugin();
-  const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+  const Plugin::ActionLock lock(*p);
   p->action(kOfxActionSyncPrivateData, handle(), nullptr, nullptr);
 }
 
@@ -922,7 +922,7 @@ bool Instance::render(double time, double progress, const video::CpuImage* a,
       return false;
     }
     if (!glAttached_) {
-      const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+      const Plugin::ActionLock lock(*p);
       const OfxStatus s = p->action(kOfxActionOpenGLContextAttached, handle(), nullptr, nullptr);
       if (!ok(s)) {
         *error = std::format("{}: OpenGLContextAttached falhou ({})", p->id(), s);
@@ -934,7 +934,7 @@ bool Instance::render(double time, double progress, const video::CpuImage* a,
   const double sx = static_cast<double>(out->width) / std::max(setup_.width, 1);
   const double sy = static_cast<double>(out->height) / std::max(setup_.height, 1);
   if (!inSequence_ || sequenceScale_[0] != sx || sequenceScale_[1] != sy || glSequence_ != useGl) {
-    const std::lock_guard<std::recursive_mutex> lock(p->mutex());
+    const Plugin::ActionLock lock(*p);
     endSequence();
     glSequence_ = useGl;
     const double scale[2] = {sx, sy};

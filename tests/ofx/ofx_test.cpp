@@ -10,6 +10,7 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <barrier>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -402,6 +403,51 @@ TEST_CASE("OFX: várias cadeias renderizam em paralelo (fully safe e unsafe)") {
         }
         const test::OfxMarks m = test::readOfxMarks(out, 16);
         if (m.frame != f || m.value != t) {
+          ++failures[static_cast<std::size_t>(t)];
+        }
+      }
+    });
+  }
+  for (std::thread& th : threads) {
+    th.join();
+  }
+  for (int t = 0; t < kThreads; ++t) {
+    CHECK_MESSAGE(failures[static_cast<std::size_t>(t)] == 0, "thread " << t);
+  }
+}
+
+// D-115: os plugins de um binário dividem as globais dele (a biblioteca de
+// apoio do OpenFX guarda ali as suítes do host e a contagem de Loads). Cada
+// thread tem o próprio host, então o binário também carrega e descarrega com
+// as outras no meio.
+TEST_CASE("OFX: efeitos do mesmo binário carregam e descarregam em paralelo") {
+  constexpr int kThreads = 4;
+  constexpr int kRounds = 100;
+  std::barrier gate(kThreads);
+  std::vector<int> failures(kThreads, 0);
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      const CpuImage in = gradient(64, 48);
+      for (int round = 0; round < kRounds; ++round) {
+        std::vector<EffectRef> one = {
+            test::ofxEffect(t % 2 == 0 ? test::kOfxFilter : test::kOfxBytes)};
+        EffectHost::Setup s;
+        s.context = EffectHost::Context::Filter;
+        s.effects = one;
+        s.projectWidth = 64;
+        s.projectHeight = 48;
+        s.sourceWidth = 64;
+        s.sourceHeight = 48;
+        s.frames = 1;
+        gate.arrive_and_wait();
+        ofx::Host host;
+        std::string error;
+        auto c = host.create(s, &error);
+        CpuImage out;
+        out.resize(64, 48);
+        if (c == nullptr || !c->render({}, &in, nullptr, &out, &error)) {
           ++failures[static_cast<std::size_t>(t)];
         }
       }

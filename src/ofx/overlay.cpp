@@ -138,7 +138,7 @@ Overlay::~Overlay() {
 }
 
 OfxStatus Overlay::call(const char* action, Interact& interact, PropertySet* in) {
-  const std::lock_guard<std::recursive_mutex> lock(instance_->plugin()->mutex());
+  const Plugin::ActionLock lock(*instance_->plugin());
   return entry_(action, interact.handle(), in != nullptr ? in->handle() : nullptr, nullptr);
 }
 

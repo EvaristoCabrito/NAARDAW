@@ -6,6 +6,7 @@
 
 #include <ofxCore.h>
 
+#include <condition_variable>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -19,8 +20,33 @@ namespace naar::ofx {
 
 class Binary;
 
+// O módulo de um binário, comum a todas as aberturas dele no processo. Os
+// plugins de um binário dividem as globais dele (a biblioteca de apoio do
+// OpenFX guarda ali as suítes do host e a contagem de Loads), então as ações
+// fora da renderização passam uma por vez no módulo inteiro, e uma abertura
+// nova espera a anterior descarregar (D-115).
+struct Module {
+  std::recursive_mutex mutex;
+  std::condition_variable_any unloaded;
+  bool loaded = false;           // com a trava
+  std::weak_ptr<Binary> binary;  // com a trava
+};
+
 class Plugin {
  public:
+  // Trava das ações fora da renderização: a do plugin (que também segura a
+  // renderização dos "unsafe") e, sempre depois dela, a do módulo.
+  class ActionLock {
+   public:
+    explicit ActionLock(Plugin& plugin);
+    ActionLock(const ActionLock&) = delete;
+    ActionLock& operator=(const ActionLock&) = delete;
+
+   private:
+    std::lock_guard<std::recursive_mutex> plugin_;
+    std::lock_guard<std::recursive_mutex> module_;
+  };
+
   Plugin(Binary* binary, OfxPlugin* api);
   ~Plugin();
   Plugin(const Plugin&) = delete;
@@ -32,7 +58,7 @@ class Plugin {
   Binary* binary() const { return binary_; }
   bool imageEffect() const { return imageEffect_; }
 
-  // Chama a ação. As ações fora da renderização passam uma por vez.
+  // Chama a ação. Fora da renderização, com um ActionLock.
   OfxStatus action(const char* name, const void* handle, PropertySet* in, PropertySet* out);
   // Load e Describe, uma vez; false com *error se o plugin recusou.
   bool describe(std::string* error);
@@ -45,7 +71,7 @@ class Plugin {
   bool renderUnsafe() const;
   bool renderFullySafe() const;
   bool hostFrameThreading() const;
-  // Ações (e renderização de plugins "unsafe") passam por aqui.
+  // A renderização dos plugins "unsafe" passa por aqui.
   std::recursive_mutex& mutex() { return mutex_; }
 
   void unload();
@@ -74,6 +100,7 @@ class Binary {
   Binary& operator=(const Binary&) = delete;
 
   const std::filesystem::path& path() const { return path_; }
+  Module& module() const { return *module_; }
   // Pasta *.ofx.bundle que contém o binário (vazia se não está num bundle).
   std::filesystem::path bundle() const;
   const std::vector<std::unique_ptr<Plugin>>& plugins() const { return plugins_; }
@@ -84,7 +111,8 @@ class Binary {
   Binary() = default;
 
   std::filesystem::path path_;
-  void* module_ = nullptr;
+  std::shared_ptr<Module> module_;
+  void* library_ = nullptr;
   std::vector<std::unique_ptr<Plugin>> plugins_;
 };
 
