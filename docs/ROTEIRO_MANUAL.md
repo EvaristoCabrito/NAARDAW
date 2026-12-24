@@ -244,7 +244,7 @@ Também sem teste à mão.
 
 - Critério 1 (instalador abaixo de 40 MB, instala e desinstala sem deixar arquivos; D-109): teste `integration.installer`, em Release, com o Inno Setup 6. Gera o instalador, confere o tamanho, instala em modo silencioso, confere arquivos, atalho, associação do `.naar` (pelo Windows), os dois ícones, as DLLs de cada executável (a CRT vem da pasta do programa, a ponte x86 da subpasta `x86`, D-111), abre um projeto pelo comando registrado e desinstala, conferindo que não ficou nada. Pulado se o NAAR já estiver instalado no usuário. Para gerar só o instalador: `cmake --build --preset release --target naar_installer`.
 - Critério 2 (metas da seção 1 cumpridas e registradas): `tools/bench.ps1` e a tabela de metas em `docs/MEDICOES.md`.
-- Critério 3 (8 horas em loop sem queda e com a RAM crescendo menos de 5%; D-112, registrado com 1 hora a pedido do usuário): `tools/soak.ps1` com `plugins.naar` e `video1080.naar`, sem janela:
+- Critério 3 (8 horas em loop sem queda e com a RAM crescendo menos de 5%; D-112, registrado com 1 hora a pedido do usuário e com 6,84 horas numa rodada interrompida pelo desligamento do computador): `tools/soak.ps1` com `plugins.naar` e `video1080.naar`, sem janela:
 
 ```powershell
 ./tools/soak.ps1 -Exe build/msvc/src/Release/naar.exe -Out soak.json -Hours 8

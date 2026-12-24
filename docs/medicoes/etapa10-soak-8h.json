@@ -1,0 +1,5785 @@
+{
+  "completed": false,
+  "hours_requested": 8.0,
+  "hours_played": 6.8416725626111115,
+  "minutes_each": 10.0,
+  "cycles": 21,
+  "project_opens": 41,
+  "video_presented_frames": 685329,
+  "video_dropped_frames": 13283,
+  "disk_underruns": 0,
+  "nonfinite_blocks": 0,
+  "plugin_crashes": 0,
+  "ram_growth_percent": 1.1073564861661778,
+  "projects": {
+    "plugins.naar": {
+      "reference_cycle": 2,
+      "final_cycle": 21,
+      "reference_private_mb": 2934.97265625,
+      "final_private_mb": 2960.9609375
+    },
+    "video1080.naar": {
+      "reference_cycle": 2,
+      "final_cycle": 20,
+      "reference_private_mb": 2524.6640625,
+      "final_private_mb": 2552.62109375
+    }
+  },
+  "samples": [
+    {
+      "minutes": 0.06971220833333333,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 422.50390625,
+      "working_set_mb": 419.890625
+    },
+    {
+      "minutes": 0.5003545283333334,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 436.28125,
+      "working_set_mb": 434.0859375
+    },
+    {
+      "minutes": 1.0003042733333334,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 436.45703125,
+      "working_set_mb": 434.43359375
+    },
+    {
+      "minutes": 1.5002563583333335,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 436.66796875,
+      "working_set_mb": 434.58984375
+    },
+    {
+      "minutes": 2.000207816666667,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 436.8046875,
+      "working_set_mb": 434.984375
+    },
+    {
+      "minutes": 2.5001547033333336,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 436.97265625,
+      "working_set_mb": 435.15625
+    },
+    {
+      "minutes": 3.0001046316666664,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 437.18359375,
+      "working_set_mb": 435.3671875
+    },
+    {
+      "minutes": 3.5000563683333334,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 437.40625,
+      "working_set_mb": 434.984375
+    },
+    {
+      "minutes": 4.00001054,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 437.6328125,
+      "working_set_mb": 435.32421875
+    },
+    {
+      "minutes": 4.500508034999999,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 438.19140625,
+      "working_set_mb": 435.63671875
+    },
+    {
+      "minutes": 5.000453351666667,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 438.25390625,
+      "working_set_mb": 436.09765625
+    },
+    {
+      "minutes": 5.50040504,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.95703125,
+      "working_set_mb": 436.26953125
+    },
+    {
+      "minutes": 6.00035865,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.95703125,
+      "working_set_mb": 436.26953125
+    },
+    {
+      "minutes": 6.5003031233333335,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.95703125,
+      "working_set_mb": 436.26953125
+    },
+    {
+      "minutes": 7.0002567650000005,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.265625
+    },
+    {
+      "minutes": 7.500205946666667,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.265625
+    },
+    {
+      "minutes": 8.000158091666666,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.265625
+    },
+    {
+      "minutes": 8.500105323333333,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.18359375
+    },
+    {
+      "minutes": 9.000052515,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.18359375
+    },
+    {
+      "minutes": 9.500008458333333,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.89453125,
+      "working_set_mb": 436.18359375
+    },
+    {
+      "minutes": 10.000508835,
+      "cycle": 0,
+      "project": "plugins.naar",
+      "private_mb": 444.953125,
+      "working_set_mb": 436.22265625
+    },
+    {
+      "minutes": 10.500016623333332,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.96875,
+      "working_set_mb": 216.765625
+    },
+    {
+      "minutes": 11.000017361666666,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.078125,
+      "working_set_mb": 216.953125
+    },
+    {
+      "minutes": 11.500017544999999,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.9609375,
+      "working_set_mb": 216.9375
+    },
+    {
+      "minutes": 12.000018775000001,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.9609375,
+      "working_set_mb": 216.9375
+    },
+    {
+      "minutes": 12.500018613333333,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.9453125,
+      "working_set_mb": 216.92578125
+    },
+    {
+      "minutes": 13.000014085,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.0234375,
+      "working_set_mb": 217.00390625
+    },
+    {
+      "minutes": 13.500019113333334,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.984375,
+      "working_set_mb": 216.9375
+    },
+    {
+      "minutes": 14.000019266666667,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.01953125,
+      "working_set_mb": 210.38671875
+    },
+    {
+      "minutes": 14.500018178333333,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.03125,
+      "working_set_mb": 210.5234375
+    },
+    {
+      "minutes": 15.000014713333334,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.02734375,
+      "working_set_mb": 210.49609375
+    },
+    {
+      "minutes": 15.500017081666666,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.1484375,
+      "working_set_mb": 210.61328125
+    },
+    {
+      "minutes": 16.000016983333335,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.14453125,
+      "working_set_mb": 210.61328125
+    },
+    {
+      "minutes": 16.500025166666667,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.23046875,
+      "working_set_mb": 210.55078125
+    },
+    {
+      "minutes": 17.000018563333334,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2516.5,
+      "working_set_mb": 209.83203125
+    },
+    {
+      "minutes": 17.500025618333332,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.26953125,
+      "working_set_mb": 210.60546875
+    },
+    {
+      "minutes": 18.000020066666664,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.296875,
+      "working_set_mb": 210.6328125
+    },
+    {
+      "minutes": 18.500018905,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.2890625,
+      "working_set_mb": 210.609375
+    },
+    {
+      "minutes": 19.000016058333333,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2518.06640625,
+      "working_set_mb": 211.32421875
+    },
+    {
+      "minutes": 19.500018023333332,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2517.265625,
+      "working_set_mb": 210.65234375
+    },
+    {
+      "minutes": 20.00001503,
+      "cycle": 0,
+      "project": "video1080.naar",
+      "private_mb": 2518.03125,
+      "working_set_mb": 211.41796875
+    },
+    {
+      "minutes": 20.500027576666664,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2936.046875,
+      "working_set_mb": 614.37890625
+    },
+    {
+      "minutes": 21.000526708333332,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2936.046875,
+      "working_set_mb": 614.61328125
+    },
+    {
+      "minutes": 21.500472988333335,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2935.9921875,
+      "working_set_mb": 614.5859375
+    },
+    {
+      "minutes": 22.000422996666668,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 613.56640625
+    },
+    {
+      "minutes": 22.500378450000003,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.94140625,
+      "working_set_mb": 613.59765625
+    },
+    {
+      "minutes": 23.00032938,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 613.62109375
+    },
+    {
+      "minutes": 23.500277545,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 613.625
+    },
+    {
+      "minutes": 24.000223759999997,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 612.5859375
+    },
+    {
+      "minutes": 24.500175244999998,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 612.5859375
+    },
+    {
+      "minutes": 25.000121970000002,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 612.4453125
+    },
+    {
+      "minutes": 25.500075993333333,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 612.42578125
+    },
+    {
+      "minutes": 26.000030865,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 612.42578125
+    },
+    {
+      "minutes": 26.500528065,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 137.78515625
+    },
+    {
+      "minutes": 27.000477574999998,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.94140625,
+      "working_set_mb": 138.421875
+    },
+    {
+      "minutes": 27.50042641166667,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 138.65234375
+    },
+    {
+      "minutes": 28.000380016666668,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 138.6953125
+    },
+    {
+      "minutes": 28.500326180000002,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 138.6953125
+    },
+    {
+      "minutes": 29.000276671666665,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 129.5546875
+    },
+    {
+      "minutes": 29.50022479,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 129.64453125
+    },
+    {
+      "minutes": 30.000180150000002,
+      "cycle": 1,
+      "project": "plugins.naar",
+      "private_mb": 2934.97265625,
+      "working_set_mb": 129.67578125
+    },
+    {
+      "minutes": 30.500007315,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2525.109375,
+      "working_set_mb": 117.27734375
+    },
+    {
+      "minutes": 31.00001136166667,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2525.23046875,
+      "working_set_mb": 119.671875
+    },
+    {
+      "minutes": 31.500012658333333,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2521.9609375,
+      "working_set_mb": 116.44921875
+    },
+    {
+      "minutes": 32.00000723,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2520.5546875,
+      "working_set_mb": 114.97265625
+    },
+    {
+      "minutes": 32.500008969999996,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2520.5625,
+      "working_set_mb": 114.890625
+    },
+    {
+      "minutes": 33.00001594166667,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2520.75,
+      "working_set_mb": 115.00390625
+    },
+    {
+      "minutes": 33.500022468333334,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2524.140625,
+      "working_set_mb": 118.25
+    },
+    {
+      "minutes": 34.00001138333333,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2521.53125,
+      "working_set_mb": 115.796875
+    },
+    {
+      "minutes": 34.500006405,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2525.66015625,
+      "working_set_mb": 119.90234375
+    },
+    {
+      "minutes": 35.000007761666666,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2521.6640625,
+      "working_set_mb": 115.20703125
+    },
+    {
+      "minutes": 35.500341588333335,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2523.8828125,
+      "working_set_mb": 118.1953125
+    },
+    {
+      "minutes": 36.000012090000006,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2524.6484375,
+      "working_set_mb": 118.94921875
+    },
+    {
+      "minutes": 36.50001288166666,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2525.4453125,
+      "working_set_mb": 119.76953125
+    },
+    {
+      "minutes": 37.00000637666667,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2523.88671875,
+      "working_set_mb": 118.22265625
+    },
+    {
+      "minutes": 37.50001300666667,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2527.30859375,
+      "working_set_mb": 121.38671875
+    },
+    {
+      "minutes": 38.000012559999995,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2528.6875,
+      "working_set_mb": 122.96875
+    },
+    {
+      "minutes": 38.50000899333334,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2524.6796875,
+      "working_set_mb": 118.9921875
+    },
+    {
+      "minutes": 39.000007618333335,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2528.69921875,
+      "working_set_mb": 72.5234375
+    },
+    {
+      "minutes": 39.50001276166667,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2528.125,
+      "working_set_mb": 71.765625
+    },
+    {
+      "minutes": 40.00001101333333,
+      "cycle": 1,
+      "project": "video1080.naar",
+      "private_mb": 2528.6875,
+      "working_set_mb": 72.5
+    },
+    {
+      "minutes": 40.50027447,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.078125,
+      "working_set_mb": 479.51171875
+    },
+    {
+      "minutes": 41.00022591333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.14453125,
+      "working_set_mb": 480.25390625
+    },
+    {
+      "minutes": 41.50016736833334,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 480.55859375
+    },
+    {
+      "minutes": 42.000119973333334,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 480.55859375
+    },
+    {
+      "minutes": 42.500067466666664,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 480.58203125
+    },
+    {
+      "minutes": 43.000019404999996,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 480.58203125
+    },
+    {
+      "minutes": 43.50052252333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.1328125
+    },
+    {
+      "minutes": 44.00046918333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.0703125
+    },
+    {
+      "minutes": 44.500425328333336,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.0625
+    },
+    {
+      "minutes": 45.00036934166667,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.0625
+    },
+    {
+      "minutes": 45.500317263333336,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.06640625
+    },
+    {
+      "minutes": 46.000271076666664,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.06640625
+    },
+    {
+      "minutes": 46.50021549833333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.06640625
+    },
+    {
+      "minutes": 47.000170168333334,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.08984375
+    },
+    {
+      "minutes": 47.50012228333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.09765625
+    },
+    {
+      "minutes": 48.000067443333336,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.09765625
+    },
+    {
+      "minutes": 48.50001862333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 479.1171875
+    },
+    {
+      "minutes": 49.00052166333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 181.05078125
+    },
+    {
+      "minutes": 49.50047105333333,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 181.05078125
+    },
+    {
+      "minutes": 50.000425553333336,
+      "cycle": 2,
+      "project": "plugins.naar",
+      "private_mb": 2941.1171875,
+      "working_set_mb": 181.06640625
+    },
+    {
+      "minutes": 50.500134861666666,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2522.1484375,
+      "working_set_mb": 86.72265625
+    },
+    {
+      "minutes": 51.000133688333335,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2521.82421875,
+      "working_set_mb": 91.91796875
+    },
+    {
+      "minutes": 51.500134761666665,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28125,
+      "working_set_mb": 107.28125
+    },
+    {
+      "minutes": 52.000135973333336,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28125,
+      "working_set_mb": 108.8046875
+    },
+    {
+      "minutes": 52.500128075,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2523.46484375,
+      "working_set_mb": 104.0703125
+    },
+    {
+      "minutes": 53.00013365166667,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28125,
+      "working_set_mb": 108.8203125
+    },
+    {
+      "minutes": 53.50013928833334,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28125,
+      "working_set_mb": 108.828125
+    },
+    {
+      "minutes": 54.000136303333335,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28125,
+      "working_set_mb": 80.7890625
+    },
+    {
+      "minutes": 54.500134063333334,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2523.46875,
+      "working_set_mb": 76.0625
+    },
+    {
+      "minutes": 55.00013035333333,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2524.23828125,
+      "working_set_mb": 76.828125
+    },
+    {
+      "minutes": 55.50013388333333,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2523.5,
+      "working_set_mb": 76.40625
+    },
+    {
+      "minutes": 56.00013153166666,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2527.4765625,
+      "working_set_mb": 80.46875
+    },
+    {
+      "minutes": 56.500129333333334,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.31640625,
+      "working_set_mb": 81.2890625
+    },
+    {
+      "minutes": 57.000138756666665,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.6328125,
+      "working_set_mb": 81.3671875
+    },
+    {
+      "minutes": 57.500132873333335,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.31640625,
+      "working_set_mb": 81.296875
+    },
+    {
+      "minutes": 58.00013242,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.30859375,
+      "working_set_mb": 81.296875
+    },
+    {
+      "minutes": 58.50012965333334,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28515625,
+      "working_set_mb": 81.3515625
+    },
+    {
+      "minutes": 59.000130561666666,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28515625,
+      "working_set_mb": 69.6171875
+    },
+    {
+      "minutes": 59.500128356666664,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.28515625,
+      "working_set_mb": 69.62109375
+    },
+    {
+      "minutes": 60.00012799666667,
+      "cycle": 2,
+      "project": "video1080.naar",
+      "private_mb": 2528.33984375,
+      "working_set_mb": 69.69140625
+    },
+    {
+      "minutes": 60.500291935,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.82421875,
+      "working_set_mb": 477.55078125
+    },
+    {
+      "minutes": 61.000240155,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.82421875,
+      "working_set_mb": 474.9296875
+    },
+    {
+      "minutes": 61.50019426833333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.76953125,
+      "working_set_mb": 474.99609375
+    },
+    {
+      "minutes": 62.00014160333333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 475.01953125
+    },
+    {
+      "minutes": 62.50009276666666,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 475.01953125
+    },
+    {
+      "minutes": 63.00003896166667,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 475.01953125
+    },
+    {
+      "minutes": 63.500539206666666,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 475.02734375
+    },
+    {
+      "minutes": 64.00049127,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 475.02734375
+    },
+    {
+      "minutes": 64.50043862333334,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.9140625
+    },
+    {
+      "minutes": 65.00038673166667,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.90234375
+    },
+    {
+      "minutes": 65.5003379,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.984375
+    },
+    {
+      "minutes": 66.00029419333333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.76953125,
+      "working_set_mb": 474.97265625
+    },
+    {
+      "minutes": 66.50024073333333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 67.00019056333333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 67.500147815,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 68.00009246666667,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 68.50004022833333,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 69.00054224499999,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 69.50049365666668,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 70.00043850833335,
+      "cycle": 3,
+      "project": "plugins.naar",
+      "private_mb": 2941.796875,
+      "working_set_mb": 474.98828125
+    },
+    {
+      "minutes": 70.50002952,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2527.4140625,
+      "working_set_mb": 129.72265625
+    },
+    {
+      "minutes": 71.00002400499999,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2527.43359375,
+      "working_set_mb": 129.73828125
+    },
+    {
+      "minutes": 71.50002447833334,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2531.47265625,
+      "working_set_mb": 133.73828125
+    },
+    {
+      "minutes": 72.00002944666667,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2529.8125,
+      "working_set_mb": 132.12109375
+    },
+    {
+      "minutes": 72.50002771999999,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2531.47265625,
+      "working_set_mb": 133.75390625
+    },
+    {
+      "minutes": 73.000023035,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2530.64453125,
+      "working_set_mb": 132.9375
+    },
+    {
+      "minutes": 73.50002029000001,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2531.4765625,
+      "working_set_mb": 133.20703125
+    },
+    {
+      "minutes": 74.00017440333333,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2531.47265625,
+      "working_set_mb": 97.44140625
+    },
+    {
+      "minutes": 74.50014298833334,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2533.640625,
+      "working_set_mb": 99.8046875
+    },
+    {
+      "minutes": 75.00002291000001,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2529.6640625,
+      "working_set_mb": 96.00390625
+    },
+    {
+      "minutes": 75.50002230499999,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 100.78125
+    },
+    {
+      "minutes": 76.00002764666667,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 100.78125
+    },
+    {
+      "minutes": 76.50002554833333,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 123.10546875
+    },
+    {
+      "minutes": 77.00002319333333,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 143.1796875
+    },
+    {
+      "minutes": 77.500029895,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2531.21484375,
+      "working_set_mb": 139.96875
+    },
+    {
+      "minutes": 78.00002968833334,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 170.2421875
+    },
+    {
+      "minutes": 78.50002832,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.4765625,
+      "working_set_mb": 172.48046875
+    },
+    {
+      "minutes": 79.00002607666667,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2529.6640625,
+      "working_set_mb": 143.76171875
+    },
+    {
+      "minutes": 79.500025185,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2530.4375,
+      "working_set_mb": 144.53125
+    },
+    {
+      "minutes": 80.00003109333333,
+      "cycle": 3,
+      "project": "video1080.naar",
+      "private_mb": 2534.47265625,
+      "working_set_mb": 152.74609375
+    },
+    {
+      "minutes": 80.50013383666666,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.6640625,
+      "working_set_mb": 557.02734375
+    },
+    {
+      "minutes": 81.00008136333332,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.6640625,
+      "working_set_mb": 556.28125
+    },
+    {
+      "minutes": 81.50003626333334,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.1015625
+    },
+    {
+      "minutes": 82.00053439666667,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.625
+    },
+    {
+      "minutes": 82.50048467166667,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.11328125
+    },
+    {
+      "minutes": 83.000431265,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.109375
+    },
+    {
+      "minutes": 83.50038305166666,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.109375
+    },
+    {
+      "minutes": 84.00033044,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.81640625
+    },
+    {
+      "minutes": 84.50028527333333,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.81640625
+    },
+    {
+      "minutes": 85.000234025,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.8203125
+    },
+    {
+      "minutes": 85.50018007666667,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.90234375
+    },
+    {
+      "minutes": 86.00013094666666,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.609375,
+      "working_set_mb": 554.88671875
+    },
+    {
+      "minutes": 86.50008601500001,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 554.90625
+    },
+    {
+      "minutes": 87.00003254333333,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.0546875
+    },
+    {
+      "minutes": 87.50053213666666,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.0546875
+    },
+    {
+      "minutes": 88.00048573166667,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 555.0546875
+    },
+    {
+      "minutes": 88.50043285,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 556.5390625
+    },
+    {
+      "minutes": 89.00038163666666,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 556.5390625
+    },
+    {
+      "minutes": 89.50033509833334,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 476.21875
+    },
+    {
+      "minutes": 90.00028697666667,
+      "cycle": 4,
+      "project": "plugins.naar",
+      "private_mb": 2946.63671875,
+      "working_set_mb": 311.1015625
+    },
+    {
+      "minutes": 90.50004132000001,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2532.875,
+      "working_set_mb": 140.06640625
+    },
+    {
+      "minutes": 91.00004342833333,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2533.0,
+      "working_set_mb": 179.3203125
+    },
+    {
+      "minutes": 91.50004340000001,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2533.08203125,
+      "working_set_mb": 179.29296875
+    },
+    {
+      "minutes": 92.0000425,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2533.08203125,
+      "working_set_mb": 179.34765625
+    },
+    {
+      "minutes": 92.50004648000001,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.25,
+      "working_set_mb": 2302.46875
+    },
+    {
+      "minutes": 93.00003983333333,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.375,
+      "working_set_mb": 2287.0234375
+    },
+    {
+      "minutes": 93.500037925,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.17578125,
+      "working_set_mb": 2453.3125
+    },
+    {
+      "minutes": 94.00004195166666,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.16015625,
+      "working_set_mb": 2445.3203125
+    },
+    {
+      "minutes": 94.50004386333333,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.16015625,
+      "working_set_mb": 2400.44140625
+    },
+    {
+      "minutes": 95.000038375,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2556.30859375,
+      "working_set_mb": 2383.3125
+    },
+    {
+      "minutes": 95.500040805,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2553.87890625,
+      "working_set_mb": 1539.18359375
+    },
+    {
+      "minutes": 96.00003886333334,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.3203125,
+      "working_set_mb": 2408.2421875
+    },
+    {
+      "minutes": 96.50004961833334,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2555.5390625,
+      "working_set_mb": 2348.2421875
+    },
+    {
+      "minutes": 97.00004021,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.3984375,
+      "working_set_mb": 2401.80859375
+    },
+    {
+      "minutes": 97.50004249499999,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.41796875,
+      "working_set_mb": 2349.7578125
+    },
+    {
+      "minutes": 98.00003816333333,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.4140625,
+      "working_set_mb": 2402.85546875
+    },
+    {
+      "minutes": 98.50003714166665,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.41796875,
+      "working_set_mb": 2402.54296875
+    },
+    {
+      "minutes": 99.00003892666668,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.546875,
+      "working_set_mb": 2362.27734375
+    },
+    {
+      "minutes": 99.50003727166667,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.41796875,
+      "working_set_mb": 2350.52734375
+    },
+    {
+      "minutes": 100.00004057999999,
+      "cycle": 4,
+      "project": "video1080.naar",
+      "private_mb": 2557.20703125,
+      "working_set_mb": 2312.65234375
+    },
+    {
+      "minutes": 100.5002883,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.6875,
+      "working_set_mb": 1832.4765625
+    },
+    {
+      "minutes": 101.00025684833332,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.6875,
+      "working_set_mb": 207.36328125
+    },
+    {
+      "minutes": 101.50019583,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 209.8125
+    },
+    {
+      "minutes": 102.00014570833333,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 210.34375
+    },
+    {
+      "minutes": 102.50010461000001,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 219.18359375
+    },
+    {
+      "minutes": 103.00004166333333,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 278.38671875
+    },
+    {
+      "minutes": 103.50054438166667,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 278.671875
+    },
+    {
+      "minutes": 104.00048919000001,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 279.1640625
+    },
+    {
+      "minutes": 104.50044104833334,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 199.49609375
+    },
+    {
+      "minutes": 105.00038879499999,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 199.921875
+    },
+    {
+      "minutes": 105.50034445166666,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 200.98828125
+    },
+    {
+      "minutes": 106.00029202833333,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.0078125
+    },
+    {
+      "minutes": 106.50024331166667,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.015625
+    },
+    {
+      "minutes": 107.00019402666666,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.015625
+    },
+    {
+      "minutes": 107.50014472,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.015625
+    },
+    {
+      "minutes": 108.00008980999999,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.01953125
+    },
+    {
+      "minutes": 108.50004534166666,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.01953125
+    },
+    {
+      "minutes": 109.00054179666667,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 201.01953125
+    },
+    {
+      "minutes": 109.50049464499999,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 133.76171875
+    },
+    {
+      "minutes": 110.00013292166666,
+      "cycle": 5,
+      "project": "plugins.naar",
+      "private_mb": 2969.66015625,
+      "working_set_mb": 133.8125
+    },
+    {
+      "minutes": 110.50358283166666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 1699.20703125,
+      "working_set_mb": 941.625
+    },
+    {
+      "minutes": 111.00027186833333,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2560.76953125,
+      "working_set_mb": 2416.05078125
+    },
+    {
+      "minutes": 111.50028257666666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.56640625,
+      "working_set_mb": 2425.265625
+    },
+    {
+      "minutes": 112.00000304166666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2560.75390625,
+      "working_set_mb": 2423.3046875
+    },
+    {
+      "minutes": 112.50028817,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2560.7734375,
+      "working_set_mb": 2453.61328125
+    },
+    {
+      "minutes": 113.00027472166667,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.53125,
+      "working_set_mb": 2389.4921875
+    },
+    {
+      "minutes": 113.50001019,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.58984375,
+      "working_set_mb": 2276.6171875
+    },
+    {
+      "minutes": 114.00000327833332,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2560.0703125,
+      "working_set_mb": 2432.23046875
+    },
+    {
+      "minutes": 114.50027496166668,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.71484375,
+      "working_set_mb": 2342.70703125
+    },
+    {
+      "minutes": 115.00028235333333,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.5234375,
+      "working_set_mb": 2442.3359375
+    },
+    {
+      "minutes": 115.50028567666666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.71484375,
+      "working_set_mb": 2426.60546875
+    },
+    {
+      "minutes": 116.00027071833333,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.6875,
+      "working_set_mb": 2401.5703125
+    },
+    {
+      "minutes": 116.50000239833334,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2561.6875,
+      "working_set_mb": 2410.3203125
+    },
+    {
+      "minutes": 117.00027899666667,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2559.3046875,
+      "working_set_mb": 1241.9140625
+    },
+    {
+      "minutes": 117.50000123166666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.86328125,
+      "working_set_mb": 2419.14453125
+    },
+    {
+      "minutes": 118.00011975000001,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.86328125,
+      "working_set_mb": 1107.2265625
+    },
+    {
+      "minutes": 118.50029260333334,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.8359375,
+      "working_set_mb": 1832.43359375
+    },
+    {
+      "minutes": 119.00027132166666,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.9765625,
+      "working_set_mb": 1463.15234375
+    },
+    {
+      "minutes": 119.50027597166667,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.86328125,
+      "working_set_mb": 156.49609375
+    },
+    {
+      "minutes": 120.00027463666667,
+      "cycle": 5,
+      "project": "video1080.naar",
+      "private_mb": 2582.86328125,
+      "working_set_mb": 168.015625
+    },
+    {
+      "minutes": 120.50346827,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2967.8203125,
+      "working_set_mb": 566.9765625
+    },
+    {
+      "minutes": 121.00010795166666,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.69140625,
+      "working_set_mb": 593.8046875
+    },
+    {
+      "minutes": 121.50005767500001,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.71875
+    },
+    {
+      "minutes": 122.00000627166668,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.72265625
+    },
+    {
+      "minutes": 122.50050777333333,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.75
+    },
+    {
+      "minutes": 123.000462385,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.76171875
+    },
+    {
+      "minutes": 123.50040595333333,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.76171875
+    },
+    {
+      "minutes": 124.00036164333332,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 590.76171875
+    },
+    {
+      "minutes": 124.50031091333334,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 168.0390625
+    },
+    {
+      "minutes": 125.00025695333333,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.6640625,
+      "working_set_mb": 168.0859375
+    },
+    {
+      "minutes": 125.50020529833334,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 169.203125
+    },
+    {
+      "minutes": 126.00015772166667,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 169.30859375
+    },
+    {
+      "minutes": 126.50010921500001,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 565.88671875
+    },
+    {
+      "minutes": 127.00005806333334,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 684.015625
+    },
+    {
+      "minutes": 127.50000264,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 684.015625
+    },
+    {
+      "minutes": 128.00051516833335,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 759.953125
+    },
+    {
+      "minutes": 128.50046096166668,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 793.71484375
+    },
+    {
+      "minutes": 129.00040315666666,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 878.08984375
+    },
+    {
+      "minutes": 129.500352835,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 840.86328125
+    },
+    {
+      "minutes": 130.00030578333335,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 840.96875
+    },
+    {
+      "minutes": 130.500256815,
+      "cycle": 6,
+      "project": "plugins.naar",
+      "private_mb": 2993.671875,
+      "working_set_mb": 842.31640625
+    },
+    {
+      "minutes": 131.00014724666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2592.5703125,
+      "working_set_mb": 224.34375
+    },
+    {
+      "minutes": 131.500142455,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.71484375,
+      "working_set_mb": 1012.02734375
+    },
+    {
+      "minutes": 132.00014423833332,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 880.4765625
+    },
+    {
+      "minutes": 132.50015067166666,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.15625,
+      "working_set_mb": 613.46484375
+    },
+    {
+      "minutes": 133.00015874666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 452.08203125
+    },
+    {
+      "minutes": 133.500146,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 439.72265625
+    },
+    {
+      "minutes": 134.00018832666666,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.0,
+      "working_set_mb": 1875.53515625
+    },
+    {
+      "minutes": 134.50015125666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.15234375,
+      "working_set_mb": 617.62109375
+    },
+    {
+      "minutes": 135.00014976666665,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 517.859375
+    },
+    {
+      "minutes": 135.50014567166667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 244.35546875
+    },
+    {
+      "minutes": 136.00014566166666,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 1058.546875
+    },
+    {
+      "minutes": 136.50014384666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.15625,
+      "working_set_mb": 893.7109375
+    },
+    {
+      "minutes": 137.00014184166668,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 604.93359375
+    },
+    {
+      "minutes": 137.50016286666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 358.87109375
+    },
+    {
+      "minutes": 138.000143645,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 306.09375
+    },
+    {
+      "minutes": 138.50015133,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.15625,
+      "working_set_mb": 252.24609375
+    },
+    {
+      "minutes": 139.00016900666665,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 220.84765625
+    },
+    {
+      "minutes": 139.50014546666668,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 83.18359375
+    },
+    {
+      "minutes": 140.00014926666665,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.00390625,
+      "working_set_mb": 83.18359375
+    },
+    {
+      "minutes": 140.50015226666667,
+      "cycle": 6,
+      "project": "video1080.naar",
+      "private_mb": 2577.16796875,
+      "working_set_mb": 83.2734375
+    },
+    {
+      "minutes": 141.0003403,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.2265625,
+      "working_set_mb": 486.515625
+    },
+    {
+      "minutes": 141.50027975333333,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.2265625,
+      "working_set_mb": 486.98046875
+    },
+    {
+      "minutes": 142.0001562333333,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 630.40234375
+    },
+    {
+      "minutes": 142.50092577166666,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 630.41015625
+    },
+    {
+      "minutes": 143.00005280166667,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 630.41015625
+    },
+    {
+      "minutes": 143.50000674666666,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 630.41796875
+    },
+    {
+      "minutes": 144.00050455333334,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 630.41796875
+    },
+    {
+      "minutes": 144.50045693833331,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 627.2265625
+    },
+    {
+      "minutes": 145.00040471666668,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.57421875
+    },
+    {
+      "minutes": 145.500347585,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.46484375
+    },
+    {
+      "minutes": 146.00029943166666,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.5703125
+    },
+    {
+      "minutes": 146.500247405,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.5703125
+    },
+    {
+      "minutes": 147.00019773833336,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.5703125
+    },
+    {
+      "minutes": 147.50015241333332,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 626.5703125
+    },
+    {
+      "minutes": 148.00010677,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 228.21875
+    },
+    {
+      "minutes": 148.50004960500002,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 228.2265625
+    },
+    {
+      "minutes": 149.00000658166667,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 228.234375
+    },
+    {
+      "minutes": 149.50052286500002,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 175.30078125
+    },
+    {
+      "minutes": 150.00045131500002,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 123.125
+    },
+    {
+      "minutes": 150.50040930333336,
+      "cycle": 7,
+      "project": "plugins.naar",
+      "private_mb": 2988.19921875,
+      "working_set_mb": 123.15625
+    },
+    {
+      "minutes": 151.00001213,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2587.84765625,
+      "working_set_mb": 220.984375
+    },
+    {
+      "minutes": 151.50022642166667,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 208.46875
+    },
+    {
+      "minutes": 152.00022214666666,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 208.484375
+    },
+    {
+      "minutes": 152.50023440166666,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.96484375,
+      "working_set_mb": 208.58984375
+    },
+    {
+      "minutes": 153.000221835,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 208.5
+    },
+    {
+      "minutes": 153.50022131333333,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2566.1484375,
+      "working_set_mb": 206.87109375
+    },
+    {
+      "minutes": 154.00022776333333,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.96484375,
+      "working_set_mb": 208.60546875
+    },
+    {
+      "minutes": 154.50022738666667,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.96484375,
+      "working_set_mb": 208.60546875
+    },
+    {
+      "minutes": 155.00022682333335,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 161.03515625
+    },
+    {
+      "minutes": 155.50023896666667,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 161.2421875
+    },
+    {
+      "minutes": 156.00022170166667,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 161.24609375
+    },
+    {
+      "minutes": 156.50022858,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.96484375,
+      "working_set_mb": 161.34765625
+    },
+    {
+      "minutes": 157.00022225833334,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 161.25
+    },
+    {
+      "minutes": 157.50022826833336,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 161.25
+    },
+    {
+      "minutes": 158.00022164333333,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.80078125,
+      "working_set_mb": 117.75390625
+    },
+    {
+      "minutes": 158.500222925,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.9921875,
+      "working_set_mb": 67.8828125
+    },
+    {
+      "minutes": 159.000308835,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.8125,
+      "working_set_mb": 26.0546875
+    },
+    {
+      "minutes": 159.50024988333334,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2566.984375,
+      "working_set_mb": 33.9296875
+    },
+    {
+      "minutes": 160.00026111999998,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2566.984375,
+      "working_set_mb": 23.46875
+    },
+    {
+      "minutes": 160.500238835,
+      "cycle": 7,
+      "project": "video1080.naar",
+      "private_mb": 2567.15234375,
+      "working_set_mb": 22.12109375
+    },
+    {
+      "minutes": 161.00052283166667,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.28515625,
+      "working_set_mb": 49.48046875
+    },
+    {
+      "minutes": 161.50044856166667,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.28515625,
+      "working_set_mb": 65.890625
+    },
+    {
+      "minutes": 162.00019264833332,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 93.91015625
+    },
+    {
+      "minutes": 162.50036702166665,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 118.7578125
+    },
+    {
+      "minutes": 163.00010315166668,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 121.6640625
+    },
+    {
+      "minutes": 163.500045875,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 64.1953125
+    },
+    {
+      "minutes": 164.000553075,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 84.8984375
+    },
+    {
+      "minutes": 164.50043245999998,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 93.57421875
+    },
+    {
+      "minutes": 165.00058964166666,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 118.71875
+    },
+    {
+      "minutes": 165.50038727833333,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 71.875
+    },
+    {
+      "minutes": 166.00034089666667,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 113.19921875
+    },
+    {
+      "minutes": 166.500725025,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 117.01953125
+    },
+    {
+      "minutes": 167.00023855166668,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 93.23046875
+    },
+    {
+      "minutes": 167.50022326,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 86.50390625
+    },
+    {
+      "minutes": 168.00013762666669,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 52.26171875
+    },
+    {
+      "minutes": 168.50009091333334,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 120.1484375
+    },
+    {
+      "minutes": 169.00003673166665,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 124.19140625
+    },
+    {
+      "minutes": 169.50052492166665,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 124.9609375
+    },
+    {
+      "minutes": 170.000475485,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 124.328125
+    },
+    {
+      "minutes": 170.50033886833336,
+      "cycle": 8,
+      "project": "plugins.naar",
+      "private_mb": 2979.2578125,
+      "working_set_mb": 124.46484375
+    },
+    {
+      "minutes": 171.00006285166668,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2586.40234375,
+      "working_set_mb": 101.66015625
+    },
+    {
+      "minutes": 171.50015656166667,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2586.56640625,
+      "working_set_mb": 115.54296875
+    },
+    {
+      "minutes": 172.00015336333334,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.83984375,
+      "working_set_mb": 111.8125
+    },
+    {
+      "minutes": 172.50004363333335,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3671875,
+      "working_set_mb": 111.703125
+    },
+    {
+      "minutes": 173.00031496666668,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 111.8203125
+    },
+    {
+      "minutes": 173.50015012999998,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 111.8515625
+    },
+    {
+      "minutes": 174.00015295166668,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3671875,
+      "working_set_mb": 111.7265625
+    },
+    {
+      "minutes": 174.50014833166668,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 111.84765625
+    },
+    {
+      "minutes": 175.00024106333333,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 75.98046875
+    },
+    {
+      "minutes": 175.50014859833334,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 75.984375
+    },
+    {
+      "minutes": 176.00015470666668,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3984375,
+      "working_set_mb": 76.11328125
+    },
+    {
+      "minutes": 176.50015507666666,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.578125,
+      "working_set_mb": 76.265625
+    },
+    {
+      "minutes": 177.00015108333335,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3984375,
+      "working_set_mb": 76.1640625
+    },
+    {
+      "minutes": 177.50014660999997,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.578125,
+      "working_set_mb": 76.28515625
+    },
+    {
+      "minutes": 178.000148295,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 76.38671875
+    },
+    {
+      "minutes": 178.500171445,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3671875,
+      "working_set_mb": 76.2578125
+    },
+    {
+      "minutes": 179.000262225,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 76.40625
+    },
+    {
+      "minutes": 179.50016154666667,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.6640625,
+      "working_set_mb": 73.80859375
+    },
+    {
+      "minutes": 180.00014598333334,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.3671875,
+      "working_set_mb": 71.7421875
+    },
+    {
+      "minutes": 180.50015038166666,
+      "cycle": 8,
+      "project": "video1080.naar",
+      "private_mb": 2556.546875,
+      "working_set_mb": 71.890625
+    },
+    {
+      "minutes": 181.00041121166666,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.609375,
+      "working_set_mb": 481.59375
+    },
+    {
+      "minutes": 181.50036425000002,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.609375,
+      "working_set_mb": 476.2109375
+    },
+    {
+      "minutes": 182.00031312000002,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 476.5
+    },
+    {
+      "minutes": 182.50026646166668,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 476.51171875
+    },
+    {
+      "minutes": 183.00021212166666,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 476.53515625
+    },
+    {
+      "minutes": 183.50015980499998,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 450.91015625
+    },
+    {
+      "minutes": 184.000113765,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 450.921875
+    },
+    {
+      "minutes": 184.50005883999998,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.5546875,
+      "working_set_mb": 451.2734375
+    },
+    {
+      "minutes": 185.00001393666668,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 148.06640625
+    },
+    {
+      "minutes": 185.500508535,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 148.390625
+    },
+    {
+      "minutes": 186.00046054166665,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 149.5859375
+    },
+    {
+      "minutes": 186.50041437,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 149.6328125
+    },
+    {
+      "minutes": 187.00036213666667,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 149.63671875
+    },
+    {
+      "minutes": 187.50033963833332,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 118.625
+    },
+    {
+      "minutes": 188.00027201333333,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 121.7421875
+    },
+    {
+      "minutes": 188.50021504666665,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 121.984375
+    },
+    {
+      "minutes": 189.00016039166667,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.5546875,
+      "working_set_mb": 123.76171875
+    },
+    {
+      "minutes": 189.500125315,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 124.5234375
+    },
+    {
+      "minutes": 190.00006802333334,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 124.6796875
+    },
+    {
+      "minutes": 190.50000869833332,
+      "cycle": 9,
+      "project": "plugins.naar",
+      "private_mb": 2968.58203125,
+      "working_set_mb": 124.75390625
+    },
+    {
+      "minutes": 191.00000405,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2759.765625,
+      "working_set_mb": 100.06640625
+    },
+    {
+      "minutes": 191.500278925,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2556.25390625,
+      "working_set_mb": 113.703125
+    },
+    {
+      "minutes": 192.00000372833335,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2556.4140625,
+      "working_set_mb": 132.6484375
+    },
+    {
+      "minutes": 192.50000306666666,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2556.4140625,
+      "working_set_mb": 133.41796875
+    },
+    {
+      "minutes": 193.00027925166665,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.70703125,
+      "working_set_mb": 171.59765625
+    },
+    {
+      "minutes": 193.50028158666666,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.95703125,
+      "working_set_mb": 172.49609375
+    },
+    {
+      "minutes": 194.00027404166667,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.95703125,
+      "working_set_mb": 99.18359375
+    },
+    {
+      "minutes": 194.500273475,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.95703125,
+      "working_set_mb": 104.71484375
+    },
+    {
+      "minutes": 195.00027789833334,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.95703125,
+      "working_set_mb": 67.7734375
+    },
+    {
+      "minutes": 195.50027928333333,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2551.0859375,
+      "working_set_mb": 68.640625
+    },
+    {
+      "minutes": 196.00027732666666,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2551.0859375,
+      "working_set_mb": 68.80078125
+    },
+    {
+      "minutes": 196.50027182166664,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.6796875,
+      "working_set_mb": 75.55078125
+    },
+    {
+      "minutes": 197.00027386166667,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 75.69140625
+    },
+    {
+      "minutes": 197.50027432,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 102.4609375
+    },
+    {
+      "minutes": 198.00027768333334,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 129.234375
+    },
+    {
+      "minutes": 198.50029940833335,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 129.234375
+    },
+    {
+      "minutes": 199.000001905,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.6796875,
+      "working_set_mb": 129.1015625
+    },
+    {
+      "minutes": 199.50027489166666,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 140.38671875
+    },
+    {
+      "minutes": 200.0002772883333,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 112.05859375
+    },
+    {
+      "minutes": 200.50027522500002,
+      "cycle": 9,
+      "project": "video1080.naar",
+      "private_mb": 2550.9609375,
+      "working_set_mb": 112.078125
+    },
+    {
+      "minutes": 201.02439731666666,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2936.28125,
+      "working_set_mb": 494.83203125
+    },
+    {
+      "minutes": 201.50014399833333,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.703125,
+      "working_set_mb": 695.875
+    },
+    {
+      "minutes": 202.00009447833332,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 696.61328125
+    },
+    {
+      "minutes": 202.50004685333334,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 696.62890625
+    },
+    {
+      "minutes": 203.00053954166665,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 696.6328125
+    },
+    {
+      "minutes": 203.500497165,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 696.64453125
+    },
+    {
+      "minutes": 204.00044343666664,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 696.6484375
+    },
+    {
+      "minutes": 204.50039232333333,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 397.99609375
+    },
+    {
+      "minutes": 205.000540305,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 398.10546875
+    },
+    {
+      "minutes": 205.50029134,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 131.5546875
+    },
+    {
+      "minutes": 206.00008134,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 807.3203125
+    },
+    {
+      "minutes": 206.50018988,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 1161.875
+    },
+    {
+      "minutes": 207.00014598833334,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 1161.87890625
+    },
+    {
+      "minutes": 207.50008877166667,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 957.38671875
+    },
+    {
+      "minutes": 208.00004529999998,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 957.515625
+    },
+    {
+      "minutes": 208.50054811,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 999.8671875
+    },
+    {
+      "minutes": 209.00049919666665,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 999.8828125
+    },
+    {
+      "minutes": 209.50044845166667,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 999.96875
+    },
+    {
+      "minutes": 210.000390375,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 1000.07421875
+    },
+    {
+      "minutes": 210.50034549,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 253.5703125
+    },
+    {
+      "minutes": 211.00029425833333,
+      "cycle": 10,
+      "project": "plugins.naar",
+      "private_mb": 2962.67578125,
+      "working_set_mb": 254.6796875
+    },
+    {
+      "minutes": 211.50027512333332,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2576.6640625,
+      "working_set_mb": 208.36328125
+    },
+    {
+      "minutes": 212.00026970333332,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2579.828125,
+      "working_set_mb": 192.62890625
+    },
+    {
+      "minutes": 212.50000574833334,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2579.828125,
+      "working_set_mb": 192.62890625
+    },
+    {
+      "minutes": 213.00027813666665,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2579.828125,
+      "working_set_mb": 192.62890625
+    },
+    {
+      "minutes": 213.50027584,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.5,
+      "working_set_mb": 187.1640625
+    },
+    {
+      "minutes": 214.00027889166668,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.796875,
+      "working_set_mb": 187.32421875
+    },
+    {
+      "minutes": 214.50027594833333,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.5,
+      "working_set_mb": 187.171875
+    },
+    {
+      "minutes": 215.00027641333332,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.796875,
+      "working_set_mb": 125.4609375
+    },
+    {
+      "minutes": 215.50027802666668,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.94140625,
+      "working_set_mb": 63.75
+    },
+    {
+      "minutes": 216.0002781516667,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.49609375,
+      "working_set_mb": 66.0625
+    },
+    {
+      "minutes": 216.50027489333334,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.796875,
+      "working_set_mb": 66.30859375
+    },
+    {
+      "minutes": 217.00027235833335,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.796875,
+      "working_set_mb": 95.33984375
+    },
+    {
+      "minutes": 217.50027373166668,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.796875,
+      "working_set_mb": 95.33984375
+    },
+    {
+      "minutes": 218.00027050166668,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.76953125,
+      "working_set_mb": 95.3515625
+    },
+    {
+      "minutes": 218.50027430333333,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.4921875,
+      "working_set_mb": 95.28125
+    },
+    {
+      "minutes": 219.00027613333333,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.79296875,
+      "working_set_mb": 95.4921875
+    },
+    {
+      "minutes": 219.50027026666666,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2551.9375,
+      "working_set_mb": 95.5625
+    },
+    {
+      "minutes": 220.00027704333334,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2552.0859375,
+      "working_set_mb": 95.65234375
+    },
+    {
+      "minutes": 220.50027942999998,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2552.0859375,
+      "working_set_mb": 66.0
+    },
+    {
+      "minutes": 221.00027543166667,
+      "cycle": 10,
+      "project": "video1080.naar",
+      "private_mb": 2552.0859375,
+      "working_set_mb": 66.0
+    },
+    {
+      "minutes": 221.50017783500002,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.15625,
+      "working_set_mb": 475.76953125
+    },
+    {
+      "minutes": 222.00012804333335,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 474.58203125
+    },
+    {
+      "minutes": 222.5000710983333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.1015625,
+      "working_set_mb": 472.94140625
+    },
+    {
+      "minutes": 223.00002720166668,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 473.0390625
+    },
+    {
+      "minutes": 223.50052771,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 473.0390625
+    },
+    {
+      "minutes": 224.0004778866667,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 441.08203125
+    },
+    {
+      "minutes": 224.50043899666667,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 441.2109375
+    },
+    {
+      "minutes": 225.00037613333333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 357.09375
+    },
+    {
+      "minutes": 225.500326015,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 177.65234375
+    },
+    {
+      "minutes": 226.00027346333334,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.09765625
+    },
+    {
+      "minutes": 226.500236855,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.94921875
+    },
+    {
+      "minutes": 227.00017681333333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 227.50012605166665,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 228.000125535,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 228.500021665,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 229.00052320333333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 229.50047322833333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 230.00042175,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 178.96484375
+    },
+    {
+      "minutes": 230.50037585833334,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 136.37109375
+    },
+    {
+      "minutes": 231.00032453333333,
+      "cycle": 11,
+      "project": "plugins.naar",
+      "private_mb": 2964.12890625,
+      "working_set_mb": 136.40625
+    },
+    {
+      "minutes": 231.500101145,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2576.87890625,
+      "working_set_mb": 131.18359375
+    },
+    {
+      "minutes": 232.00009375333332,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2552.40625,
+      "working_set_mb": 129.4609375
+    },
+    {
+      "minutes": 232.50009397833335,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2552.296875,
+      "working_set_mb": 129.28515625
+    },
+    {
+      "minutes": 233.0000927766667,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2552.60546875,
+      "working_set_mb": 129.44921875
+    },
+    {
+      "minutes": 233.50011719,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2552.60546875,
+      "working_set_mb": 129.46484375
+    },
+    {
+      "minutes": 234.00009536000002,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.609375,
+      "working_set_mb": 132.46875
+    },
+    {
+      "minutes": 234.50009400666667,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.609375,
+      "working_set_mb": 132.46875
+    },
+    {
+      "minutes": 235.00009744666667,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.76953125,
+      "working_set_mb": 132.62890625
+    },
+    {
+      "minutes": 235.50009868333333,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.30078125,
+      "working_set_mb": 132.20703125
+    },
+    {
+      "minutes": 236.0000985416667,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.61328125,
+      "working_set_mb": 132.4609375
+    },
+    {
+      "minutes": 236.500097365,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.61328125,
+      "working_set_mb": 132.4921875
+    },
+    {
+      "minutes": 237.00009520333333,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.61328125,
+      "working_set_mb": 132.671875
+    },
+    {
+      "minutes": 237.500099115,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.65625,
+      "working_set_mb": 132.71875
+    },
+    {
+      "minutes": 238.00009872833334,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.3203125,
+      "working_set_mb": 145.859375
+    },
+    {
+      "minutes": 238.50011832333334,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 138.19140625
+    },
+    {
+      "minutes": 239.000118295,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 153.875
+    },
+    {
+      "minutes": 239.500093955,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 153.875
+    },
+    {
+      "minutes": 240.000093905,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 153.875
+    },
+    {
+      "minutes": 240.50009656166668,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 93.91015625
+    },
+    {
+      "minutes": 241.00011389333335,
+      "cycle": 11,
+      "project": "video1080.naar",
+      "private_mb": 2555.6328125,
+      "working_set_mb": 48.87890625
+    },
+    {
+      "minutes": 241.50025654333334,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2966.39453125,
+      "working_set_mb": 464.83203125
+    },
+    {
+      "minutes": 242.00020227666667,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2966.39453125,
+      "working_set_mb": 465.41796875
+    },
+    {
+      "minutes": 242.50015593166665,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.328125,
+      "working_set_mb": 463.76953125
+    },
+    {
+      "minutes": 243.00010734666665,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 462.9765625
+    },
+    {
+      "minutes": 243.50005571666668,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 462.9765625
+    },
+    {
+      "minutes": 244.00000796166665,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 462.9765625
+    },
+    {
+      "minutes": 244.50050484166667,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 399.6328125
+    },
+    {
+      "minutes": 245.000452075,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 399.734375
+    },
+    {
+      "minutes": 245.50040814166667,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 146.1328125
+    },
+    {
+      "minutes": 246.00036221500002,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 146.22265625
+    },
+    {
+      "minutes": 246.50030317833335,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.4765625
+    },
+    {
+      "minutes": 247.000249895,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.328125,
+      "working_set_mb": 147.7734375
+    },
+    {
+      "minutes": 247.50020424833335,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.94140625
+    },
+    {
+      "minutes": 248.00015659333334,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.9453125
+    },
+    {
+      "minutes": 248.50010524833334,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.953125
+    },
+    {
+      "minutes": 249.00004915,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.9609375
+    },
+    {
+      "minutes": 249.50055343,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.9609375
+    },
+    {
+      "minutes": 250.00050567000002,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 147.9609375
+    },
+    {
+      "minutes": 250.50045331333334,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 128.9375
+    },
+    {
+      "minutes": 251.000400075,
+      "cycle": 12,
+      "project": "plugins.naar",
+      "private_mb": 2965.35546875,
+      "working_set_mb": 123.234375
+    },
+    {
+      "minutes": 251.50024160666666,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2581.39453125,
+      "working_set_mb": 160.90625
+    },
+    {
+      "minutes": 252.00025233,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.45703125,
+      "working_set_mb": 159.68359375
+    },
+    {
+      "minutes": 252.50028548666666,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 165.9140625
+    },
+    {
+      "minutes": 253.00024528833333,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 166.69140625
+    },
+    {
+      "minutes": 253.50024398833332,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 166.69140625
+    },
+    {
+      "minutes": 254.00024578666668,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 166.6953125
+    },
+    {
+      "minutes": 254.50024366666668,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 166.6953125
+    },
+    {
+      "minutes": 255.0002440066667,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.45703125,
+      "working_set_mb": 166.44921875
+    },
+    {
+      "minutes": 255.5002542833333,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.78515625,
+      "working_set_mb": 71.1953125
+    },
+    {
+      "minutes": 256.00024448666665,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.81640625,
+      "working_set_mb": 71.9765625
+    },
+    {
+      "minutes": 256.50024069166665,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.81640625,
+      "working_set_mb": 78.8125
+    },
+    {
+      "minutes": 257.00024282833334,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 78.96875
+    },
+    {
+      "minutes": 257.500245255,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.4609375,
+      "working_set_mb": 78.83984375
+    },
+    {
+      "minutes": 258.00023942666667,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 79.109375
+    },
+    {
+      "minutes": 258.5002448733333,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 108.3046875
+    },
+    {
+      "minutes": 259.000243455,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 128.42578125
+    },
+    {
+      "minutes": 259.50023904,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 132.99609375
+    },
+    {
+      "minutes": 260.0002440033333,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 133.0078125
+    },
+    {
+      "minutes": 260.5002434233333,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.7890625,
+      "working_set_mb": 137.48046875
+    },
+    {
+      "minutes": 261.00023824666664,
+      "cycle": 12,
+      "project": "video1080.naar",
+      "private_mb": 2556.4609375,
+      "working_set_mb": 144.9453125
+    },
+    {
+      "minutes": 261.50033307166666,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.59375,
+      "working_set_mb": 552.60546875
+    },
+    {
+      "minutes": 262.00028602,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.59375,
+      "working_set_mb": 552.91796875
+    },
+    {
+      "minutes": 262.500237455,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.53515625,
+      "working_set_mb": 551.3125
+    },
+    {
+      "minutes": 263.000181885,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 392.140625
+    },
+    {
+      "minutes": 263.50013842833334,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 352.578125
+    },
+    {
+      "minutes": 264.000083785,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 236.56640625
+    },
+    {
+      "minutes": 264.50021466333334,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 237.62890625
+    },
+    {
+      "minutes": 265.00053426666665,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 237.91015625
+    },
+    {
+      "minutes": 265.50048954,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 238.0390625
+    },
+    {
+      "minutes": 266.0004349483333,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 129.48046875
+    },
+    {
+      "minutes": 266.50038449166664,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 130.8203125
+    },
+    {
+      "minutes": 267.00033836166665,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.53515625,
+      "working_set_mb": 132.109375
+    },
+    {
+      "minutes": 267.5002848816667,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.65234375
+    },
+    {
+      "minutes": 268.00024224333333,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 268.500185505,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 269.00013355166664,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 269.500090135,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 270.00003740166665,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 270.5005363133333,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 132.67578125
+    },
+    {
+      "minutes": 271.000489245,
+      "cycle": 13,
+      "project": "plugins.naar",
+      "private_mb": 2966.5625,
+      "working_set_mb": 128.9140625
+    },
+    {
+      "minutes": 271.5001786116667,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2579.83203125,
+      "working_set_mb": 187.57421875
+    },
+    {
+      "minutes": 272.00018671833334,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2580.703125,
+      "working_set_mb": 189.55078125
+    },
+    {
+      "minutes": 272.50017661833334,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2580.703125,
+      "working_set_mb": 189.5625
+    },
+    {
+      "minutes": 273.00017625666663,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2580.703125,
+      "working_set_mb": 189.56640625
+    },
+    {
+      "minutes": 273.5001806333333,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2580.703125,
+      "working_set_mb": 189.56640625
+    },
+    {
+      "minutes": 274.00017732833334,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2550.28125,
+      "working_set_mb": 182.8671875
+    },
+    {
+      "minutes": 274.5001746683334,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.44140625,
+      "working_set_mb": 183.91796875
+    },
+    {
+      "minutes": 275.0001788916667,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.44140625,
+      "working_set_mb": 183.92578125
+    },
+    {
+      "minutes": 275.50018516333336,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.625,
+      "working_set_mb": 184.03515625
+    },
+    {
+      "minutes": 276.0001799666667,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.65234375,
+      "working_set_mb": 71.08984375
+    },
+    {
+      "minutes": 276.50017768500004,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.8359375,
+      "working_set_mb": 71.21484375
+    },
+    {
+      "minutes": 277.0001756683333,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.10546875,
+      "working_set_mb": 70.765625
+    },
+    {
+      "minutes": 277.50017699833336,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.47265625,
+      "working_set_mb": 71.015625
+    },
+    {
+      "minutes": 278.00018378500005,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.47265625,
+      "working_set_mb": 71.0234375
+    },
+    {
+      "minutes": 278.5001749466667,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.47265625,
+      "working_set_mb": 71.25
+    },
+    {
+      "minutes": 279.000201115,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.69140625,
+      "working_set_mb": 72.25390625
+    },
+    {
+      "minutes": 279.50022788,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.69140625,
+      "working_set_mb": 72.26171875
+    },
+    {
+      "minutes": 280.00010718,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2550.3125,
+      "working_set_mb": 71.09765625
+    },
+    {
+      "minutes": 280.5001785283333,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.44921875,
+      "working_set_mb": 72.421875
+    },
+    {
+      "minutes": 281.000233945,
+      "cycle": 13,
+      "project": "video1080.naar",
+      "private_mb": 2551.4765625,
+      "working_set_mb": 71.609375
+    },
+    {
+      "minutes": 281.50021594333333,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.4375,
+      "working_set_mb": 477.5859375
+    },
+    {
+      "minutes": 282.0003524633333,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.4375,
+      "working_set_mb": 477.91015625
+    },
+    {
+      "minutes": 282.50014948833336,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.4140625,
+      "working_set_mb": 475.8515625
+    },
+    {
+      "minutes": 283.00091463,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 475.21875
+    },
+    {
+      "minutes": 283.50041612333337,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 475.09765625
+    },
+    {
+      "minutes": 284.00036496166666,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 475.05078125
+    },
+    {
+      "minutes": 284.50004519833334,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 475.015625
+    },
+    {
+      "minutes": 285.00031566166666,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 475.01171875
+    },
+    {
+      "minutes": 285.50113214333334,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 379.0703125
+    },
+    {
+      "minutes": 286.0001695633334,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 262.671875
+    },
+    {
+      "minutes": 286.5001136733334,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.26953125
+    },
+    {
+      "minutes": 287.00013408,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 125.296875
+    },
+    {
+      "minutes": 287.50023854,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.7734375
+    },
+    {
+      "minutes": 288.00000897166666,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.78125
+    },
+    {
+      "minutes": 288.50000707,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.78125
+    },
+    {
+      "minutes": 289.00042248333335,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.796875
+    },
+    {
+      "minutes": 289.5004790983333,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.80078125
+    },
+    {
+      "minutes": 290.00025222,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.80078125
+    },
+    {
+      "minutes": 290.5003865433334,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.80078125
+    },
+    {
+      "minutes": 291.0000730583333,
+      "cycle": 14,
+      "project": "plugins.naar",
+      "private_mb": 2960.41015625,
+      "working_set_mb": 127.80078125
+    },
+    {
+      "minutes": 291.50001771666666,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 1375.84375,
+      "working_set_mb": 111.3203125
+    },
+    {
+      "minutes": 292.00001550999997,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2578.390625,
+      "working_set_mb": 133.078125
+    },
+    {
+      "minutes": 292.500231205,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2555.6796875,
+      "working_set_mb": 131.41796875
+    },
+    {
+      "minutes": 293.00005769,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.02734375,
+      "working_set_mb": 131.68359375
+    },
+    {
+      "minutes": 293.50001731500004,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2554.85546875,
+      "working_set_mb": 130.65625
+    },
+    {
+      "minutes": 294.0003070633333,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.02734375,
+      "working_set_mb": 131.74609375
+    },
+    {
+      "minutes": 294.500227715,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.02734375,
+      "working_set_mb": 131.74609375
+    },
+    {
+      "minutes": 295.00023183,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.22265625,
+      "working_set_mb": 131.890625
+    },
+    {
+      "minutes": 295.50022657833335,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.22265625,
+      "working_set_mb": 65.09765625
+    },
+    {
+      "minutes": 296.00022727833334,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.421875,
+      "working_set_mb": 62.9296875
+    },
+    {
+      "minutes": 296.5002308333333,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2555.67578125,
+      "working_set_mb": 63.0234375
+    },
+    {
+      "minutes": 297.000228585,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 63.34765625
+    },
+    {
+      "minutes": 297.5000059083333,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 63.5
+    },
+    {
+      "minutes": 298.00022984000003,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 63.5078125
+    },
+    {
+      "minutes": 298.50022317,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 63.5234375
+    },
+    {
+      "minutes": 299.00002909833336,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 62.35546875
+    },
+    {
+      "minutes": 299.50025511166666,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2555.6796875,
+      "working_set_mb": 49.87890625
+    },
+    {
+      "minutes": 300.00053710500003,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.03125,
+      "working_set_mb": 40.7578125
+    },
+    {
+      "minutes": 300.5002468833334,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.23046875,
+      "working_set_mb": 60.953125
+    },
+    {
+      "minutes": 301.0000617516667,
+      "cycle": 14,
+      "project": "video1080.naar",
+      "private_mb": 2556.23046875,
+      "working_set_mb": 62.65234375
+    },
+    {
+      "minutes": 301.5682313383333,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2938.07421875,
+      "working_set_mb": 447.0703125
+    },
+    {
+      "minutes": 302.000101175,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.18359375,
+      "working_set_mb": 473.24609375
+    },
+    {
+      "minutes": 302.5005406783333,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 472.41015625
+    },
+    {
+      "minutes": 303.00061722,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 119.08203125
+    },
+    {
+      "minutes": 303.50044454666664,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 121.96875
+    },
+    {
+      "minutes": 304.00031829833335,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 123.5078125
+    },
+    {
+      "minutes": 304.5002759366667,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 123.9296875
+    },
+    {
+      "minutes": 305.000246155,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 122.3203125
+    },
+    {
+      "minutes": 305.5007361016667,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 123.39453125
+    },
+    {
+      "minutes": 306.0001290583333,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 125.71484375
+    },
+    {
+      "minutes": 306.50028534333336,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 126.6875
+    },
+    {
+      "minutes": 307.0001288733334,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 128.1171875
+    },
+    {
+      "minutes": 307.50052365333335,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 128.21875
+    },
+    {
+      "minutes": 308.00047526,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 128.22265625
+    },
+    {
+      "minutes": 308.5004201516667,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 128.2421875
+    },
+    {
+      "minutes": 309.0003682866666,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 126.15625
+    },
+    {
+      "minutes": 309.5003249183334,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 126.25390625
+    },
+    {
+      "minutes": 310.00030339666665,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 118.68359375
+    },
+    {
+      "minutes": 310.50022086666667,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.1328125,
+      "working_set_mb": 122.0390625
+    },
+    {
+      "minutes": 311.00016988833335,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 124.47265625
+    },
+    {
+      "minutes": 311.50011894666665,
+      "cycle": 15,
+      "project": "plugins.naar",
+      "private_mb": 2965.16015625,
+      "working_set_mb": 124.53125
+    },
+    {
+      "minutes": 312.00020253,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2583.3828125,
+      "working_set_mb": 130.359375
+    },
+    {
+      "minutes": 312.5002006416667,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2585.328125,
+      "working_set_mb": 135.51171875
+    },
+    {
+      "minutes": 313.00020586,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.01171875,
+      "working_set_mb": 130.390625
+    },
+    {
+      "minutes": 313.50027449333334,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.6328125
+    },
+    {
+      "minutes": 314.00020259333337,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.76953125
+    },
+    {
+      "minutes": 314.50020387666666,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.7890625
+    },
+    {
+      "minutes": 315.0001999383333,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.80859375
+    },
+    {
+      "minutes": 315.5001967333334,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.80859375
+    },
+    {
+      "minutes": 316.0002036833333,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 130.80859375
+    },
+    {
+      "minutes": 316.50020586333335,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.01171875,
+      "working_set_mb": 72.08203125
+    },
+    {
+      "minutes": 317.00020866666665,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.375,
+      "working_set_mb": 72.3515625
+    },
+    {
+      "minutes": 317.500200515,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.58984375,
+      "working_set_mb": 72.52734375
+    },
+    {
+      "minutes": 318.00019774833333,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.58984375,
+      "working_set_mb": 72.53515625
+    },
+    {
+      "minutes": 318.50001875833334,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.8046875,
+      "working_set_mb": 73.53125
+    },
+    {
+      "minutes": 319.0002043633333,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.01171875,
+      "working_set_mb": 73.01171875
+    },
+    {
+      "minutes": 319.5002006016667,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.3828125,
+      "working_set_mb": 73.3125
+    },
+    {
+      "minutes": 320.00019926166664,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.01171875,
+      "working_set_mb": 73.02734375
+    },
+    {
+      "minutes": 320.50020118,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.3828125,
+      "working_set_mb": 73.328125
+    },
+    {
+      "minutes": 321.000199675,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.3828125,
+      "working_set_mb": 73.3359375
+    },
+    {
+      "minutes": 321.5002035833333,
+      "cycle": 15,
+      "project": "video1080.naar",
+      "private_mb": 2556.3828125,
+      "working_set_mb": 72.58984375
+    },
+    {
+      "minutes": 322.0003122283333,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 480.1484375
+    },
+    {
+      "minutes": 322.50025827999997,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 480.65234375
+    },
+    {
+      "minutes": 323.00021145333335,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 477.51171875
+    },
+    {
+      "minutes": 323.50016003499996,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 477.515625
+    },
+    {
+      "minutes": 324.00010882666663,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 477.52734375
+    },
+    {
+      "minutes": 324.50006178166666,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 349.66796875
+    },
+    {
+      "minutes": 325.000017025,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 349.69921875
+    },
+    {
+      "minutes": 325.500506155,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 349.72265625
+    },
+    {
+      "minutes": 326.00046114500003,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 231.76171875
+    },
+    {
+      "minutes": 326.5004112533333,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.234375,
+      "working_set_mb": 132.6171875
+    },
+    {
+      "minutes": 327.00036023666667,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 134.04296875
+    },
+    {
+      "minutes": 327.5003049566667,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 135.1640625
+    },
+    {
+      "minutes": 328.00025827166667,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 135.203125
+    },
+    {
+      "minutes": 328.50021428499997,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 135.2109375
+    },
+    {
+      "minutes": 329.00015739500003,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 135.23046875
+    },
+    {
+      "minutes": 329.5001097333333,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 135.234375
+    },
+    {
+      "minutes": 330.00005784,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 124.203125
+    },
+    {
+      "minutes": 330.5000104883333,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 124.9921875
+    },
+    {
+      "minutes": 331.00050539,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 125.12109375
+    },
+    {
+      "minutes": 331.50045512500003,
+      "cycle": 16,
+      "project": "plugins.naar",
+      "private_mb": 2965.26171875,
+      "working_set_mb": 125.16796875
+    },
+    {
+      "minutes": 332.000038975,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2576.71875,
+      "working_set_mb": 108.8828125
+    },
+    {
+      "minutes": 332.5000409483334,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2551.99609375,
+      "working_set_mb": 116.79296875
+    },
+    {
+      "minutes": 333.00004275333333,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2552.328125,
+      "working_set_mb": 117.06640625
+    },
+    {
+      "minutes": 333.50003934166665,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2555.33984375,
+      "working_set_mb": 120.7734375
+    },
+    {
+      "minutes": 334.0000405183334,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2555.33984375,
+      "working_set_mb": 120.83984375
+    },
+    {
+      "minutes": 334.5000393333333,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2555.33984375,
+      "working_set_mb": 120.8515625
+    },
+    {
+      "minutes": 335.00023437333334,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2555.33984375,
+      "working_set_mb": 120.85546875
+    },
+    {
+      "minutes": 335.5000359,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2555.5625,
+      "working_set_mb": 121.0234375
+    },
+    {
+      "minutes": 336.0002444616667,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.24609375,
+      "working_set_mb": 120.0546875
+    },
+    {
+      "minutes": 336.5000401383333,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6328125,
+      "working_set_mb": 74.734375
+    },
+    {
+      "minutes": 337.0000671083333,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6328125,
+      "working_set_mb": 66.3984375
+    },
+    {
+      "minutes": 337.5000377716667,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6328125,
+      "working_set_mb": 66.4296875
+    },
+    {
+      "minutes": 338.00004034666665,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6875,
+      "working_set_mb": 66.5546875
+    },
+    {
+      "minutes": 338.500046635,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.2734375,
+      "working_set_mb": 66.53515625
+    },
+    {
+      "minutes": 339.0001579483333,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6875,
+      "working_set_mb": 66.859375
+    },
+    {
+      "minutes": 339.5000354766667,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6875,
+      "working_set_mb": 66.86328125
+    },
+    {
+      "minutes": 340.00003913833336,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6875,
+      "working_set_mb": 66.87890625
+    },
+    {
+      "minutes": 340.50003829166667,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6875,
+      "working_set_mb": 66.8828125
+    },
+    {
+      "minutes": 341.00003878499996,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2552.609375,
+      "working_set_mb": 65.05078125
+    },
+    {
+      "minutes": 341.50003982833334,
+      "cycle": 16,
+      "project": "video1080.naar",
+      "private_mb": 2554.6328125,
+      "working_set_mb": 66.953125
+    },
+    {
+      "minutes": 342.00022217833333,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.3671875,
+      "working_set_mb": 475.921875
+    },
+    {
+      "minutes": 342.50018034500005,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.3671875,
+      "working_set_mb": 472.94921875
+    },
+    {
+      "minutes": 343.0001202783333,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 381.41015625
+    },
+    {
+      "minutes": 343.50006536,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 381.453125
+    },
+    {
+      "minutes": 344.00002579166664,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 381.7578125
+    },
+    {
+      "minutes": 344.5005136716666,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 381.77734375
+    },
+    {
+      "minutes": 345.00047032000003,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 225.2109375
+    },
+    {
+      "minutes": 345.50041809,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 227.56640625
+    },
+    {
+      "minutes": 346.00037062666667,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 227.88671875
+    },
+    {
+      "minutes": 346.50031948000003,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.33984375,
+      "working_set_mb": 228.18359375
+    },
+    {
+      "minutes": 347.0002714733333,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 129.96484375
+    },
+    {
+      "minutes": 347.50022143666666,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 120.23046875
+    },
+    {
+      "minutes": 348.000173825,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 120.40625
+    },
+    {
+      "minutes": 348.50012222,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 122.4765625
+    },
+    {
+      "minutes": 349.0000639233333,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 122.578125
+    },
+    {
+      "minutes": 349.50001946,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 122.7890625
+    },
+    {
+      "minutes": 350.000521075,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 125.28125
+    },
+    {
+      "minutes": 350.50048740999995,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 125.4453125
+    },
+    {
+      "minutes": 351.000417445,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 125.45703125
+    },
+    {
+      "minutes": 351.5003702166667,
+      "cycle": 17,
+      "project": "plugins.naar",
+      "private_mb": 2963.38671875,
+      "working_set_mb": 125.5859375
+    },
+    {
+      "minutes": 352.00025206166663,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2577.671875,
+      "working_set_mb": 114.86328125
+    },
+    {
+      "minutes": 352.5002556233333,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.24609375,
+      "working_set_mb": 116.640625
+    },
+    {
+      "minutes": 353.0002503966667,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.63671875,
+      "working_set_mb": 117.7421875
+    },
+    {
+      "minutes": 353.50025722166663,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.63671875,
+      "working_set_mb": 117.75
+    },
+    {
+      "minutes": 354.00025682,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.63671875,
+      "working_set_mb": 117.75
+    },
+    {
+      "minutes": 354.50025316333335,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.875,
+      "working_set_mb": 117.98828125
+    },
+    {
+      "minutes": 355.000252785,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.875,
+      "working_set_mb": 117.9921875
+    },
+    {
+      "minutes": 355.50025101333335,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.24609375,
+      "working_set_mb": 117.53515625
+    },
+    {
+      "minutes": 356.0002489483333,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.6953125,
+      "working_set_mb": 117.90625
+    },
+    {
+      "minutes": 356.50025447,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.6953125,
+      "working_set_mb": 117.921875
+    },
+    {
+      "minutes": 357.00027073,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.6953125,
+      "working_set_mb": 46.0234375
+    },
+    {
+      "minutes": 357.50025567499995,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.9375,
+      "working_set_mb": 62.078125
+    },
+    {
+      "minutes": 358.0002601833333,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.26171875,
+      "working_set_mb": 63.796875
+    },
+    {
+      "minutes": 358.5002517866667,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.62890625,
+      "working_set_mb": 65.71484375
+    },
+    {
+      "minutes": 359.00025381999995,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.66796875,
+      "working_set_mb": 66.203125
+    },
+    {
+      "minutes": 359.50025637833335,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.66796875,
+      "working_set_mb": 66.234375
+    },
+    {
+      "minutes": 360.0002527266667,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.66796875,
+      "working_set_mb": 65.6328125
+    },
+    {
+      "minutes": 360.50025347166667,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.2734375,
+      "working_set_mb": 65.6640625
+    },
+    {
+      "minutes": 361.0002561416667,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.66796875,
+      "working_set_mb": 65.9609375
+    },
+    {
+      "minutes": 361.50025123999995,
+      "cycle": 17,
+      "project": "video1080.naar",
+      "private_mb": 2551.66796875,
+      "working_set_mb": 65.97265625
+    },
+    {
+      "minutes": 362.000018445,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.4765625,
+      "working_set_mb": 475.56640625
+    },
+    {
+      "minutes": 362.50051626,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.4765625,
+      "working_set_mb": 472.765625
+    },
+    {
+      "minutes": 363.00046864,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.421875,
+      "working_set_mb": 473.1484375
+    },
+    {
+      "minutes": 363.50041497999996,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 473.2265625
+    },
+    {
+      "minutes": 364.00036408833336,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 441.30078125
+    },
+    {
+      "minutes": 364.50031680666666,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 441.3125
+    },
+    {
+      "minutes": 365.00028205333336,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 120.234375
+    },
+    {
+      "minutes": 365.5002371933333,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 121.8125
+    },
+    {
+      "minutes": 366.00016476499997,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 122.390625
+    },
+    {
+      "minutes": 366.50011826166667,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.44921875,
+      "working_set_mb": 126.43359375
+    },
+    {
+      "minutes": 367.00007214166664,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 127.87890625
+    },
+    {
+      "minutes": 367.50002207166665,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 128.1484375
+    },
+    {
+      "minutes": 368.00052552333335,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 121.7421875
+    },
+    {
+      "minutes": 368.5004697283333,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 122.2734375
+    },
+    {
+      "minutes": 369.0004259916667,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 122.5078125
+    },
+    {
+      "minutes": 369.500366515,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 122.74609375
+    },
+    {
+      "minutes": 370.00031995,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 122.85546875
+    },
+    {
+      "minutes": 370.50026995499996,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 122.8828125
+    },
+    {
+      "minutes": 371.0002278083333,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 125.390625
+    },
+    {
+      "minutes": 371.5001653116667,
+      "cycle": 18,
+      "project": "plugins.naar",
+      "private_mb": 2960.48828125,
+      "working_set_mb": 125.5078125
+    },
+    {
+      "minutes": 372.00028564666667,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2579.30078125,
+      "working_set_mb": 109.96484375
+    },
+    {
+      "minutes": 372.50027736333334,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2579.33203125,
+      "working_set_mb": 122.7109375
+    },
+    {
+      "minutes": 373.0000043983334,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2578.3046875,
+      "working_set_mb": 124.1796875
+    },
+    {
+      "minutes": 373.500006655,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2578.3046875,
+      "working_set_mb": 124.1953125
+    },
+    {
+      "minutes": 374.000002805,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2578.3046875,
+      "working_set_mb": 124.1171875
+    },
+    {
+      "minutes": 374.50000221333335,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2578.3046875,
+      "working_set_mb": 124.12890625
+    },
+    {
+      "minutes": 375.00000471333334,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2548.7890625,
+      "working_set_mb": 119.2890625
+    },
+    {
+      "minutes": 375.5002763666667,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.375,
+      "working_set_mb": 119.66015625
+    },
+    {
+      "minutes": 376.00027838666665,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.375,
+      "working_set_mb": 119.67578125
+    },
+    {
+      "minutes": 376.50027638166665,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.65234375,
+      "working_set_mb": 119.828125
+    },
+    {
+      "minutes": 377.00003576166665,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.65234375,
+      "working_set_mb": 72.62109375
+    },
+    {
+      "minutes": 377.50027633,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2548.7890625,
+      "working_set_mb": 72.20703125
+    },
+    {
+      "minutes": 378.00021019999997,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.40234375,
+      "working_set_mb": 72.53125
+    },
+    {
+      "minutes": 378.5000037583333,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.65625,
+      "working_set_mb": 72.6796875
+    },
+    {
+      "minutes": 379.0000021866666,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.90625,
+      "working_set_mb": 72.83984375
+    },
+    {
+      "minutes": 379.50027529500005,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.90625,
+      "working_set_mb": 72.84375
+    },
+    {
+      "minutes": 380.000286925,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2548.8125,
+      "working_set_mb": 72.3828125
+    },
+    {
+      "minutes": 380.50027730999994,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.3984375,
+      "working_set_mb": 72.6953125
+    },
+    {
+      "minutes": 381.00027557833334,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2549.3984375,
+      "working_set_mb": 72.703125
+    },
+    {
+      "minutes": 381.500005165,
+      "cycle": 18,
+      "project": "video1080.naar",
+      "private_mb": 2552.65234375,
+      "working_set_mb": 75.875
+    },
+    {
+      "minutes": 382.00047949,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.19140625,
+      "working_set_mb": 483.6171875
+    },
+    {
+      "minutes": 382.50043328833334,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.19140625,
+      "working_set_mb": 483.1875
+    },
+    {
+      "minutes": 383.000379485,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 481.69140625
+    },
+    {
+      "minutes": 383.50034142333334,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 481.69921875
+    },
+    {
+      "minutes": 384.00028615166667,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 481.70703125
+    },
+    {
+      "minutes": 384.50023247,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 481.7578125
+    },
+    {
+      "minutes": 385.000187255,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 174.7578125
+    },
+    {
+      "minutes": 385.500129565,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 175.35546875
+    },
+    {
+      "minutes": 386.00008273500003,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 175.66796875
+    },
+    {
+      "minutes": 386.500034685,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 175.83203125
+    },
+    {
+      "minutes": 387.00053399833337,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 132.578125
+    },
+    {
+      "minutes": 387.5004804933333,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 132.8125
+    },
+    {
+      "minutes": 388.00043413833333,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 132.8203125
+    },
+    {
+      "minutes": 388.50038136,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 132.8203125
+    },
+    {
+      "minutes": 389.0003310783333,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.84765625
+    },
+    {
+      "minutes": 389.50027935500003,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.87890625
+    },
+    {
+      "minutes": 390.0002321366666,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.87890625
+    },
+    {
+      "minutes": 390.50023382499995,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.87890625
+    },
+    {
+      "minutes": 391.00013262500005,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.87890625
+    },
+    {
+      "minutes": 391.50015471333336,
+      "cycle": 19,
+      "project": "plugins.naar",
+      "private_mb": 2962.1640625,
+      "working_set_mb": 133.87890625
+    },
+    {
+      "minutes": 392.00012952500003,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2574.8671875,
+      "working_set_mb": 103.69921875
+    },
+    {
+      "minutes": 392.50012459000004,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2574.9140625,
+      "working_set_mb": 119.07421875
+    },
+    {
+      "minutes": 393.00012351500004,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2573.828125,
+      "working_set_mb": 121.140625
+    },
+    {
+      "minutes": 393.50012831166663,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2574.08984375,
+      "working_set_mb": 113.73828125
+    },
+    {
+      "minutes": 394.00012753333334,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2548.95703125,
+      "working_set_mb": 109.23828125
+    },
+    {
+      "minutes": 394.50012296666665,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2549.5625,
+      "working_set_mb": 109.59375
+    },
+    {
+      "minutes": 395.00012337833334,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2549.5625,
+      "working_set_mb": 109.63671875
+    },
+    {
+      "minutes": 395.5001262733333,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2549.828125,
+      "working_set_mb": 58.4765625
+    },
+    {
+      "minutes": 396.00012619833336,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2549.8515625,
+      "working_set_mb": 62.640625
+    },
+    {
+      "minutes": 396.500120325,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2553.1171875,
+      "working_set_mb": 66.87109375
+    },
+    {
+      "minutes": 397.00012031166665,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2551.984375,
+      "working_set_mb": 66.78125
+    },
+    {
+      "minutes": 397.50012575833335,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.61328125,
+      "working_set_mb": 67.17578125
+    },
+    {
+      "minutes": 398.00012702333333,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.61328125,
+      "working_set_mb": 69.44140625
+    },
+    {
+      "minutes": 398.50013415499996,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.8828125,
+      "working_set_mb": 69.640625
+    },
+    {
+      "minutes": 399.0001248633333,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.8828125,
+      "working_set_mb": 69.65234375
+    },
+    {
+      "minutes": 399.500119525,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.01171875,
+      "working_set_mb": 69.09375
+    },
+    {
+      "minutes": 400.0001266366667,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.62109375,
+      "working_set_mb": 69.49609375
+    },
+    {
+      "minutes": 400.50012651500003,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.62109375,
+      "working_set_mb": 69.49609375
+    },
+    {
+      "minutes": 401.0001205116667,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.62109375,
+      "working_set_mb": 69.50390625
+    },
+    {
+      "minutes": 401.5001215716667,
+      "cycle": 19,
+      "project": "video1080.naar",
+      "private_mb": 2552.62109375,
+      "working_set_mb": 69.51171875
+    },
+    {
+      "minutes": 402.00010237666663,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.984375,
+      "working_set_mb": 478.06640625
+    },
+    {
+      "minutes": 402.500057,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.984375,
+      "working_set_mb": 472.9453125
+    },
+    {
+      "minutes": 403.00000600166663,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 473.421875
+    },
+    {
+      "minutes": 403.50050058166664,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 473.42578125
+    },
+    {
+      "minutes": 404.00045154833333,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 473.46484375
+    },
+    {
+      "minutes": 404.50040750833335,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 473.46484375
+    },
+    {
+      "minutes": 405.00035078166667,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 248.359375
+    },
+    {
+      "minutes": 405.50029959,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 248.78125
+    },
+    {
+      "minutes": 406.000248305,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 215.3671875
+    },
+    {
+      "minutes": 406.50020267,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.95703125,
+      "working_set_mb": 215.5234375
+    },
+    {
+      "minutes": 407.000150735,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 218.53125
+    },
+    {
+      "minutes": 407.50010785,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.08203125
+    },
+    {
+      "minutes": 408.0000589783333,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.09765625
+    },
+    {
+      "minutes": 408.5005537233334,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.10546875
+    },
+    {
+      "minutes": 409.00050462333337,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.10546875
+    },
+    {
+      "minutes": 409.50045064333335,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.109375
+    },
+    {
+      "minutes": 410.0004063966666,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.12890625
+    },
+    {
+      "minutes": 410.5003537283334,
+      "cycle": 20,
+      "project": "plugins.naar",
+      "private_mb": 2960.9609375,
+      "working_set_mb": 131.1328125
+    }
+  ],
+  "max_private_mb": 2993.69140625
+}
