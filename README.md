@@ -2,11 +2,11 @@
 
 NAAR DAW by Unlimited Data Games. DAW e editor de vídeo leve para Windows. Especificação: [docs/ESPEC.md](docs/ESPEC.md).
 
-Versão 1.0.0: as etapas 0 a 10 da especificação. Áudio multipista com plugins VST3, CLAP e LV2 (isolados num processo à parte quando se quer, e os de 32 bits por uma ponte), gravação de áudio e MIDI com a latência compensada, editor de notas, automação e expressão por nota; trilhas de vídeo com decodificação pela GPU, composição, transições, proxies e efeitos OpenFX; exportação para Web (H.264, HEVC), masters (ProRes, DNxHR), WAV, FLAC, MP3 e stems. O uso está no [manual](docs/MANUAL.md).
+Versão 1.0.1: as etapas 0 a 10 da especificação. Áudio multipista com plugins VST3, CLAP e LV2 (isolados num processo à parte quando se quer, e os de 32 bits por uma ponte), gravação de áudio e MIDI com a latência compensada, editor de notas, automação e expressão por nota; trilhas de vídeo com decodificação pela GPU, composição, transições, proxies e efeitos OpenFX; exportação para Web (H.264, HEVC), masters (ProRes, DNxHR), WAV, FLAC, MP3 e stems. O uso está no [manual](docs/MANUAL.md).
 
 ## Instalar
 
-`naar-1.0.0-instalador.exe` instala só para o usuário, sem administrador, em `%LOCALAPPDATA%\Programs\NAAR`, com o atalho no menu Iniciar e a associação dos arquivos `.naar` (D-109). O instalador publicado está em [Releases](https://github.com/EvaristoCabrito/NAARDAW/releases); o CI o gera e publica a partir da tag `v<versão>`, com o texto de `docs/versoes/<versão>.md`. Para gerar um a partir do build Release, com o [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado:
+`naar-1.0.1-instalador.exe` instala só para o usuário, sem administrador, em `%LOCALAPPDATA%\Programs\NAAR`, com o atalho no menu Iniciar e a associação dos arquivos `.naar` (D-109). O instalador publicado está em [Releases](https://github.com/EvaristoCabrito/NAARDAW/releases); o CI o gera e publica a partir da tag `v<versão>`, com o texto de `docs/versoes/<versão>.md`. Para gerar um a partir do build Release, com o [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado:
 
 ```powershell
 cmake --build --preset release --target naar_installer

@@ -971,3 +971,4 @@ O motor deixa de chamar os plugins de uma trilha quando entrada e saída ficam e
 - Apareceu como uma queda do teste "várias cadeias renderizam em paralelo", que repetido caiu em 3 de 60 vezes em Debug e em 5 de 60 em Release. Depois da correção, 0 de 120, e 0 de 36 no teste novo, que carrega e descarrega o binário 100 vezes em quatro threads.
 - As ações passam a segurar também uma trava do módulo, comum a todas as aberturas do binário no processo. A ordem é sempre a do plugin e depois a do módulo. A renderização não muda: os plugins "unsafe" continuam com a trava do plugin, e os outros sem trava.
 - Uma abertura nova espera a anterior terminar de descarregar: o Unload dela zeraria as globais e apagaria os `OfxPlugin` que a nova já usaria.
+- A versão passa a 1.0.1 (D-064), publicada pelo CI (D-109). A 1.0.0 continua na página de versões.

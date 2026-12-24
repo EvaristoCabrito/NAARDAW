@@ -4,7 +4,7 @@ NAAR DAW by Unlimited Data Games, versão 1.0. Áudio multipista e vídeo na mes
 
 ## Instalar e desinstalar
 
-- Rode `naar-1.0.0-instalador.exe`. Ele instala só para o seu usuário, sem pedir administrador, em `%LOCALAPPDATA%\Programs\NAAR`, e cria o atalho "NAAR DAW" no menu Iniciar. Os projetos `.naar` passam a abrir no NAAR com dois cliques.
+- Rode `naar-1.0.1-instalador.exe`. Ele instala só para o seu usuário, sem pedir administrador, em `%LOCALAPPDATA%\Programs\NAAR`, e cria o atalho "NAAR DAW" no menu Iniciar. Os projetos `.naar` passam a abrir no NAAR com dois cliques.
 - Para desinstalar: Configurações > Aplicativos > NAAR DAW > Desinstalar. Ficam só os seus dados, em `%LOCALAPPDATA%\NAAR` (configurações, atalhos, cache de plugins, logs e salvamento automático). Apague essa pasta se não for usar mais o NAAR.
 - O NAAR não acessa a internet: sem conta, sem telemetria e sem procurar atualizações.
 

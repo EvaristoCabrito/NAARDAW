@@ -17,7 +17,7 @@ if(NAAR_BRIDGE_ONLY)
   set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON)
 endif()
 
-project(naar VERSION 1.0.0 DESCRIPTION "DAW e editor de vídeo" LANGUAGES CXX)
+project(naar VERSION 1.0.1 DESCRIPTION "DAW e editor de vídeo" LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "A etapa atual só compila com MSVC 2022 (seção 2 da espec).")
